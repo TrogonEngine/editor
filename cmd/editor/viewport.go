@@ -1,0 +1,159 @@
+package main
+
+import (
+	"image"
+	"math"
+	"uuid"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/render/testscene"
+)
+
+const verticalFOV = .88
+
+type vec = mgl32.Vec3
+
+// The preview world owns the camera, lighting, grid and one unit-cube
+// proxy per transform. None of these become authored scene components.
+type viewport struct {
+	w             *core.World
+	camera        world.Entity
+	cubes         []world.Entity
+	focus         vec
+	distance, yaw float32
+}
+
+func spawn(st world.Store, t world.Transform, kind core.ComponentID) (world.Entity, any, error) {
+	e, err := st.Spawn(uuid.NewV4())
+	if err != nil {
+		return e, nil, err
+	}
+	tr, err := st.Add(e, world.TransformComponentID)
+	if err != nil {
+		return e, nil, err
+	}
+	*tr.(*world.Transform) = t
+	c, err := st.Add(e, kind)
+	return e, c, err
+}
+func cube(st world.Store, pos, scale vec, tint mgl32.Vec4) (world.Entity, error) {
+	e, c, err := spawn(st, world.Transform{Position: pos, Scale: scale, Rotation: mgl32.QuatIdent()}, gfx.MeshInstanceComponentID)
+	if err != nil {
+		return e, err
+	}
+	*c.(*gfx.MeshInstance) = gfx.MeshInstance{Mesh: uuid.UUID(testscene.MeshGUID(testscene.ShapeCube)), Color: tint}
+	return e, nil
+}
+
+func (v *viewport) init(a *core.App) error {
+	w, err := a.CreateWorld(core.WorldConfig{Name: "viewport", Mode: core.WorldEdit})
+	if err != nil {
+		return err
+	}
+	v.w = w
+	v.distance, v.yaw = 8, .56
+	st, _ := world.StoreOf(w)
+	t := world.Transform{Rotation: mgl32.QuatIdent(), Scale: vec{1, 1, 1}}
+	e, c, err := spawn(st, t, gfx.CameraComponentID)
+	if err != nil {
+		return err
+	}
+	v.camera = e
+	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV, Near: .05, Clear: mgl32.Vec4{.009, .015, .026, 1}}
+	t.Rotation = mgl32.QuatBetweenVectors(vec{0, 0, -1}, vec{-.5, -1, -.3}.Normalize())
+	_, sun, err := spawn(st, t, gfx.SunComponentID)
+	if err != nil {
+		return err
+	}
+	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
+	if _, err = cube(st, vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.027, .046, .065, 1}); err != nil {
+		return err
+	}
+	for i := -10; i <= 10; i++ {
+		color := mgl32.Vec4{.09, .14, .18, 1}
+		if i == 0 {
+			color = mgl32.Vec4{.08, .46, .54, 1}
+		}
+		if _, err = cube(st, vec{float32(i), -.504, 0}, vec{.006, .003, 10}, color); err != nil {
+			return err
+		}
+		if i == 0 {
+			color = mgl32.Vec4{.69, .21, .13, 1}
+		}
+		if _, err = cube(st, vec{0, -.503, float32(i)}, vec{10, .003, .006}, color); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v *viewport) rotation() mgl32.Quat {
+	return mgl32.QuatRotate(v.yaw, vec{0, 1, 0}).Mul(mgl32.QuatRotate(-.48, vec{1, 0, 0}))
+}
+
+func (v *viewport) sync(s *session) error {
+	st, _ := world.StoreOf(v.w)
+	for len(v.cubes) > len(s.nodes) {
+		i := len(v.cubes) - 1
+		if err := st.Destroy(v.cubes[i]); err != nil {
+			return err
+		}
+		v.cubes = v.cubes[:i]
+	}
+	for i, n := range s.nodes {
+		if i == len(v.cubes) {
+			e, err := cube(st, vec{}, vec{1, 1, 1}, mgl32.Vec4{})
+			if err != nil {
+				return err
+			}
+			v.cubes = append(v.cubes, e)
+		}
+		tr := st.Get(v.cubes[i], world.TransformComponentID).(*world.Transform)
+		tr.Position, tr.Rotation, tr.Scale = n.pose.Position, n.pose.Rotation, n.pose.Scale.Mul(.5)
+		m := st.Get(v.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
+		m.Color = mgl32.Vec4{.44, .55, .68, 1}
+		if i == s.selected {
+			m.Color = mgl32.Vec4{.025, .71, .77, 1}
+		}
+	}
+	cam := st.Get(v.camera, world.TransformComponentID).(*world.Transform)
+	cam.Rotation = v.rotation()
+	cam.Position = cam.Rotation.Rotate(vec{0, 0, v.distance}).Add(v.focus)
+	st.Touch()
+	return nil
+}
+
+// Pick the nearest proxy by intersecting its oriented box in local space.
+func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
+	if !pt.In(r) {
+		return -1
+	}
+	k := float32(math.Tan(verticalFOV/2)) / float32(r.Dy())
+	dir := v.rotation().Rotate(vec{float32(2*pt.X-r.Min.X-r.Max.X) * k, float32(r.Min.Y+r.Max.Y-2*pt.Y) * k, -1})
+	eye := v.rotation().Rotate(vec{0, 0, v.distance}).Add(v.focus)
+	best, hit := float32(math.MaxFloat32), -1
+	for i, n := range nodes {
+		q := n.pose.Rotation.Conjugate()
+		d, p := q.Rotate(dir), q.Rotate(eye.Sub(n.pose.Position))
+		near, far := float32(.05), best
+		for axis := range 3 {
+			half := float32(math.Abs(float64(n.pose.Scale[axis])) * .5)
+			if d[axis] == 0 {
+				if p[axis] < -half || p[axis] > half {
+					far = -1
+					break
+				}
+				continue
+			}
+			a, b := (-half-p[axis])/d[axis], (half-p[axis])/d[axis]
+			near, far = max(near, min(a, b)), min(far, max(a, b))
+		}
+		if near <= far && near < best {
+			best, hit = near, i
+		}
+	}
+	return hit
+}
