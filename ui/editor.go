@@ -167,11 +167,15 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 			if f.Title == "Layer mask" && i+f.First > 0 {
 				content = text("", 14, fg)
 			}
-			if needsShaping(p.Shaper, value) && f.Title != "Layer mask" {
-				// Right-to-left or combining-mark text, shaped and clipped.
+			composing := i == f.Selected && f.Editing && f.Preedit[1] > f.Preedit[0] && p.Shaper != nil
+			if (needsShaping(p.Shaper, value) || composing) && f.Title != "Layer mask" {
+				// Right-to-left, combining-mark, CJK or composed text, shaped
+				// and clipped.
 				content = shapedLabel(p.Shaper, value, 14, false, fg, float32(w-w/2-40))
 				if i == f.Selected && f.Editing {
-					content = shapedField(p.Shaper, value, f.Caret, f.Anchor, 14, float32(w-w/2-40), accent, ink)
+					field := shapedField(p.Shaper, value, f.Caret, f.Anchor, 14, float32(w-w/2-40), accent, ink)
+					field.preedit, field.noCaret = f.Preedit, f.NoCaret
+					content = field
 				}
 			} else if i == f.Selected && f.Editing {
 				before, selected, after := fieldSegments(value, f.Caret, f.Anchor, limit)

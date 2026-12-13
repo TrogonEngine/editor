@@ -57,6 +57,13 @@ type record struct {
 	Label     string
 	Direction int
 	Changes   []write
+
+	// Reverts lists the Positions of the records this one takes back, out
+	// of history order (see author.go). By names who asked: "editor" or an
+	// agent ID. Redo marks the editor's redo of such a revert.
+	Reverts []int64 `json:",omitempty"`
+	By      string  `json:",omitempty"`
+	Redo    bool    `json:",omitempty"`
 }
 type write struct {
 	Version       uint32 `json:",omitempty"`

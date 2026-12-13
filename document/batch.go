@@ -43,6 +43,7 @@ type receipt struct {
 	Expires  int64 // Unix milliseconds
 	Revision uint64
 	Minted   []uuid.UUID `json:",omitempty"`
+	Session  uint32      `json:",omitempty"` // attributes the edit for history.revert_session
 }
 
 // Keep the result on disk with the edit, including for saved or undone
@@ -92,7 +93,7 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 	if err := j.requestSpace(now.UnixMilli()); err != nil {
 		return BatchResult{}, err
 	}
-	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(24 * time.Hour).UnixMilli()}
+	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(24 * time.Hour).UnixMilli(), Session: b.SessionID}
 	if len(b.Spawns) != 0 {
 		err = d.spawnBatch(b, req)
 	} else {
