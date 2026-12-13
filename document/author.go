@@ -1,6 +1,7 @@
 package document
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"uuid"
@@ -81,29 +82,16 @@ func (d *Document) top() (applied, bool, error) {
 // when an agent batch is newer, it takes back the editor's latest edit
 // still in effect as a new step and leaves the agent's work alone.
 // [Document.Undo] stays plain navigation of the whole history.
+// [UndoOwnChecked] does the same over every open document.
 func (d *Document) UndoOwn() error {
 	top, ok, err := d.top()
 	if err != nil {
 		return err
 	}
-	if !ok || !top.agent() && len(top.Reverts) == 0 {
+	if !ok || top.own() {
 		return d.navigate(-1) // the editor's own edit is newest: plain undo
 	}
-	var target *applied
-	err = d.walk(func(a applied) bool {
-		if a.agent() || len(a.Reverts) > 0 {
-			return true
-		}
-		target = &a
-		return false
-	})
-	if err != nil {
-		return err
-	}
-	if target == nil {
-		return ErrHistory
-	}
-	return d.revert([]applied{*target}, editorAuthor, false, "Undo "+target.Label)
+	return d.revertOwn(false)
 }
 
 // RedoOwn is the editor's Ctrl+Y, the counterpart of [Document.UndoOwn].
@@ -111,8 +99,25 @@ func (d *Document) RedoOwn() error {
 	if d.history.cursor < d.history.count {
 		return d.navigate(1)
 	}
+	return d.revertOwn(true)
+}
+
+// own reports whether a record is an original edit of the editor's.
+func (a applied) own() bool { return !a.agent() && len(a.Reverts) == 0 }
+
+// ownTarget finds what the editor's out-of-order undo (or redo) takes
+// back: its latest edit still in effect, or for redo its latest undo of
+// that kind still in effect. nil if there is none.
+func (d *Document) ownTarget(redo bool) (*applied, error) {
 	var target *applied
 	err := d.walk(func(a applied) bool {
+		if !redo {
+			if !a.own() {
+				return true
+			}
+			target = &a
+			return false
+		}
 		switch {
 		case a.agent() || a.By != "" && a.By != editorAuthor || a.Redo:
 			return true // other authors' work, and redos already done
@@ -121,13 +126,66 @@ func (d *Document) RedoOwn() error {
 		}
 		return false // an original edit of the editor's ends redo
 	})
+	return target, err
+}
+
+func (d *Document) revertOwn(redo bool) error {
+	target, err := d.ownTarget(redo)
 	if err != nil {
 		return err
 	}
 	if target == nil {
 		return ErrHistory
 	}
-	return d.revert([]applied{*target}, editorAuthor, true, "Redo "+target.Label)
+	label := "Undo "
+	if redo {
+		label = "Redo "
+	}
+	return d.revert([]applied{*target}, editorAuthor, redo, label+target.Label)
+}
+
+// UndoOwnChecked is the editor's Ctrl+Z (Ctrl+Y with redo) over the open
+// documents, in the commit order [NavigateChecked] keeps. It never undoes
+// an agent's batch. While the newest step of all documents is the
+// editor's own, it is [NavigateChecked], with check, pairs and branches.
+// Once an agent batch is newer, it takes back the editor's latest edit
+// still in effect, in whichever document it is, as a new step; redo
+// takes back the latest such undo.
+func UndoOwnChecked(docs []*Document, redo bool, check func(*Document, string, []byte) error) error {
+	if redo {
+		if err := NavigateChecked(docs, true, check); !errors.Is(err, ErrHistory) {
+			return err
+		}
+	} else {
+		var newest *applied
+		for _, d := range docs {
+			top, ok, err := d.top()
+			if err != nil {
+				return err
+			}
+			if ok && (newest == nil || top.Order > newest.Order) {
+				newest = &top
+			}
+		}
+		if newest == nil || newest.own() {
+			return NavigateChecked(docs, false, check)
+		}
+	}
+	var chosen *Document
+	var at *applied
+	for _, d := range docs {
+		t, err := d.ownTarget(redo)
+		if err != nil {
+			return err
+		}
+		if t != nil && (at == nil || t.Order > at.Order) {
+			chosen, at = d, t
+		}
+	}
+	if chosen == nil {
+		return ErrHistory
+	}
+	return chosen.revertOwn(redo)
 }
 
 // UndoBatch takes back one agent batch, named by the revision its
