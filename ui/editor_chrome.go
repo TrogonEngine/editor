@@ -14,22 +14,24 @@ import (
 	"github.com/gogpu/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/style"
+	"github.com/trogonengine/ui/style/studio"
 )
 
 // The docks share the existing pixel grid with the viewport. Keep their
 // inner bevels and all hit targets entirely on the UI side of each split.
 const (
-	coal       = 0x0b0f15
-	rail       = 0x121820
-	steel      = 0x19212b
-	raised     = 0x222c38
-	bevel      = 0x2d3949
-	edge       = 0x070a0f
-	typeBright = 0xe7ecf2
-	typeQuiet  = 0x8e9bac
-	cyan       = 0x58d8c9
-	selected   = 0x16393f
-	orange     = 0xff8a3d
+	coal       = studio.Coal
+	rail       = studio.Rail
+	steel      = studio.Steel
+	raised     = studio.Raised
+	bevel      = studio.Bevel
+	edge       = studio.Edge
+	typeBright = studio.Bright
+	typeQuiet  = studio.Quiet
+	cyan       = studio.Cyan
+	selected   = studio.Selected
+	orange     = studio.Orange
 )
 
 func solid(c uint32) *image.Uniform {
@@ -59,9 +61,25 @@ func (d chrome) mount(b image.Rectangle, bg, lip, foot uint32) {
 	if lip == edge {
 		border = foot
 	}
-	r := min(6, b.Dx()/2, b.Dy()/2)
-	d.round(b, r, border)
-	d.round(b.Inset(1), r-1, bg)
+	look := studio.Default().Button(false, 0)
+	look.Fill = style.Solid(style.RGB(bg))
+	look.Border.Color = style.RGB(border)
+	// Recessed fields and dock dividers stay flush with their panel.
+	look.Shadow = style.Shadow{}
+	d.paintControl(b, look)
+}
+
+// The Studio palette only uses built-in brushes. Game material names never
+// pass through this path. Clip to the editor surface at narrow dock sizes.
+func (d chrome) paintControl(b image.Rectangle, look style.Style) {
+	if err := style.Draw(d.RGBA, b, d.Bounds(), look, nil); err != nil {
+		// Keep commands legible if a future theme references an unavailable material.
+		d.fill(b, packed(look.Fill.Top))
+	}
+}
+
+func packed(c color.NRGBA) uint32 {
+	return uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)
 }
 
 // round fills b with rounded corners of radius r. Corner pixels are
@@ -219,17 +237,14 @@ func (d chrome) keycap(right, y int, key string, bg uint32) int {
 	return box.Min.X
 }
 
-// button is a flat secondary action: an optional orange plus, a bold
-// label and an optional shortcut chip on the right.
+// button paints a Studio action with an optional shortcut chip.
 func (d chrome) button(b image.Rectangle, txt, key string, primary bool) {
-	bg, border, fg := uint32(steel), uint32(bevel), uint32(typeBright)
-	if primary {
-		bg, border, fg = orange, 0xffa865, coal
-	}
-	d.mount(b, bg, border, border)
-	tw := textWidth(txt, 13, true)
+	look := studio.Default().Button(primary, 0)
+	d.paintControl(b, look)
+	bg, fg := packed(look.Fill.Top), packed(look.Text.Color)
+	tw := textWidth(txt, look.Text.Size, look.Text.Bold)
 	right := b.Max.X - 6
-	x, icon := b.Min.X+10, true
+	x, icon := b.Min.X+look.Padding.X, true
 	if key != "" {
 		// Keep the shortcut visible in a narrow dock by dropping the plus.
 		spare := b.Dx() - tw - keyWidth(key) - 22
@@ -249,7 +264,7 @@ func (d chrome) button(b image.Rectangle, txt, key string, primary bool) {
 		d.symbol(plus, x+7, cy, plusColor)
 		x += 17
 	}
-	d.label(x, cy-9, right-x, txt, 13, fg, bg, true)
+	d.label(x, cy-9, right-x, txt, look.Text.Size, fg, bg, look.Text.Bold)
 }
 
 func (d chrome) top(p ui.Editor, c ui.EditorControls) {
@@ -304,7 +319,7 @@ func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 	}
 	d.viewBars(p, c)
 	if b := c.Play; !b.Empty() {
-		d.mount(b, orange, 0xffa865, 0xffa865)
+		d.paintControl(b, studio.Default().Button(true, 0))
 		d.symbol(play, b.Min.X+20, 27, coal)
 		d.label(b.Min.X+36, 17, 36, "Play", 14, coal, orange, true)
 		d.label(b.Min.X+75, 18, 22, "F5", 12, 0x5a2a0c, orange, true)
@@ -432,7 +447,7 @@ func (d chrome) tree(p ui.Editor, c ui.EditorControls) {
 	}
 	d.label(x, 83, right-x, count, 11, typeQuiet, rail, false)
 	if a := c.AddBlock; !a.Empty() {
-		d.mount(a, orange, 0xffa865, 0xffa865)
+		d.paintControl(a, studio.Default().Button(true, 0))
 		if a.Dx() >= 56 {
 			d.symbol(plus, a.Min.X+16, 81, coal)
 			d.label(a.Min.X+28, 72, a.Dx()-30, "Add", 13, coal, orange, true)
