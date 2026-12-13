@@ -9,7 +9,7 @@ require (
 	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7
 	github.com/trogonengine/assets v0.0.0-20261213005801-a0c478898bb5
 	github.com/trogonengine/core v0.0.0-20261213005801-7c5267203d27
-	github.com/trogonengine/render v0.0.0-20261213005801-efbb14692e16
+	github.com/trogonengine/render v0.0.0-20261213010214-836ce5596e83
 )
 
 require (
@@ -32,9 +32,9 @@ require (
 
 // Use the TrogonEngine forks at these versions so workspace checkouts still take precedence.
 replace (
-	github.com/go-webgpu/goffi v0.6.8 => github.com/trogonengine/goffi v0.6.9-0-20261213003626-41d17de267ef
-	github.com/gogpu/gogpu v0.56.0 => github.com/trogonengine/gogpu v0.56.1-0-20261213005416-8d9199972efd
-	github.com/gogpu/naga v0.22.8 => github.com/trogonengine/naga v0.22.9-0-20261213003058-c7d3a4fd8451
-	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7 => github.com/trogonengine/ui v0.0.0-20261213005449-7deecbba88c2
-	github.com/gogpu/wgpu v0.35.6 => github.com/trogonengine/wgpu v0.0.0-20261213005231-85730d3f155b
+	github.com/go-webgpu/goffi v0.6.8 => github.com/trogonengine/goffi v0.6.9-0.20261213003626-41d17de267ef
+	github.com/gogpu/gogpu v0.56.0 => github.com/trogonengine/gogpu v0.56.1-0.20261213010213-01615ca738a6
+	github.com/gogpu/naga v0.22.8 => github.com/trogonengine/naga v0.22.9-0.20261213003058-c7d3a4fd8451
+	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7 => github.com/trogonengine/ui v0.0.0-20261213010213-0430de5179dd
+	github.com/gogpu/wgpu v0.35.6 => github.com/trogonengine/wgpu v0.0.0-20261213010212-83589620f3d0
 )
