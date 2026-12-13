@@ -1,0 +1,403 @@
+package document
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+	"uuid"
+
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/world"
+)
+
+// Workspace is an agent's sandbox world, forked from a document's edit
+// world by full copy (blueprint §10, Stage A). It holds the workspace's
+// authored layer: commands sent to [Workspace.World] change it, and
+// nothing else does. Simulation runs on a play copy ([Workspace.Play]), so
+// spawned entities, moved bodies and runtime fields never reach what
+// [Document.Merge] lands.
+//
+// The copy goes through the binary world encoding with [world.Clone], the
+// path Play-in-Editor and the playtest proposal preview already take, and
+// the encoded bytes are kept as the fork base for the merge.
+//
+// A workspace is used on the app thread, like its document.
+type Workspace struct {
+	doc  *Document
+	w    *core.World
+	base []byte // the edit world at the fork, binary world encoding (ScenePersist)
+	// revs holds each entity's revision in the edit world at the fork;
+	// the merge sends them as preconditions.
+	revs map[uuid.UUID]uint64
+	// prefabs holds a digest of every prefab the document instantiates,
+	// read through its prefab source at the fork.
+	prefabs map[uuid.UUID][32]byte
+	// sim is the play copy simulation runs on, made from the authored
+	// layer at revision simRev (see Sim).
+	sim    *core.World
+	simRev uint64
+}
+
+// Fork copies the document's edit world into a new edit world called name,
+// such as "ws:7". The document's world, history and journal are only
+// read.
+func (d *Document) Fork(name string) (*Workspace, error) {
+	app := d.w.App()
+	w, err := app.CreateWorld(core.WorldConfig{Name: name, Mode: core.WorldEdit})
+	if err != nil {
+		return nil, err
+	}
+	src, _ := world.StoreOf(d.w)
+	dst, _ := world.StoreOf(w)
+	base, err := world.Clone(dst, src, core.ScenePersist, nil)
+	if err != nil {
+		return nil, errors.Join(err, app.DestroyWorld(w))
+	}
+	dst.Propagate()
+	ws := &Workspace{doc: d, w: w, base: base, revs: make(map[uuid.UUID]uint64, src.Len())}
+	target := src.(core.CommandTarget)
+	for i := range src.Len() {
+		id := src.ID(src.At(i))
+		if ws.revs[id], err = target.EntityRevision(id); err != nil {
+			return nil, errors.Join(err, app.DestroyWorld(w))
+		}
+	}
+	if ws.prefabs, err = d.prefabDigests(); err != nil {
+		return nil, errors.Join(err, app.DestroyWorld(w))
+	}
+	w.SetDerivedResource[*Workspace](ws)
+	return ws, nil
+}
+
+// Of returns the document whose edit world w is, such as "edit:room.scene",
+// for hosts like the agent API that find worlds by name.
+func Of(w *core.World) (*Document, bool) { return w.Resource[*Document]() }
+
+// WorkspaceOf returns the workspace whose authored layer w is.
+func WorkspaceOf(w *core.World) (*Workspace, bool) { return w.Resource[*Workspace]() }
+
+// prefabDigests hashes, through the document's prefab source, each prefab
+// its scene instantiates. A prefab the source no longer has gets the zero
+// digest.
+func (d *Document) prefabDigests() (map[uuid.UUID][32]byte, error) {
+	out := make(map[uuid.UUID][32]byte)
+	if d.prefabs == nil {
+		return out, nil
+	}
+	st, _ := world.StoreOf(d.w)
+	for _, in := range d.original.Instances {
+		if _, done := out[in.Prefab]; done {
+			continue
+		}
+		p, ok := d.prefabs(in.Prefab)
+		if !ok {
+			out[in.Prefab] = [32]byte{}
+			continue
+		}
+		data, err := world.MarshalScene(p, st.Types())
+		if err != nil {
+			return nil, err
+		}
+		out[in.Prefab] = sha256.Sum256(data)
+	}
+	return out, nil
+}
+
+// Document returns the document the workspace was forked from.
+func (ws *Workspace) Document() *Document { return ws.doc }
+
+// World returns the workspace's authored layer.
+func (ws *Workspace) World() *core.World { return ws.w }
+
+// Play copies the authored layer into a new play world called name for
+// simulation (sim.reset, test.run). The copy is step-only: it ticks when
+// asked (World.RequestTicks), never on the App's free-running clock. The
+// caller owns the play world and
+// destroys it; resetting the simulation is destroying it and calling Play
+// again. Nothing the play world does reaches the authored layer.
+func (ws *Workspace) Play(name string) (*core.World, error) {
+	app := ws.w.App()
+	w, err := app.CreateWorld(core.WorldConfig{Name: name, Mode: core.WorldPlay, StepOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	src, _ := world.StoreOf(ws.w)
+	dst, _ := world.StoreOf(w)
+	if _, err := world.Clone(dst, src, core.SnapshotPersist, nil); err != nil {
+		return nil, errors.Join(err, app.DestroyWorld(w))
+	}
+	dst.Propagate()
+	return w, nil
+}
+
+// Sim returns the play copy the workspace's simulation runs on (sim.*),
+// called name. It is made with [Workspace.Play] on first use, and made
+// again, dropping the run so far, once the authored layer is no longer at
+// revision rev, the caller's count of the batches it applied: simulation
+// always starts from the latest authored state. fresh reports a new copy.
+func (ws *Workspace) Sim(name string, rev uint64) (w *core.World, fresh bool, err error) {
+	if ws.w == nil {
+		return nil, false, errors.New("workspace discarded")
+	}
+	if ws.sim != nil && ws.simRev == rev {
+		return ws.sim, false, nil
+	}
+	if err := ws.DropSim(); err != nil {
+		return nil, false, err
+	}
+	if ws.sim, err = ws.Play(name); err != nil {
+		return nil, false, err
+	}
+	ws.simRev = rev
+	return ws.sim, true, nil
+}
+
+// DropSim destroys the simulation's play copy, if there is one.
+func (ws *Workspace) DropSim() error {
+	if ws.sim == nil {
+		return nil
+	}
+	w := ws.sim
+	ws.sim = nil
+	if !w.Alive() {
+		return nil // already gone, as at shutdown, which destroys newest first
+	}
+	return w.App().DestroyWorld(w)
+}
+
+// Discard destroys the workspace's authored layer and its simulation copy.
+// Other play worlds made from it belong to their callers.
+func (ws *Workspace) Discard() error {
+	if ws.w == nil {
+		return nil
+	}
+	w := ws.w
+	ws.w = nil
+	return errors.Join(ws.DropSim(), w.App().DestroyWorld(w))
+}
+
+// MergeConflict is one reason a merge cannot land.
+type MergeConflict struct {
+	Entity uuid.UUID // the entity concerned; nil for a prefab
+	Prefab uuid.UUID // the prefab whose document changed; nil otherwise
+	// Reason is "changed" (the entity was written in the edit world since
+	// the fork), "deleted" (it is gone from the edit world), "reference"
+	// (a merged field refers to an entity gone from the edit world),
+	// "prefab" (a prefab document changed since the fork), or "added" and
+	// "removed" (the workspace created or destroyed the entity; Stage A
+	// merges field changes only).
+	Reason string
+}
+
+// MergeConflictError carries the whole conflict list of a refused merge.
+// Its code is [core.CodeConflict].
+type MergeConflictError struct{ Conflicts []MergeConflict }
+
+func (e *MergeConflictError) Error() string {
+	c := e.Conflicts[0]
+	what := c.Entity
+	if c.Prefab != (uuid.UUID{}) {
+		what = c.Prefab
+	}
+	return fmt.Sprintf("%d conflicts, first %s %s", len(e.Conflicts), c.Reason, what)
+}
+
+// Diff returns the authored and editor fields the workspace changed since
+// the fork, as commands, and the entities it added or removed. Runtime
+// fields are not compared: they are not part of the authored layer.
+func (ws *Workspace) Diff() ([]core.Command, []MergeConflict, error) {
+	if ws.w == nil {
+		return nil, nil, errors.New("workspace discarded")
+	}
+	app := ws.w.App()
+	tmp, err := app.CreateWorld(core.WorldConfig{Name: ws.w.Name() + ":base", Mode: core.WorldEdit})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { err = errors.Join(err, app.DestroyWorld(tmp)) }()
+	bst, _ := world.StoreOf(tmp)
+	if err := world.LoadWorld(bst, ws.base, core.ScenePersist); err != nil {
+		return nil, nil, err
+	}
+	cur, _ := world.StoreOf(ws.w)
+	cmds, structural := diffScenes(world.Capture(bst, core.ScenePersist), world.Capture(cur, core.ScenePersist), cur.Types())
+	return cmds, structural, err
+}
+
+// diffScenes compares two captures field by field. A field missing from a
+// capture holds its component's default value.
+func diffScenes(base, cur *world.Scene, types *world.Types) ([]core.Command, []MergeConflict) {
+	index := func(sc *world.Scene) map[uuid.UUID]*world.SceneEntity {
+		m := make(map[uuid.UUID]*world.SceneEntity, len(sc.Entities))
+		for i := range sc.Entities {
+			m[sc.Entities[i].ID] = &sc.Entities[i]
+		}
+		return m
+	}
+	was, now := index(base), index(cur)
+	var cmds []core.Command
+	var structural []MergeConflict
+	for _, e := range cur.Entities {
+		b, ok := was[e.ID]
+		if !ok {
+			structural = append(structural, MergeConflict{Entity: e.ID, Reason: "added"})
+			continue
+		}
+		for _, c := range e.Components {
+			ct, ok := types.ByName(c.Name)
+			if !ok || !c.Known() {
+				continue
+			}
+			var before []world.SceneField
+			for _, bc := range b.Components {
+				if bc.Name == c.Name {
+					before = bc.Fields
+				}
+			}
+			def := ct.New()
+			for _, f := range ct.Schema().Fields {
+				if !f.Class.Revisioned() {
+					continue
+				}
+				nv, nok := sceneField(c.Fields, f.ID)
+				bv, bok := sceneField(before, f.ID)
+				if !nok && !bok {
+					continue
+				}
+				if !nok {
+					nv, _ = ct.GetField(def, f.ID)
+				}
+				if !bok {
+					bv, _ = ct.GetField(def, f.ID)
+				}
+				if !sameValue(nv, bv) {
+					cmds = append(cmds, core.SetField(e.ID, ct.ID(), f.ID, nv))
+				}
+			}
+		}
+	}
+	for _, e := range base.Entities {
+		if _, ok := now[e.ID]; !ok {
+			structural = append(structural, MergeConflict{Entity: e.ID, Reason: "removed"})
+		}
+	}
+	return cmds, structural
+}
+
+func sceneField(fs []world.SceneField, id core.FieldID) (core.Value, bool) {
+	i, ok := slices.BinarySearchFunc(fs, id, func(f world.SceneField, id core.FieldID) int { return cmp.Compare(f.ID, id) })
+	if !ok {
+		return core.Value{}, false
+	}
+	return fs[i].Value, true
+}
+
+// sameValue compares two values by their wire encoding.
+func sameValue(a, b core.Value) bool {
+	return bytes.Equal(core.AppendField(nil, 1, a), core.AppendField(nil, 1, b))
+}
+
+// Merge lands the workspace's authored changes in the document as one
+// attributed undo step through [Document.ApplyBatch]: b supplies the
+// agent, session, idempotency key and label, and Merge fills in the
+// commands and one precondition per changed entity at its fork revision.
+// If any entity changed or vanished in the edit world since the fork, a
+// merged reference points at a vanished entity, a prefab document changed,
+// or the workspace added or removed entities, nothing is applied and the
+// error is a [MergeConflictError] listing every conflict. A workspace with
+// no changes returns a zero result.
+func (d *Document) Merge(ws *Workspace, b Batch) (BatchResult, error) {
+	if ws.doc != d {
+		return BatchResult{}, core.Codef(core.CodeInvalid, "workspace was forked from another document")
+	}
+	cmds, conflicts, err := ws.Diff()
+	if err != nil {
+		return BatchResult{}, err
+	}
+	now, err := d.prefabDigests()
+	if err != nil {
+		return BatchResult{}, err
+	}
+	for id, digest := range ws.prefabs {
+		if now[id] != digest {
+			conflicts = append(conflicts, MergeConflict{Prefab: id, Reason: "prefab"})
+		}
+	}
+	st, _ := world.StoreOf(d.w)
+	target := st.(core.CommandTarget)
+	schemas := d.w.App().Schemas()
+	var pre []core.Precondition
+	seen := make(map[uuid.UUID]bool)
+	for _, c := range cmds {
+		id := c.Field.Entity
+		if f, ok := schemas.Field(c.Field.Component, c.Field.Field); ok && f.Reference == "entity" {
+			for ref := range entityRefs(c.Value) {
+				if _, ok := st.Lookup(ref); !ok {
+					conflicts = append(conflicts, MergeConflict{Entity: ref, Reason: "reference"})
+				}
+			}
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, ok := st.Lookup(id); !ok {
+			conflicts = append(conflicts, MergeConflict{Entity: id, Reason: "deleted"})
+			continue
+		}
+		rev, err := target.EntityRevision(id)
+		if err != nil {
+			return BatchResult{}, err
+		}
+		if rev != ws.revs[id] {
+			conflicts = append(conflicts, MergeConflict{Entity: id, Reason: "changed"})
+		}
+		pre = append(pre, core.Precondition{Entity: id, Revision: ws.revs[id]})
+	}
+	// A retry of a merge that landed replays its receipt; ApplyBatch
+	// checks that the request is the same.
+	retry := false
+	if entry, ok := d.journal.requests[requestKey{b.AgentID, b.IdempotencyKey}]; ok && entry.expires > time.Now().UnixMilli() {
+		retry = true
+	}
+	if len(conflicts) > 0 && !retry {
+		slices.SortFunc(conflicts, func(a, b MergeConflict) int {
+			return cmp.Or(cmp.Compare(a.Reason, b.Reason), a.Entity.Compare(b.Entity), a.Prefab.Compare(b.Prefab))
+		})
+		return BatchResult{}, &core.CodedError{Code: core.CodeConflict, Msg: "workspace merge", Err: &MergeConflictError{conflicts}}
+	}
+	if len(cmds) == 0 {
+		return BatchResult{}, nil
+	}
+	b.Commands, b.Preconditions, b.Spawns = cmds, pre, nil
+	if b.Label == "" {
+		b.Label = "Merge " + ws.w.Name()
+	}
+	return d.ApplyBatch(b)
+}
+
+// entityRefs yields the non-nil entity IDs a UUID or UUID array value
+// holds.
+func entityRefs(v core.Value) func(func(uuid.UUID) bool) {
+	return func(yield func(uuid.UUID) bool) {
+		switch v.Kind() {
+		case core.KindUUID:
+			if id := v.UUID(); id != (uuid.UUID{}) {
+				yield(id)
+			}
+		case core.KindArray:
+			a := v.Array()
+			for i := range a.Len() {
+				if el := a.At(i); el.Kind() == core.KindUUID && el.UUID() != (uuid.UUID{}) {
+					if !yield(el.UUID()) {
+						return
+					}
+				}
+			}
+		}
+	}
+}

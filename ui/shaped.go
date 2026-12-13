@@ -28,6 +28,10 @@ type shapedText struct {
 	field         bool
 	caret, anchor int
 	selFg, selBg  widget.Color
+	// preedit is an input method composition, underlined; noCaret hides
+	// the caret.
+	preedit [2]int
+	noCaret bool
 }
 
 // shapedLabel lays out s at size. A width of zero uses the shaped width.
@@ -128,11 +132,25 @@ func (t *shapedText) render(w, h int, x, y float64) *image.RGBA {
 		}
 		return img
 	}
+	c := nrgba(t.fg)
+	asc, desc, _, _ := l.Box()
+	if t.preedit[1] > t.preedit[0] {
+		// Underline the composition 2 px below the baseline.
+		for _, iv := range l.Selection(t.preedit[0], t.preedit[1]) {
+			x0, x1 := max(0, int(math.Round(x+iv[0]))), min(w, int(math.Round(x+iv[1])))
+			for py := int(y) + 2; py < min(h, int(y)+4); py++ {
+				for px := x0; px < x1; px++ {
+					img.SetRGBA(px, py, color.RGBA{c.R, c.G, c.B, 255})
+				}
+			}
+		}
+	}
+	if t.noCaret {
+		return img
+	}
 	cx := int(math.Round(x + l.CaretX(t.caret)))
 	cx = min(w-2, max(0, cx))
-	asc, desc, _, _ := l.Box()
 	top, bottom := max(0, int(y-asc)), min(h, int(math.Ceil(y+desc)))
-	c := nrgba(t.fg)
 	for py := top; py < bottom; py++ {
 		for px := cx; px < cx+2; px++ {
 			img.SetRGBA(px, py, color.RGBA{c.R, c.G, c.B, 255})

@@ -93,6 +93,7 @@ func OpenWithPrefabs(app *core.App, root, name string, recovery Recovery, src wo
 		return nil, err
 	}
 	d := &Document{w: w, path: path, scene: sceneGUID(path), base: sha256.Sum256(data), original: scene, baseData: data, prefabs: src}
+	w.SetDerivedResource[*Document](d) // see Of
 	d.journal.path = logPath
 	d.links = maps.Clone(scene.Links)
 	d.pendingMerge = pending
