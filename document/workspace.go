@@ -110,12 +110,14 @@ func (ws *Workspace) Document() *Document { return ws.doc }
 func (ws *Workspace) World() *core.World { return ws.w }
 
 // Play copies the authored layer into a new play world called name for
-// simulation (sim.reset, test.run). The caller owns the play world and
+// simulation (sim.reset, test.run). The copy is step-only: it ticks when
+// asked (World.RequestTicks), never on the App's free-running clock. The
+// caller owns the play world and
 // destroys it; resetting the simulation is destroying it and calling Play
 // again. Nothing the play world does reaches the authored layer.
 func (ws *Workspace) Play(name string) (*core.World, error) {
 	app := ws.w.App()
-	w, err := app.CreateWorld(core.WorldConfig{Name: name, Mode: core.WorldPlay})
+	w, err := app.CreateWorld(core.WorldConfig{Name: name, Mode: core.WorldPlay, StepOnly: true})
 	if err != nil {
 		return nil, err
 	}
