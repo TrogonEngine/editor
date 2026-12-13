@@ -35,7 +35,11 @@ type applied struct {
 	pos int64 // one-based journal position, the record's identity
 }
 
-func (a applied) agent() bool { return a.Request != nil && a.Request.Agent != "" }
+// agent reports an agent's batch that the human did not approve in the
+// editor (Batch.Approved).
+func (a applied) agent() bool {
+	return a.Request != nil && a.Request.Agent != "" && !a.Request.Approved
+}
 
 // walk visits the records of the current history newest first, skipping
 // those a later record reverted (and still reverts), until visit returns

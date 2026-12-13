@@ -68,7 +68,7 @@ func (e *studio) run(ctx context.Context) error {
 		}
 	}
 	log := slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
-	e.win = window.New(window.Config{Title: "Trogon   /   " + e.path, Width: 1280, Height: 800, Logger: log, NeedsDraw: func() bool { return e.layer == nil || e.upload }})
+	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, NeedsDraw: func() bool { return e.layer == nil || e.upload }})
 	src := assets.NewMemSource()
 	for _, b := range testscene.Assets() {
 		if err := src.Put(b); err != nil {

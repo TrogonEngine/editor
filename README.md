@@ -1,8 +1,8 @@
-# Trogon Editor
+# Trogon Studio
 
 Scene editor, documents, undo, project browsing and editing tools for Trogon.
 
-Run `CGO_ENABLED=0 go run ./cmd/editor` from this checkout for the graphical editor. The [minimal example](examples/minimal) also works without a display via `go run ./examples/minimal -project ./examples/minimal`. The full Waterworks game integration lives in [Waterworks](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor).
+Run `CGO_ENABLED=0 go run ./cmd/editor` from this checkout for the graphical editor. The [minimal example](examples/minimal) also works without a display via `go run ./examples/minimal -project ./examples/minimal`. The [Waterworks example](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor) shows how to extend Studio with project-specific tools.
 
 ## Development
 
