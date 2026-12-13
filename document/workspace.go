@@ -36,6 +36,10 @@ type Workspace struct {
 	// prefabs holds a digest of every prefab the document instantiates,
 	// read through its prefab source at the fork.
 	prefabs map[uuid.UUID][32]byte
+	// sim is the play copy simulation runs on, made from the authored
+	// layer at revision simRev (see Sim).
+	sim    *core.World
+	simRev uint64
 }
 
 // Fork copies the document's edit world into a new edit world called name,
@@ -130,15 +134,50 @@ func (ws *Workspace) Play(name string) (*core.World, error) {
 	return w, nil
 }
 
-// Discard destroys the workspace's authored layer. Play worlds made from it
-// belong to their callers.
+// Sim returns the play copy the workspace's simulation runs on (sim.*),
+// called name. It is made with [Workspace.Play] on first use, and made
+// again, dropping the run so far, once the authored layer is no longer at
+// revision rev, the caller's count of the batches it applied: simulation
+// always starts from the latest authored state. fresh reports a new copy.
+func (ws *Workspace) Sim(name string, rev uint64) (w *core.World, fresh bool, err error) {
+	if ws.w == nil {
+		return nil, false, errors.New("workspace discarded")
+	}
+	if ws.sim != nil && ws.simRev == rev {
+		return ws.sim, false, nil
+	}
+	if err := ws.DropSim(); err != nil {
+		return nil, false, err
+	}
+	if ws.sim, err = ws.Play(name); err != nil {
+		return nil, false, err
+	}
+	ws.simRev = rev
+	return ws.sim, true, nil
+}
+
+// DropSim destroys the simulation's play copy, if there is one.
+func (ws *Workspace) DropSim() error {
+	if ws.sim == nil {
+		return nil
+	}
+	w := ws.sim
+	ws.sim = nil
+	if !w.Alive() {
+		return nil // already gone, as at shutdown, which destroys newest first
+	}
+	return w.App().DestroyWorld(w)
+}
+
+// Discard destroys the workspace's authored layer and its simulation copy.
+// Other play worlds made from it belong to their callers.
 func (ws *Workspace) Discard() error {
 	if ws.w == nil {
 		return nil
 	}
 	w := ws.w
 	ws.w = nil
-	return w.App().DestroyWorld(w)
+	return errors.Join(ws.DropSim(), w.App().DestroyWorld(w))
 }
 
 // MergeConflict is one reason a merge cannot land.

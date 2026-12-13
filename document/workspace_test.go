@@ -263,3 +263,35 @@ func TestWorkspaceMergeConflicts(t *testing.T) {
 		t.Fatal("merged over the editor's change")
 	}
 }
+
+// TestWorkspaceSimCopy: the simulation's play copy is step-only, kept while
+// the authored layer is unchanged, remade after it changed, and destroyed
+// with the workspace.
+func TestWorkspaceSimCopy(t *testing.T) {
+	prefab := prefabDoc(1)
+	d := labRoom(t, &prefab)
+	ws, err := d.Fork("ws:1")
+	must(t, err)
+	sim, fresh, err := ws.Sim("ws:1~sim", 0)
+	must(t, err)
+	if !fresh || !sim.StepOnly() || sim.Mode() != core.WorldPlay {
+		t.Fatal("sim copy", fresh, sim.StepOnly(), sim.Mode())
+	}
+	again, fresh, err := ws.Sim("ws:1~sim", 0)
+	must(t, err)
+	if again != sim || fresh {
+		t.Fatal("an unchanged workspace remade its sim copy")
+	}
+	_, err = ws.World().Commands().Apply(&core.Batch{Author: core.Author{Kind: core.AuthorAgent, ID: 1}, Commands: []core.Command{lampIntensity(7)}})
+	must(t, err)
+	remade, fresh, err := ws.Sim("ws:1~sim", 1)
+	must(t, err)
+	if !fresh || readField(t, remade, lampIntensity(0).Field).Float32() != 7 {
+		t.Fatal("the sim copy does not follow the authored layer")
+	}
+	n := len(d.World().App().Worlds())
+	must(t, ws.Discard())
+	if got := len(d.World().App().Worlds()); got != n-2 {
+		t.Fatal("discard left worlds behind", n, got)
+	}
+}
