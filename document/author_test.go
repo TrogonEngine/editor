@@ -206,3 +206,25 @@ func TestUndoOwnCheckedAcrossDocuments(t *testing.T) {
 		t.Fatal("plain redo", position(o))
 	}
 }
+
+// TestApprovedBatchIsOwn: a batch the human approved in the editor, such as
+// an accepted Lab proposal, is the human's own Ctrl+Z step.
+func TestApprovedBatchIsOwn(t *testing.T) {
+	a, root, _ := fixture(t)
+	d := openRoom(t, a, root, false)
+	agentBatch(t, d, "a", "shelf", 1, moveShelf(9))
+	batch := Batch{AgentID: "editor.proposal", IdempotencyKey: "p", Label: "proposal", Approved: true, Commands: []core.Command{move(4)}}
+	_, err := d.ApplyBatch(batch)
+	must(t, err)
+	batch.Approved = false
+	if _, err := d.ApplyBatch(batch); err == nil {
+		t.Fatal("reused key with different approval")
+	}
+	must(t, d.UndoOwn())
+	if position(d) != 1.5 || shelf(d) != 9 {
+		t.Fatal(position(d), shelf(d))
+	}
+	if err := d.UndoOwn(); !errors.Is(err, ErrHistory) {
+		t.Fatal("undid the unapproved agent batch", err)
+	}
+}

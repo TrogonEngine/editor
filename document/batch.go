@@ -25,6 +25,10 @@ type Batch struct {
 	Commands                []core.Command
 	Preconditions           []core.Precondition
 	Spawns                  [][]world.SceneComponent
+	// Approved marks a batch the human approved in the editor, such as an
+	// accepted Lab proposal: the editor's Ctrl+Z ([UndoOwnChecked]) treats
+	// it as the human's own step. Other agent batches it never undoes.
+	Approved bool
 }
 
 // BatchResult identifies the original edit even after undo or a later save.
@@ -44,6 +48,7 @@ type receipt struct {
 	Revision uint64
 	Minted   []uuid.UUID `json:",omitempty"`
 	Session  uint32      `json:",omitempty"` // attributes the edit for history.revert_session
+	Approved bool        `json:",omitempty"` // see Batch.Approved
 }
 
 // Keep the result on disk with the edit, including for saved or undone
@@ -93,7 +98,7 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 	if err := j.requestSpace(now.UnixMilli()); err != nil {
 		return BatchResult{}, err
 	}
-	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(24 * time.Hour).UnixMilli(), Session: b.SessionID}
+	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(24 * time.Hour).UnixMilli(), Session: b.SessionID, Approved: b.Approved}
 	if len(b.Spawns) != 0 {
 		err = d.spawnBatch(b, req)
 	} else {
@@ -159,6 +164,11 @@ func (b Batch) digest() ([32]byte, error) {
 		return nil
 	}
 	blob([]byte(b.Label))
+	if b.Approved {
+		number(1)
+	} else {
+		number(0)
+	}
 	number(uint64(len(b.Preconditions)))
 	for _, p := range b.Preconditions {
 		h.Write(p.Entity[:])
