@@ -2,6 +2,8 @@ package document
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"uuid"
 
@@ -166,4 +168,41 @@ func TestHistoryRevertSession(t *testing.T) {
 		t.Fatal("recovered", position(d), shelf(d))
 	}
 	must(t, d.Close())
+}
+
+// TestUndoOwnCheckedAcrossDocuments: the editor's Ctrl+Z over several open
+// documents skips an agent batch in another document, and stays plain
+// history navigation while the editor's edit is newest.
+func TestUndoOwnCheckedAcrossDocuments(t *testing.T) {
+	a, root, orig := fixture(t)
+	must(t, os.WriteFile(filepath.Join(root, "other.scene"), orig, 0600))
+	d := openRoom(t, a, root, false)
+	o, err := Open(a, root, "other.scene", false)
+	must(t, err)
+	docs := []*Document{d, o}
+
+	must(t, d.Edit("door", move(4)))
+	agentBatch(t, o, "a", "shelf", 1, moveShelf(9))
+	must(t, UndoOwnChecked(docs, false, nil))
+	if position(d) != 1.5 || shelf(o) != 9 {
+		t.Fatal("undo", position(d), shelf(o))
+	}
+	if err := UndoOwnChecked(docs, false, nil); !errors.Is(err, ErrHistory) {
+		t.Fatal("undid an agent batch", err)
+	}
+	must(t, UndoOwnChecked(docs, true, nil))
+	if position(d) != 4 || shelf(o) != 9 {
+		t.Fatal("redo", position(d), shelf(o))
+	}
+
+	// The editor's newest edit is plain navigation, redo included.
+	must(t, o.Edit("other door", move(2)))
+	must(t, UndoOwnChecked(docs, false, nil))
+	if position(o) != 1.5 || shelf(o) != 9 || o.history.cursor != o.history.count-1 {
+		t.Fatal("plain undo", position(o), shelf(o))
+	}
+	must(t, UndoOwnChecked(docs, true, nil))
+	if position(o) != 2 {
+		t.Fatal("plain redo", position(o))
+	}
 }
