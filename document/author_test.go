@@ -228,3 +228,52 @@ func TestApprovedBatchIsOwn(t *testing.T) {
 		t.Fatal("undid the unapproved agent batch", err)
 	}
 }
+
+// TestHistoryUndoSpawnBatch: history.undo of an agent's spawn batch
+// removes its entities, refuses while the human edited one of them or
+// refers to it, and survives a reopen.
+func TestHistoryUndoSpawnBatch(t *testing.T) {
+	a, root, _ := fixture(t)
+	d := openRoom(t, a, root, false)
+	st, _ := world.StoreOf(d.World())
+	sc, err := world.ParseScene([]byte(`{"schema_version":1,"entities":[{"id":"00000000-0000-7000-8000-000000000031","components":{"world.transform":{"position":[5,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}]}`), st.Types(), nil)
+	must(t, err)
+	id := sc.Entities[0].ID
+	if _, err := d.ApplyBatch(Batch{AgentID: "a", IdempotencyKey: "bad", SessionID: 1, Label: "crate",
+		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{id, id}}); core.CodeOf(err) != core.CodeInvalid {
+		t.Fatal("spawn IDs that do not match the spawns", err)
+	}
+	res, err := d.ApplyBatch(Batch{AgentID: "a", IdempotencyKey: "crate", SessionID: 1, Label: "crate",
+		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{id}})
+	must(t, err)
+	if len(res.Minted) != 1 || res.Minted[0] != id {
+		t.Fatal("spawn kept its ID", res.Minted)
+	}
+	moveCrate := core.SetField(id, world.TransformComponentID, 1, core.Vec3Value([3]float32{6, 0, 0}))
+	must(t, d.Edit("crate", moveCrate))
+	if got := undoConflict(t, d.UndoBatch(res.Revision, "a")); len(got) != 1 || got[0] != id {
+		t.Fatal(got)
+	}
+	must(t, d.UndoOwn())
+	parent := core.SetField(shelfID, world.ParentComponentID, 1, core.UUIDValue(id))
+	must(t, d.Edit("shelf on crate", parent))
+	if got := undoConflict(t, d.UndoBatch(res.Revision, "a")); len(got) != 1 || got[0] != shelfID {
+		t.Fatal("removed an entity the shelf hangs from", got)
+	}
+	must(t, d.UndoOwn())
+	must(t, d.UndoBatch(res.Revision, "a"))
+	if _, ok := st.Lookup(id); ok {
+		t.Fatal("history.undo left the crate")
+	}
+	must(t, d.Close())
+	d = openRoom(t, a, root, true)
+	st, _ = world.StoreOf(d.World())
+	if _, ok := st.Lookup(id); ok || position(d) != 1.5 {
+		t.Fatal("recovered", ok, position(d))
+	}
+	must(t, d.Undo())
+	if _, ok := st.Lookup(id); !ok {
+		t.Fatal("undo of the recovered revert")
+	}
+	must(t, d.Close())
+}
