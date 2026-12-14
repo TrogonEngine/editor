@@ -46,6 +46,8 @@ github.com/trogonengine/ui v0.0.0-20261213023417-4880990b6629 h1:C3uoMoioFTRsgNb
 github.com/trogonengine/ui v0.0.0-20261213023417-4880990b6629/go.mod h1:NpP/oYB9f0RMQ9lk2BHSg4p3QwQfjlfDt4PaET8vk18=
 github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d h1:jZxHkTVTN+mHhKyeeId75lI1bOmii463EpFK2jV0ano=
 github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d/go.mod h1:Y0ue5lzP9bgqUcEvoUmNkAx6lVu8QDb2H1xopCExMTE=
+github.com/trogonengine/worlds v0.1.0-alpha.2 h1:5dHrEwmvEFWulhPwdpLC+b5WcR7G+MvzPffGV4RD5as=
+github.com/trogonengine/worlds v0.1.0-alpha.2/go.mod h1:udSvc4R+RA/S/jG5DE+9dAL1KPgMsaVWyAIk67L1huU=
 golang.org/x/image v0.45.0 h1:FMb1nTbH5H9vF55SriQHgFw5GnNL9Jg6L25BwXKzhB0=
 golang.org/x/image v0.45.0/go.mod h1:n62x/7RqlwXDvGsSU4u6IUTUf6KghUZ9Bt7cG/T9Fx4=
 golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=

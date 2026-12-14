@@ -15,6 +15,7 @@ import (
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/inspector"
+	"github.com/trogonengine/editor/layout"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/render/scene2d"
 )
@@ -51,6 +52,12 @@ func sprite(n node) scene2d.Sprite {
 	c := [...]uint32{map2d.Marker: 0x7088a8, map2d.Solid: 0x5b6b7c, map2d.Goal: 0x8fd19e, map2d.Player: orange, map2d.Unsupported: 0xff6b6b}[n.role]
 	if n.role == map2d.Marker && n.kind != authored {
 		c = []uint32{white, 0x8fd19e, orange, 0xff6b6b}[n.kind]
+	}
+	if n.tint != 0 {
+		c = n.tint
+	}
+	if n.piece != nil && n.piece.Role == layout.Room {
+		layer = -1 // a room's checkpoint lies under its walls and items
 	}
 	return scene2d.Sprite{Name: n.name, Rect: scene2d.Rect{X: b.MinX, Y: -b.MaxY, W: b.MaxX - b.MinX, H: b.MaxY - b.MinY},
 		Layer: layer, Color: color.NRGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 255}}

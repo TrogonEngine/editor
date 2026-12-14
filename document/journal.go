@@ -50,7 +50,10 @@ type record struct {
 	RedoEnd  int            `json:",omitempty"`
 	Lights   []lightRecord  `json:",omitempty"`
 	Entities []byte         `json:",omitempty"`
-	Remove   bool           `json:",omitempty"`
+	// Replaced holds the entities a Replace took out when it added
+	// Entities: applying the record swaps one set for the other.
+	Replaced []byte `json:",omitempty"`
+	Remove   bool   `json:",omitempty"`
 	// Links records, on the side a move removes entities from, the scene
 	// they went to, so references left behind stay qualified on replay.
 	Links     map[uuid.UUID]uuid.UUID `json:",omitempty"`

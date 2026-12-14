@@ -260,7 +260,9 @@ func (e *studio) paintScene(p painter, size image.Point) {
 		heading(x, 369, fmt.Sprintf("Step / snap   %.2f m", gridStep))
 		buttonAt(x, h-100, 202, "Frame selection     F", platform.KeyF, false, white, field)
 	}
-	if e.graph != nil {
+	if e.layout != nil {
+		e.paintLayout(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+	} else if e.graph != nil {
 		e.paintGraph(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	}
 }

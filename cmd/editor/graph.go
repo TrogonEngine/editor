@@ -310,7 +310,7 @@ func (e *studio) selectIssue() {
 // viewRect is the viewport, narrowed by the graph panel when one shows.
 func (e *studio) viewRect(size image.Point) image.Rectangle {
 	r := viewportRect(size)
-	if e.graph != nil || e.ui.on {
+	if e.graph != nil || e.layout != nil || e.ui.on {
 		r.Max.X -= graphWidth
 	}
 	return r
