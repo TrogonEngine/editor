@@ -2,7 +2,9 @@ package document
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"os"
 	"uuid"
 
 	"github.com/trogonengine/core"
@@ -28,6 +30,39 @@ func (c *Conflict) Error() string {
 	return fmt.Sprintf("%s: %d merge conflict(s): %s", c.Document.w.Name(), len(c.Fields), c.Fields[0].Reason)
 }
 func (*Conflict) Unwrap() error { return ErrExternal }
+
+// Choose takes one side for every conflicting field: merge.Ours keeps the
+// editor's value, merge.Theirs the one on disk. Set a single entry of
+// Resolution.Choices to choose per field.
+func (c *Conflict) Choose(side merge.Side) {
+	for _, f := range c.Fields {
+		c.Resolution.Choices[f.Path] = side
+	}
+}
+
+// RecoveryConflict compares a replayed document with its scene, changed on
+// disk after the journal was written (see PendingMerge). It returns the
+// fields both sides changed differently, each with both candidate values.
+// Save refuses them until every one has an explicit choice. Independent
+// changes merge on Save and return nil here.
+func (d *Document) RecoveryConflict() (*Conflict, error) {
+	if !d.pendingMerge {
+		return nil, nil
+	}
+	disk, err := os.ReadFile(d.path)
+	if err != nil {
+		return nil, err
+	}
+	ours, err := d.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	_, _, err = d.reconcile(ours, disk, Resolution{})
+	if c, ok := errors.AsType[*Conflict](err); ok {
+		return c, nil
+	}
+	return nil, err
+}
 
 // SaveResolved rechecks all inputs before applying any choices. An edit
 // made while the dialog was open triggers a fresh comparison.
