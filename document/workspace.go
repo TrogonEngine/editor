@@ -187,9 +187,11 @@ type MergeConflict struct {
 	// Reason is "changed" (the entity was written in the edit world since
 	// the fork), "deleted" (it is gone from the edit world), "reference"
 	// (a merged field refers to an entity gone from the edit world),
-	// "prefab" (a prefab document changed since the fork), or "added" and
-	// "removed" (the workspace created or destroyed the entity; Stage A
-	// merges field changes only).
+	// "prefab" (a prefab document changed since the fork), "added" (the
+	// workspace created the entity and its ID is taken in the edit world,
+	// or it also changed existing entities: one merge lands either new
+	// entities or field changes) or "removed" (the workspace destroyed the
+	// entity; Stage A does not merge removals).
 	Reason string
 }
 
@@ -210,22 +212,41 @@ func (e *MergeConflictError) Error() string {
 // the fork, as commands, and the entities it added or removed. Runtime
 // fields are not compared: they are not part of the authored layer.
 func (ws *Workspace) Diff() ([]core.Command, []MergeConflict, error) {
+	cmds, structural, _, err := ws.diff()
+	return cmds, structural, err
+}
+
+// diff is [Workspace.Diff] that also returns the added entities as the
+// workspace holds them now.
+func (ws *Workspace) diff() (cmds []core.Command, structural []MergeConflict, added []world.SceneEntity, err error) {
 	if ws.w == nil {
-		return nil, nil, errors.New("workspace discarded")
+		return nil, nil, nil, errors.New("workspace discarded")
 	}
 	app := ws.w.App()
 	tmp, err := app.CreateWorld(core.WorldConfig{Name: ws.w.Name() + ":base", Mode: core.WorldEdit})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer func() { err = errors.Join(err, app.DestroyWorld(tmp)) }()
 	bst, _ := world.StoreOf(tmp)
 	if err := world.LoadWorld(bst, ws.base, core.ScenePersist); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cur, _ := world.StoreOf(ws.w)
-	cmds, structural := diffScenes(world.Capture(bst, core.ScenePersist), world.Capture(cur, core.ScenePersist), cur.Types())
-	return cmds, structural, err
+	now := world.Capture(cur, core.ScenePersist)
+	cmds, structural = diffScenes(world.Capture(bst, core.ScenePersist), now, cur.Types())
+	isAdded := make(map[uuid.UUID]bool)
+	for _, c := range structural {
+		if c.Reason == "added" {
+			isAdded[c.Entity] = true
+		}
+	}
+	for _, e := range now.Entities {
+		if isAdded[e.ID] {
+			added = append(added, e)
+		}
+	}
+	return cmds, structural, added, err
 }
 
 // diffScenes compares two captures field by field. A field missing from a
@@ -305,18 +326,51 @@ func sameValue(a, b core.Value) bool {
 // attributed undo step through [Document.ApplyBatch]: b supplies the
 // agent, session, idempotency key and label, and Merge fills in the
 // commands and one precondition per changed entity at its fork revision.
-// If any entity changed or vanished in the edit world since the fork, a
-// merged reference points at a vanished entity, a prefab document changed,
-// or the workspace added or removed entities, nothing is applied and the
-// error is a [MergeConflictError] listing every conflict. A workspace with
-// no changes returns a zero result.
+// Entities the workspace added land, with the IDs they have there, as one
+// spawn step instead, when the workspace changed no existing entity; the
+// agent's history.undo of that step removes them again. If any entity
+// changed or vanished in the edit world since the fork, a merged reference
+// points at a vanished entity, an added entity's ID is taken, a prefab
+// document changed, or the workspace removed entities or both added
+// entities and changed others, nothing is applied and the error is a
+// [MergeConflictError] listing every conflict. A workspace with no changes
+// returns a zero result.
 func (d *Document) Merge(ws *Workspace, b Batch) (BatchResult, error) {
 	if ws.doc != d {
 		return BatchResult{}, core.Codef(core.CodeInvalid, "workspace was forked from another document")
 	}
-	cmds, conflicts, err := ws.Diff()
+	cmds, structural, added, err := ws.diff()
 	if err != nil {
 		return BatchResult{}, err
+	}
+	conflicts := slices.DeleteFunc(structural, func(c MergeConflict) bool { return c.Reason == "added" })
+	st, _ := world.StoreOf(d.w)
+	schemas := d.w.App().Schemas()
+	if len(added) > 0 {
+		mine := make(map[uuid.UUID]bool, len(added))
+		for _, e := range added {
+			mine[e.ID] = true
+		}
+		for _, e := range added {
+			if _, taken := st.Lookup(e.ID); taken || len(cmds) > 0 {
+				conflicts = append(conflicts, MergeConflict{Entity: e.ID, Reason: "added"})
+			}
+			for _, c := range e.Components {
+				ct, ok := st.Types().ByName(c.Name)
+				if !ok {
+					continue
+				}
+				for _, f := range c.Fields {
+					if fs, ok := schemas.Field(ct.ID(), f.ID); ok && fs.Reference == "entity" {
+						for ref := range entityRefs(f.Value) {
+							if _, ok := st.Lookup(ref); !ok && !mine[ref] {
+								conflicts = append(conflicts, MergeConflict{Entity: ref, Reason: "reference"})
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	now, err := d.prefabDigests()
 	if err != nil {
@@ -327,9 +381,7 @@ func (d *Document) Merge(ws *Workspace, b Batch) (BatchResult, error) {
 			conflicts = append(conflicts, MergeConflict{Prefab: id, Reason: "prefab"})
 		}
 	}
-	st, _ := world.StoreOf(d.w)
 	target := st.(core.CommandTarget)
-	schemas := d.w.App().Schemas()
 	var pre []core.Precondition
 	seen := make(map[uuid.UUID]bool)
 	for _, c := range cmds {
@@ -370,13 +422,21 @@ func (d *Document) Merge(ws *Workspace, b Batch) (BatchResult, error) {
 		})
 		return BatchResult{}, &core.CodedError{Code: core.CodeConflict, Msg: "workspace merge", Err: &MergeConflictError{conflicts}}
 	}
-	if len(cmds) == 0 {
-		return BatchResult{}, nil
-	}
-	b.Commands, b.Preconditions, b.Spawns = cmds, pre, nil
 	if b.Label == "" {
 		b.Label = "Merge " + ws.w.Name()
 	}
+	if len(added) > 0 && len(cmds) == 0 {
+		b.Commands, b.Preconditions, b.Spawns, b.SpawnIDs = nil, nil, nil, nil
+		for _, e := range added {
+			b.Spawns = append(b.Spawns, e.Components)
+			b.SpawnIDs = append(b.SpawnIDs, e.ID)
+		}
+		return d.ApplyBatch(b)
+	}
+	if len(cmds) == 0 {
+		return BatchResult{}, nil
+	}
+	b.Commands, b.Preconditions, b.Spawns, b.SpawnIDs = cmds, pre, nil, nil
 	return d.ApplyBatch(b)
 }
 

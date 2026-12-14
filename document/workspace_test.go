@@ -295,3 +295,111 @@ func TestWorkspaceSimCopy(t *testing.T) {
 		t.Fatal("discard left worlds behind", n, got)
 	}
 }
+
+// spawnInWorkspace adds entities to a workspace the way an agent's
+// cmd.batch does, from scene JSON.
+func spawnInWorkspace(t *testing.T, ws *Workspace, entities string) {
+	t.Helper()
+	st, _ := world.StoreOf(ws.World())
+	sc, err := world.ParseScene([]byte(`{"schema_version":1,"entities":[`+entities+`]}`), st.Types(), nil)
+	must(t, err)
+	_, err = world.Instantiate(st, sc, core.ScenePersist)
+	must(t, err)
+}
+
+// TestWorkspaceMergeAddedEntities: entities a workspace added land with
+// their IDs as one agent step; the editor's Ctrl+Z leaves them, and
+// history.undo of the merge removes them and only them.
+func TestWorkspaceMergeAddedEntities(t *testing.T) {
+	prefab := prefabDoc(1)
+	d := labRoom(t, &prefab)
+	before := snapshot(t, d)
+	ws, err := d.Fork("ws:1")
+	must(t, err)
+	defer ws.Discard()
+	newLamp, child := worldtest.ID(20), worldtest.ID(21)
+	spawnInWorkspace(t, ws, fmt.Sprintf(`
+		{"id":"%s","components":{"gfx.light":{"intensity":9,"range":6},"world.transform":{"position":[3,2,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}},
+		{"id":"%s","components":{"world.parent":{"entity":"%s"},"world.transform":{"position":[0,-1,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}`,
+		newLamp, child, newLamp))
+
+	res, err := d.Merge(ws, Batch{AgentID: "a", IdempotencyKey: "merge-1", SessionID: 1, Label: "two lamps"})
+	must(t, err)
+	if res.Revision == 0 || len(res.Minted) != 2 {
+		t.Fatal(res)
+	}
+	if got := readField(t, d.World(), core.FieldRef{Entity: newLamp, Component: gfx.SceneLightComponentID, Field: 3}); got.Float32() != 9 {
+		t.Fatal("added lamp", got)
+	}
+	again, err := d.Merge(ws, Batch{AgentID: "a", IdempotencyKey: "merge-1", SessionID: 1, Label: "two lamps"})
+	must(t, err)
+	if !again.Replayed || again.Revision != res.Revision {
+		t.Fatal("retry of the merge was not idempotent", again)
+	}
+
+	must(t, d.Edit("dim", lampIntensity(0.5)))
+	must(t, d.UndoOwn())
+	st, _ := world.StoreOf(d.World())
+	if _, ok := st.Lookup(newLamp); !ok {
+		t.Fatal("the editor's Ctrl+Z took back the agent's entities")
+	}
+	must(t, d.UndoBatch(res.Revision, "a"))
+	if _, ok := st.Lookup(child); ok {
+		t.Fatal("history.undo left the agent's entities")
+	}
+	if !bytes.Equal(snapshot(t, d), before) {
+		t.Fatalf("history.undo did not restore the room:\n%s", snapshot(t, d))
+	}
+	if err := d.UndoBatch(res.Revision, "a"); core.CodeOf(err) != core.CodeNotFound {
+		t.Fatal("undid a merge twice", err)
+	}
+	// The revert is one plain history step.
+	must(t, d.Undo())
+	if _, ok := st.Lookup(child); !ok {
+		t.Fatal("undo of the revert did not bring the entities back")
+	}
+	must(t, d.Redo())
+	if _, ok := st.Lookup(newLamp); ok {
+		t.Fatal("redo of the revert left the entities")
+	}
+}
+
+// TestWorkspaceMergeAddedConflicts refuses added entities whose ID is
+// taken, that refer to an entity gone from the room, or that come with
+// changes to existing entities.
+func TestWorkspaceMergeAddedConflicts(t *testing.T) {
+	prefab := prefabDoc(1)
+	d := labRoom(t, &prefab)
+	ws, err := d.Fork("ws:1")
+	must(t, err)
+	defer ws.Discard()
+	gone := worldtest.ID(90)
+	spawnInWorkspace(t, ws, fmt.Sprintf(`{"id":"%s","components":{"world.parent":{"entity":"%s"},"world.transform":{"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}`, worldtest.ID(22), gone))
+	_, err = ws.World().Commands().Apply(&core.Batch{Author: core.Author{Kind: core.AuthorAgent, ID: 1}, Commands: []core.Command{lampIntensity(7)}})
+	must(t, err)
+	before := snapshot(t, d)
+	_, err = d.Merge(ws, Batch{AgentID: "a", IdempotencyKey: "m", SessionID: 1})
+	got := mergeConflicts(t, err)
+	want := []MergeConflict{{Entity: worldtest.ID(22), Reason: "added"}, {Entity: gone, Reason: "reference"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatal(got)
+	}
+	if !bytes.Equal(snapshot(t, d), before) {
+		t.Fatal("a refused merge changed the document")
+	}
+
+	taken, err := d.Fork("ws:2")
+	must(t, err)
+	defer taken.Discard()
+	spawnInWorkspace(t, taken, fmt.Sprintf(`{"id":"%s","components":{"world.transform":{"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}`, worldtest.ID(23)))
+	st, _ := world.StoreOf(d.World())
+	sc, err := world.ParseScene([]byte(fmt.Sprintf(`{"schema_version":1,"entities":[{"id":"%s","components":{"world.transform":{"position":[1,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}]}`, worldtest.ID(23))), st.Types(), nil)
+	must(t, err)
+	_, err = d.ApplyBatch(Batch{AgentID: "b", IdempotencyKey: "k", SessionID: 2, Label: "same id",
+		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{worldtest.ID(23)}})
+	must(t, err)
+	_, err = d.Merge(taken, Batch{AgentID: "a", IdempotencyKey: "m2", SessionID: 1})
+	if got := mergeConflicts(t, err); len(got) != 1 || got[0] != (MergeConflict{Entity: worldtest.ID(23), Reason: "added"}) {
+		t.Fatal(got)
+	}
+}

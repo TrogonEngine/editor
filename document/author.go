@@ -1,6 +1,7 @@
 package document
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -233,8 +234,12 @@ func (d *Document) RevertSession(agent string, session uint32, since uint64, by 
 }
 
 // revert applies one step that takes back targets, newest first. Only
-// field edits can be taken back out of order.
+// field edits, and one added set of entities on its own, can be taken
+// back out of order.
 func (d *Document) revert(targets []applied, by string, redo bool, label string) error {
+	if t := targets[0]; len(targets) == 1 && len(t.Entities) > 0 && t.Peer == "" && t.Opaque == nil && len(t.Lights) == 0 {
+		return d.revertEntities(t, by, redo, label)
+	}
 	st, _ := world.StoreOf(d.w)
 	cur := st.(core.CommandTarget)
 	want := make(map[core.FieldRef]core.Value)
@@ -296,4 +301,85 @@ func cmpOr(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// revertEntities takes back one entity record out of order: entities an
+// agent's batch (or a paste) added are removed, and the undo of such a
+// removal puts them back. It refuses while an added entity changed since,
+// or another entity refers to it, so no later edit is lost with it.
+func (d *Document) revertEntities(t applied, by string, redo bool, label string) error {
+	st, _ := world.StoreOf(d.w)
+	types := st.Types()
+	sc, err := world.ParseScene(t.Entities, types, world.SceneMigrations())
+	if err != nil {
+		return err
+	}
+	remove := !t.Remove
+	ids := make(map[uuid.UUID]bool, len(sc.Entities))
+	for _, e := range sc.Entities {
+		ids[e.ID] = true
+	}
+	var stale []uuid.UUID
+	if remove {
+		encode := func(e world.SceneEntity) []byte {
+			b, err := world.MarshalScene(&world.Scene{Entities: []world.SceneEntity{e}}, types)
+			if err != nil {
+				return nil
+			}
+			return b
+		}
+		was := make(map[uuid.UUID][]byte, len(sc.Entities))
+		for _, e := range sc.Entities {
+			was[e.ID] = encode(e)
+		}
+		schemas := d.w.App().Schemas()
+		seen := 0
+		for _, e := range world.Capture(st, core.ScenePersist).Entities {
+			if ids[e.ID] {
+				seen++
+				if b := encode(e); b == nil || !bytes.Equal(b, was[e.ID]) {
+					stale = append(stale, e.ID)
+				}
+				continue
+			}
+			for _, c := range e.Components {
+				ct, ok := types.ByName(c.Name)
+				if !ok {
+					continue
+				}
+				for _, f := range c.Fields {
+					if fs, ok := schemas.Field(ct.ID(), f.ID); ok && fs.Reference == "entity" {
+						for ref := range entityRefs(f.Value) {
+							if ids[ref] {
+								stale = append(stale, e.ID)
+							}
+						}
+					}
+				}
+			}
+		}
+		if seen != len(ids) {
+			for id := range ids {
+				if _, ok := st.Lookup(id); !ok {
+					stale = append(stale, id)
+				}
+			}
+		}
+	} else {
+		for id := range ids {
+			if _, ok := st.Lookup(id); ok {
+				stale = append(stale, id)
+			}
+		}
+	}
+	if len(stale) > 0 {
+		slices.SortFunc(stale, uuid.UUID.Compare)
+		return &core.CodedError{Code: core.CodeConflict, Msg: "undo refused", Err: &UndoConflictError{slices.Compact(stale)}}
+	}
+	r := record{Label: label, By: by, Redo: redo, Reverts: []int64{t.pos}, Entities: t.Entities, Remove: remove, Links: t.Links}
+	if err := d.applyEntities(r); err != nil {
+		return err
+	}
+	d.current = uint64(d.journal.end) + 1
+	return d.appendRecord(r)
 }

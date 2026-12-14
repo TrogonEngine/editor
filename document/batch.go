@@ -25,6 +25,9 @@ type Batch struct {
 	Commands                []core.Command
 	Preconditions           []core.Precondition
 	Spawns                  [][]world.SceneComponent
+	// SpawnIDs, when set, are the IDs of Spawns, in order, in place of
+	// minted ones: a workspace merge keeps the IDs the agent named.
+	SpawnIDs []uuid.UUID
 	// Approved marks a batch the human approved in the editor, such as an
 	// accepted Lab proposal: the editor's Ctrl+Z ([UndoOwnChecked]) treats
 	// it as the human's own step. Other agent batches it never undoes.
@@ -118,13 +121,16 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 
 func (d *Document) spawnBatch(b Batch, req *receipt) error {
 	sc := &world.Scene{}
-	for _, components := range b.Spawns {
+	for n, components := range b.Spawns {
 		// MarshalScene sorts both slices. Keep the caller's payload intact.
 		cs := slices.Clone(components)
 		for i := range cs {
 			cs[i].Fields = slices.Clone(cs[i].Fields)
 		}
 		id := uuid.NewV4()
+		if b.SpawnIDs != nil {
+			id = b.SpawnIDs[n]
+		}
 		req.Minted = append(req.Minted, id)
 		sc.Entities = append(sc.Entities, world.SceneEntity{ID: id, Components: cs})
 	}
@@ -146,6 +152,18 @@ func (b Batch) digest() ([32]byte, error) {
 	}
 	if max(len(b.Commands), len(b.Spawns), len(b.Preconditions)) > core.MaxBatchCommands {
 		return [32]byte{}, core.Codef(core.CodeQuota, "batch too large")
+	}
+	if b.SpawnIDs != nil {
+		if len(b.SpawnIDs) != len(b.Spawns) {
+			return [32]byte{}, core.Codef(core.CodeInvalid, "expected one spawn ID per spawn")
+		}
+		seen := make(map[uuid.UUID]bool, len(b.SpawnIDs))
+		for _, id := range b.SpawnIDs {
+			if id == (uuid.UUID{}) || seen[id] {
+				return [32]byte{}, core.Codef(core.CodeInvalid, "spawn IDs must be set and distinct")
+			}
+			seen[id] = true
+		}
 	}
 	h := sha256.New()
 	var buf [binary.MaxVarintLen64]byte
@@ -181,6 +199,10 @@ func (b Batch) digest() ([32]byte, error) {
 		if err := field(c.Field.Field, c.Value); err != nil {
 			return [32]byte{}, err
 		}
+	}
+	number(uint64(len(b.SpawnIDs)))
+	for _, id := range b.SpawnIDs {
+		h.Write(id[:])
 	}
 	number(uint64(len(b.Spawns)))
 	left := core.MaxBatchCommands

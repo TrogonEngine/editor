@@ -239,7 +239,9 @@ func (d *Document) navigate(dir int) error {
 	}
 	if len(r.Entities) > 0 {
 		r.Direction = dir
-		r.Remove = dir < 0
+		// An insert is undone by a removal; a revert that removed an
+		// agent's entities (author.go) is undone by inserting them.
+		r.Remove = r.Remove != (dir < 0)
 		if err := d.applyEntities(r); err != nil {
 			return err
 		}
