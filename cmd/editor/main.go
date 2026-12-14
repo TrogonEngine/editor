@@ -61,9 +61,8 @@ type studio struct {
 	layer                 *image.RGBA
 	buttons               []button
 	drag                  *drag
-	flat                  bool // the 2D view
-	fieldTop              int  // first row of the 2D inspector's page
-	ticks                 int  // simulation ticks since the last preview step
+	fieldTop              int // first row of the 2D inspector's page
+	ticks                 int // simulation ticks since the last preview step
 	err                   error
 }
 
@@ -234,17 +233,23 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case key == keyPlay || key == platform.KeyEscape && e.play != nil:
 		if e.play == nil {
 			e.route = nil
-			if e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
+			err = e.startWalk()
+			if e.walk == nil && e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
 				e.route = map2d.NewRun(map2d.DefaultRoute)
 			}
 		}
+		if err != nil {
+			break
+		}
 		err = e.toggle()
 		e.status = "Stopped    /    Play changes discarded"
-		if e.route != nil && e.play == nil {
-			e.status = "Stopped    /    Route " + e.route.Result().String() + "    /    Play changes discarded"
-		}
-		if e.play != nil {
+		switch {
+		case e.play != nil:
 			e.status = "Playing a copy    /    Changes are temporary"
+		case e.walk != nil:
+			e.status = "Stopped    /    " + e.walkStatus() + "    /    Play changes discarded"
+		case e.route != nil:
+			e.status = "Stopped    /    Route " + e.route.Result().String() + "    /    Play changes discarded"
 		}
 	case key == keyCanvas:
 		switch {
@@ -259,6 +264,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case key == keyFlat:
 		e.flat, e.drag = !e.flat, nil
 		e.status = "3D view"
+		e.refresh(id) // a layout shows one projection per view
 		if e.flat {
 			e.frameMap(e.layerSize())
 			e.status = "2D view    /    XY plane, Y up    /    Ctrl+N tile   Ctrl+G goal   Ctrl+P player"
@@ -276,6 +282,10 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.status = "Redo    /    " + e.scene.Path
 	case ctrl && key == platform.KeyTab:
 		id = e.nextRoom()
+	case ctrl && key == keyRegenerate:
+		err = e.regenerateNext()
+	case ctrl && key == keyLockRoom:
+		err = e.lockRoom()
 	case ctrl && key == platform.KeyN && e.flat:
 		id, err = e.addPiece(map2d.Solid)
 		e.status = "Added tile"
@@ -366,7 +376,10 @@ func (e *studio) advance(ticks int) {
 	if e.route != nil {
 		e.status = "Playing a copy    /    Route " + e.route.Result().String()
 	}
-	if e.script != nil || e.route != nil {
+	if e.walk != nil {
+		e.status = "Playing a copy    /    " + e.walkStatus()
+	}
+	if e.script != nil || e.route != nil || e.walk != nil {
 		e.refresh(e.current().id)
 		e.redraw()
 	}

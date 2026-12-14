@@ -14,6 +14,7 @@ require (
 	github.com/trogonengine/render v0.1.0-alpha.5
 	github.com/trogonengine/text v0.1.0-alpha.4
 	github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d
+	github.com/trogonengine/worlds v0.1.0-alpha.2
 )
 
 require (

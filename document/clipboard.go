@@ -82,6 +82,9 @@ func (d *Document) insertRecord(r record) (bool, error) {
 }
 
 func (d *Document) applyEntities(r record) error {
+	if len(r.Replaced) > 0 {
+		return d.applyReplace(r)
+	}
 	st, _ := world.StoreOf(d.w)
 	sc, err := world.ParseScene(r.Entities, st.Types(), world.SceneMigrations())
 	if err != nil {
@@ -97,15 +100,7 @@ func (d *Document) applyEntities(r record) error {
 		}
 		ids[e.ID] = true
 	}
-	remove := func() {
-		for _, e := range sc.Entities {
-			if obj, ok := st.Lookup(e.ID); ok {
-				_ = st.Destroy(obj)
-			}
-		}
-		st.HierarchyChanged()
-		st.Propagate()
-	}
+	remove := func() { d.destroy(sc) }
 	// Links are hints for Snapshot, which uses only those its references
 	// still need, so they are added and never taken back on undo.
 	links := r.Links

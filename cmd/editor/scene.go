@@ -8,6 +8,7 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/layout"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
 )
@@ -21,8 +22,10 @@ type node struct {
 	pose  world.GlobalTransform
 	key   string // a preview instance's key; empty for scene entities
 	kind  kind
-	box   map2d.Box  // its rectangle on the XY plane, for the 2D view
-	role  map2d.Role // what it is in a 2D map
+	box   map2d.Box     // its rectangle on the XY plane, for the 2D view
+	role  map2d.Role    // what it is in a 2D map
+	piece *layout.Piece // what it is in the scene's layout, if anything
+	tint  uint32        // a layout piece's colour; 0 for the default
 }
 
 // kind tells scene entities from the graph preview's instances.
@@ -51,6 +54,13 @@ type session struct {
 	// in the 2D view and the map has a player. It stays after Stop with
 	// the result of the last run.
 	route *map2d.Run
+	// walk is the layout route of the projection in front, when Play
+	// starts in a scene with a layout. It stays after Stop like route.
+	walk *layout.Run
+	// layout is the scene's layout, if any. The 2D view shows its 2D
+	// projection and the 3D view its 3D one.
+	layout *layoutState
+	flat   bool // the 2D view
 	// graph is the procedural graph attached to the scene, if any. Its
 	// preview instances follow the scene's entities in nodes, outside Play.
 	graph *graphPanel
@@ -65,6 +75,7 @@ func (s *session) store() world.Store {
 }
 
 func (s *session) refresh(focus uuid.UUID) {
+	s.loadLayout()
 	st := s.store()
 	st.Propagate()
 	s.nodes = s.nodes[:0]
@@ -75,6 +86,10 @@ func (s *session) refresh(focus uuid.UUID) {
 			continue
 		}
 		id := st.ID(e)
+		piece := s.layout.piece(id)
+		if piece != nil && piece.Projection != s.front() {
+			continue
+		}
 		name := id.String()[:8]
 		if n, ok := st.Get(e, world.NameComponentID).(*world.Name); ok && n.Text.String() != "" {
 			name = n.Text.String()
@@ -84,7 +99,8 @@ func (s *session) refresh(focus uuid.UUID) {
 		}
 		global, _ := world.WorldTransform(st, e)
 		box, role := map2d.Bounds(st, e)
-		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role})
+		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role,
+			piece: piece, tint: s.layout.tint(piece)})
 	}
 	if s.play == nil && s.graph != nil {
 		s.graph.compose(s.scene.Document)
@@ -111,6 +127,9 @@ func (s *session) toggle() error {
 		step := s.script
 		if step == nil && s.route != nil {
 			step = s.route.Step
+		}
+		if step == nil && s.walk != nil {
+			step = s.walk.Step
 		}
 		p, err := s.scene.StartPreview(step)
 		if err != nil {
