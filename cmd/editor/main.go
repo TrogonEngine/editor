@@ -36,6 +36,7 @@ func main() {
 	e := &studio{}
 	flag.StringVar(&e.root, "project", "examples/minimal", "project directory")
 	flag.StringVar(&e.path, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
+	flag.StringVar(&e.screenPath, "screen", "screens/hud.screen", "Game UI screen relative to project, created if missing; empty for none")
 	flag.BoolVar(&e.recover, "recover", false, "reopen the last session and replay unsaved edits from the project journals")
 	flag.Parse()
 	if err := e.run(context.Background()); err != nil {
@@ -51,6 +52,8 @@ type studio struct {
 	view                  viewport
 	win                   *window.Plugin
 	root, path            string
+	screenPath            string // the Game UI screen of the screen view
+	ui                    canvas
 	recover, upload, ctrl bool
 	status                string
 	events                []core.InputEvent
@@ -118,6 +121,12 @@ func (e *studio) Init(a *core.App) error {
 	if err != nil {
 		return err
 	}
+	if err := e.openScreen(a); err != nil {
+		if errors.Is(err, document.ErrRecovery) {
+			return fmt.Errorf("%w: pass -recover to replay edits", err)
+		}
+		return err
+	}
 	if err := e.view.init(a); err != nil {
 		return err
 	}
@@ -150,6 +159,11 @@ func (e *studio) Build(a *core.App) error {
 				x, y := e.pointerX, e.pointerY
 				post(func() { e.pointer(x, y); e.release() })
 				moved = false
+			}
+			if ev.Kind == core.InputText {
+				r := rune(ev.X)
+				post(func() { e.typeRune(r) })
+				continue
 			}
 			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
 				e.ctrl = false
@@ -196,6 +210,11 @@ func (e *studio) Build(a *core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.ui.on {
+		e.screenKey(key, ctrl)
+		e.redraw()
+		return
+	}
 	id := e.current().id
 	var err error
 	if e.drag != nil {
@@ -226,6 +245,16 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 		if e.play != nil {
 			e.status = "Playing a copy    /    Changes are temporary"
+		}
+	case key == keyCanvas:
+		switch {
+		case e.ui.ed == nil:
+			err = errors.New("no screen: pass -screen screens/name.screen")
+		case e.play != nil:
+			err = errors.New("stop Play before opening the screen")
+		default:
+			e.ui.on, e.drag = true, nil
+			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"
 		}
 	case key == keyFlat:
 		e.flat, e.drag = !e.flat, nil

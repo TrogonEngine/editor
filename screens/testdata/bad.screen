@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "safe_area": {"left": 0.05, "top": 0.05, "right": 0.05, "bottom": 0.05},
+  "fields": [{"name": "hp", "sample": "75 / 100"}],
+  "root": {
+    "id": "hud", "anchors": [0, 0, 1, 1], "offsets": [0, 0, 0, 0],
+    "children": [
+      {"id": "banner", "style": "panel", "anchors": [0.5, 0, 0.5, 0], "offsets": [-700, 120, 700, 180]},
+      {"id": "tag", "text": "hud.health", "anchors": [0, 0, 0, 0], "offsets": [0, 0, 56, 30]},
+      {"id": "badge", "style": "panel", "anchors": [1, 0, 1, 0], "offsets": [-200, 0, 0, 40], "children": [
+        {"id": "badge_value", "binding": "hp", "anchors": [0, 0, 0, 0], "offsets": [120, 4, 300, 36]}
+      ]},
+      {"id": "corner", "style": "panel", "anchors": [1, 1, 1, 1], "offsets": [-100, -100, 20, 0]}
+    ]
+  }
+}

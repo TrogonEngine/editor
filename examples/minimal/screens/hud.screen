@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "safe_area": {"left": 0.05, "top": 0.05, "right": 0.05, "bottom": 0.05},
+  "fields": [
+    {"name": "hp", "sample": "75 / 100"},
+    {"name": "inventory.slots", "list": true, "items": ["Sword", "Shield", "Potion", "", "Key"]}
+  ],
+  "root": {
+    "id": "hud", "anchors": [0, 0, 1, 1], "offsets": [0, 0, 0, 0],
+    "children": [
+      {"id": "health", "style": "panel", "anchors": [0, 0, 0, 0], "offsets": [0, 0, 360, 92], "children": [
+        {"id": "health_label", "text": "hud.health", "anchors": [0, 0, 0, 0], "offsets": [12, 4, 348, 38]},
+        {"id": "health_track", "style": "meter", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]},
+        {"id": "health_fill", "style": "meter.fill", "meter": "hp", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]},
+        {"id": "health_value", "binding": "hp", "style": "value", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]}
+      ]},
+      {"id": "inventory", "style": "panel", "anchors": [1, 1, 1, 1], "offsets": [-440, -330, 0, 0], "children": [
+        {"id": "inventory_title", "text": "hud.inventory", "style": "title", "anchors": [0, 0, 1, 0], "offsets": [12, 4, -12, 52]},
+        {"id": "slots", "grid": {"cols": 4, "rows": 2, "gap": 8, "items": "inventory.slots"}, "anchors": [0, 0, 1, 1], "offsets": [12, 60, -12, -68]},
+        {"id": "use_item", "text": "hud.use_item", "action": "inventory.use", "anchors": [0, 1, 1, 1], "offsets": [12, -58, -12, -12]}
+      ]}
+    ]
+  }
+}

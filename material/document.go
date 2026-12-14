@@ -26,7 +26,7 @@ import (
 )
 
 type Document struct {
-	journal       *document.MaterialJournal
+	journal       *document.FileJournal
 	root, path    string
 	id            assets.GUID
 	original      []byte
