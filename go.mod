@@ -9,14 +9,17 @@ require (
 	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7
 	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
+	github.com/trogonengine/gameui v0.1.0-alpha.2.0.20261214100600-705941166592
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5
+	github.com/trogonengine/text v0.1.0-alpha.4
 	github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d
 )
 
 require (
 	github.com/coregx/signals v0.1.1 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
+	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.6.0 // indirect
 	github.com/gogpu/gg v0.52.9 // indirect

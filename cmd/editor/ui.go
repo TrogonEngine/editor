@@ -63,10 +63,14 @@ func (e *studio) click(x, y float32) {
 }
 
 func (e *studio) pointer(x, y float32) {
-	if e.drag == nil {
+	if e.drag == nil && e.ui.drag == nil {
 		return
 	}
 	if pt, size, ok := e.logicalAt(x, y); ok {
+		if e.ui.drag != nil {
+			e.dragWidget(pt)
+			return
+		}
 		e.dragTo(pt, size)
 	}
 }
@@ -88,6 +92,12 @@ func (e *studio) hit(pt, size image.Point) {
 		e.selected = b.index
 		e.remember()
 		e.redraw()
+		return
+	}
+	if e.ui.on {
+		if e.ui.entry == nil && e.pickWidget(pt) {
+			e.redraw()
+		}
 		return
 	}
 	pick := e.view.pick(e.nodes, e.viewRect(size), pt)
@@ -141,22 +151,24 @@ func (e *studio) paint(size image.Point) {
 	}
 
 	fill(e.layer.Rect, ink)
-	viewport := e.viewRect(size)
-	draw.Draw(e.layer, viewport, image.Transparent, image.Point{}, draw.Src)
-	if e.flat {
-		e.paintFlat(fill, viewport)
-	}
+	draw.Draw(e.layer, e.viewRect(size), image.Transparent, image.Point{}, draw.Src)
 	text(image.Rect(17, 10, 144, 46), "T R O G O N", 17, white, ink, true)
 	fill(image.Rect(12, 16, 16, 39), orange)
 	title := filepath.Base(e.scene.Path)
 	if e.scene.Document.Dirty() {
 		title = "*  " + title
 	}
+	if e.ui.on {
+		title = filepath.Base(e.ui.ed.Path())
+		if e.ui.ed.Dirty() {
+			title = "*  " + title
+		}
+	}
 	if len(e.open) > 1 {
 		title += fmt.Sprintf("    %d / %d    Ctrl+Tab", slices.Index(e.open, e.scene)+1, len(e.open))
 	}
 	text(image.Rect(150, 12, w-428, 44), title, 15, cyan, ink, false)
-	if e.play == nil {
+	if e.play == nil && e.ui.play == nil {
 		buttonAt(w-416, 12, 80, "Undo", platform.KeyZ, true, white, field)
 		buttonAt(w-330, 12, 80, "Redo", platform.KeyY, true, white, field)
 		buttonAt(w-244, 12, 104, "Save   Ctrl+S", platform.KeyS, true, white, field)
@@ -166,7 +178,32 @@ func (e *studio) paint(size image.Point) {
 		buttonAt(w-128, 12, 110, "Stop     F5", keyPlay, false, ink, cyan)
 	}
 	fill(image.Rect(0, 55, w, 57), line)
+	if e.ui.on {
+		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+	} else {
+		e.paintScene(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+	}
+	fill(image.Rect(0, h-56, w, h-55), line)
+	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
+	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	switch {
+	case e.ui.on:
+		hint = "Drag   Move / resize at the corner       Arrows   Move 4       Tab   Next widget       Del   Delete       F5   Play       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	case e.flat:
+		hint = "Drag   Move snapped       Arrows   Move X/Y       - / +   Zoom       F5   Play the route       V   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	}
+	text(image.Rect(8, h-27, w-8, h-3), hint, 12, muted, ink, false)
+}
+
+// paintScene draws the hierarchy, inspector and graph panel of a scene.
+func (e *studio) paintScene(p painter, size image.Point) {
+	w, h := size.X, size.Y
+	fill, text, heading, buttonAt := p.fill, p.text, p.heading, p.button
+	viewport := e.viewRect(size)
 	fill(image.Rect(0, 57, 221, h-56), rail)
+	if e.flat {
+		e.paintFlat(fill, viewport)
+	}
 	heading(6, 77, fmt.Sprintf("HIERARCHY    /    %d", len(e.nodes)))
 	nrows := (h - 249) / 34
 	if e.flat && e.play == nil {
@@ -226,11 +263,4 @@ func (e *studio) paint(size image.Point) {
 	if e.graph != nil {
 		e.paintGraph(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	}
-	fill(image.Rect(0, h-56, w, h-55), line)
-	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
-	if e.flat {
-		hint = "Drag   Move snapped       Arrows   Move X/Y       - / +   Zoom       F5   Play the route       V   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
-	}
-	text(image.Rect(8, h-27, w-8, h-3), hint, 12, muted, ink, false)
 }
