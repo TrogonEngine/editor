@@ -32,7 +32,7 @@ func (e *studio) grab(pt, size image.Point) {
 		return
 	}
 	n := e.current()
-	anchor, ok := e.view.ground(viewportRect(size), pt, n.pose.Position[1])
+	anchor, ok := e.view.ground(e.viewRect(size), pt, n.pose.Position[1])
 	if ok {
 		e.drag = &drag{id: n.id, from: n.local, pose: n.pose.Position, anchor: anchor, to: n.local}
 	}
@@ -44,7 +44,7 @@ func (e *studio) dragTo(pt, size image.Point) {
 	if d == nil {
 		return
 	}
-	at, ok := e.view.ground(viewportRect(size), pt, d.pose[1])
+	at, ok := e.view.ground(e.viewRect(size), pt, d.pose[1])
 	if !ok {
 		return
 	}

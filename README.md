@@ -5,6 +5,8 @@ Edit scenes in Studio with `CGO_ENABLED=0 go run ./cmd/editor`. For custom scene
 - Click or Tab selects a marker. Q/E orbit and +/− zoom.
 - Drag a marker to move it on a 0.25 m grid; release is one undo step and Esc cancels. Arrows and Page Up/Down move it by one step. Ctrl+N adds one.
 - Ctrl+Tab switches scenes. Ctrl+Z/Y undo and redo across them. Ctrl+S saves all.
+- A scene can attach a [procedural graph](procgraph) (try `-scene scenes/grove.scene`). The graph panel beside the viewport lists its nodes and the first invalid edge, with both node IDs and pin types; click the edge to select the node that takes it. `[`/`]` or a click picks a node, and R re-reads the graph file and regenerates only the outputs downstream of it, cell by cell. Re-runs never edit the scene.
+- Generated instances (~) move like markers. A moved one (*) keeps its position across re-runs and, if the graph stops generating it, stays as an orphan (!) until Del releases the edit. Ctrl+B bakes the preview into the scene as one undo step; Play refuses it.
 - F5 toggles Play on a copy of the scene. Moves during Play change only the copy, and Ctrl commands are refused until Stop. Stop, or a failure in the copy, discards it and leaves the scene, its journal and the `-recover` session as they were.
 
 [Headless example](examples/minimal) · [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor)

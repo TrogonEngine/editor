@@ -23,6 +23,7 @@ type rooms struct {
 	picked map[string]uuid.UUID // selection of each scene, by path
 	// A save waiting for explicit choices, and the choices made so far.
 	conflict     *document.Conflict
+	graphs       map[string]*graphPanel // by scene path, loaded on first view
 	decisions    map[*document.Document]document.Resolution
 	checkpointed bool
 }
@@ -92,6 +93,7 @@ func (e *studio) activate(name string) {
 				e.picked[e.scene.Path] = e.current().id
 			}
 			e.scene, e.selected = s, 0
+			e.graph = e.graphFor(s.Document, s.Path)
 			e.refresh(e.picked[name])
 			return
 		}

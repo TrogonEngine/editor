@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"uuid"
 
 	"github.com/trogonengine/core/contracts/world"
@@ -31,6 +32,19 @@ func (d *Document) opaque(id uuid.UUID, name string) (*world.SceneComponent, err
 		}
 	}
 	return nil, fmt.Errorf("no opaque %s on %s", name, id)
+}
+
+// OpaqueEntities lists, in ID order, the entities that carry the opaque
+// component name.
+func (d *Document) OpaqueEntities(name string) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, e := range d.original.Entities {
+		if slices.ContainsFunc(e.Components, func(c world.SceneComponent) bool { return c.Name == name && !c.Known() }) {
+			ids = append(ids, e.ID)
+		}
+	}
+	slices.SortFunc(ids, uuid.UUID.Compare)
+	return ids
 }
 
 func (d *Document) Opaque(id uuid.UUID, name string) ([]byte, error) {

@@ -18,7 +18,19 @@ type node struct {
 	name  string
 	local mgl32.Vec3
 	pose  world.GlobalTransform
+	key   string // a preview instance's key; empty for scene entities
+	kind  kind
 }
+
+// kind tells scene entities from the graph preview's instances.
+type kind uint8
+
+const (
+	authored   kind = iota
+	generated       // as the graph places it
+	handEdited      // moved by hand: an override in the scene
+	orphan          // hand-edited, but the graph no longer generates it
+)
 
 // While Play runs, every document command (save, undo, redo, add, switch
 // scene) is refused. Moves and drags change the running copy only, and
@@ -32,6 +44,9 @@ type session struct {
 	// script is the running copy's behaviour each tick. Studio has no
 	// gameplay of its own, so only tests set it.
 	script project.Step
+	// graph is the procedural graph attached to the scene, if any. Its
+	// preview instances follow the scene's entities in nodes, outside Play.
+	graph *graphPanel
 }
 
 func (s *session) store() world.Store {
@@ -61,7 +76,17 @@ func (s *session) refresh(focus uuid.UUID) {
 			s.selected = len(s.nodes)
 		}
 		global, _ := world.WorldTransform(st, e)
-		s.nodes = append(s.nodes, node{id, name, tr.Position, global})
+		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global})
+	}
+	if s.play == nil && s.graph != nil {
+		s.graph.compose(s.scene.Document)
+		for _, p := range s.graph.placed {
+			n := previewNode(s.graph.host, p)
+			if n.id == focus {
+				s.selected = len(s.nodes)
+			}
+			s.nodes = append(s.nodes, n)
+		}
 	}
 	s.selected = max(0, min(s.selected, len(s.nodes)-1))
 }
@@ -109,7 +134,19 @@ func (s *session) place(id uuid.UUID, local mgl32.Vec3) error {
 		st.Touch()
 		return nil
 	}
+	if n, ok := s.find(id); ok && n.key != "" {
+		return s.graph.handEdit(s.scene.Document, n.key, local)
+	}
 	return s.scene.Document.Edit("Move marker", core.SetField(id, world.TransformComponentID, 1, core.Vec3Value(local)))
+}
+
+func (s *session) find(id uuid.UUID) (node, bool) {
+	for _, n := range s.nodes {
+		if n.id == id {
+			return n, true
+		}
+	}
+	return node{}, false
 }
 
 func (s *session) add() (uuid.UUID, error) {
