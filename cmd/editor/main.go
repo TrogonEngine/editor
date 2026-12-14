@@ -230,8 +230,18 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case ctrl && key == platform.KeyN:
 		id, err = e.add()
 		e.status = "Added marker"
+	case ctrl && key == platform.KeyB:
+		id, err = e.bake()
 	case ctrl:
 		return
+	case key == platform.KeyR:
+		err = e.rerun()
+	case key == platform.KeyLeftBracket:
+		e.pickNode(-1)
+	case key == platform.KeyRightBracket:
+		e.pickNode(1)
+	case key == platform.KeyDelete:
+		err = e.releaseEdit()
 	case key == platform.KeyTab && len(e.nodes) > 0:
 		id = e.nodes[(e.selected+1)%len(e.nodes)].id
 	case key == platform.KeyF:

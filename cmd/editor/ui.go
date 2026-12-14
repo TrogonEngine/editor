@@ -22,6 +22,7 @@ type button struct {
 	key    platform.Key
 	ctrl   bool
 	index  int
+	do     func() // a panel action, when key is 0
 }
 
 func logical(w, h int, scale float64) image.Point {
@@ -39,7 +40,7 @@ func (e *studio) panel(w, h int) image.Rectangle {
 	}
 	size := logical(w, h, e.win.ScaleFactor())
 	physical := func(p image.Point) image.Point { return image.Pt((p.X*w+size.X/2)/size.X, (p.Y*h+size.Y/2)/size.Y) }
-	r := viewportRect(size)
+	r := e.viewRect(size)
 	return image.Rectangle{Min: physical(r.Min), Max: physical(r.Max)}
 }
 
@@ -77,12 +78,17 @@ func (e *studio) hit(pt, size image.Point) {
 			e.execute(b.key, b.ctrl)
 			return
 		}
+		if b.do != nil {
+			b.do()
+			e.redraw()
+			return
+		}
 		e.selected = b.index
 		e.remember()
 		e.redraw()
 		return
 	}
-	if i := e.view.pick(e.nodes, viewportRect(size), pt); i >= 0 {
+	if i := e.view.pick(e.nodes, e.viewRect(size), pt); i >= 0 {
 		e.selected = i
 		e.grab(pt, size)
 		e.remember()
@@ -129,7 +135,7 @@ func (e *studio) paint(size image.Point) {
 	}
 
 	fill(e.layer.Rect, ink)
-	viewport := viewportRect(size)
+	viewport := e.viewRect(size)
 	draw.Draw(e.layer, viewport, image.Transparent, image.Point{}, draw.Src)
 	text(image.Rect(17, 10, 144, 46), "T R O G O N", 17, white, ink, true)
 	fill(image.Rect(12, 16, 16, 39), orange)
@@ -158,7 +164,7 @@ func (e *studio) paint(size image.Point) {
 	for i := start; i < min(len(e.nodes), start+nrows); i++ {
 		y := 112 + 34*(i-start)
 		r := image.Rect(10, y, 211, y+32)
-		fg, bg := uint32(white), uint32(rail)
+		fg, bg := []uint32{white, 0x8fd19e, orange, 0xff6b6b}[e.nodes[i].kind], uint32(rail)
 		if i == e.selected {
 			fg, bg = cyan, 0x14393e
 			fill(image.Rect(7, y, 10, y+32), cyan)
@@ -179,7 +185,11 @@ func (e *studio) paint(size image.Point) {
 	if len(e.nodes) > 0 {
 		n := e.current()
 		text(image.Rect(x, 111, w-12, 146), n.name, 16, white, rail, true)
-		text(image.Rect(x, 147, w-12, 176), n.id.String()[:18], 12, muted, rail, false)
+		ident := n.id.String()[:18]
+		if n.key != "" {
+			ident = n.key + "    " + []string{"", "generated", "hand edit   Del", "orphan   Del"}[n.kind]
+		}
+		text(image.Rect(x, 147, w-12, 176), ident, 12, muted, rail, false)
 		heading(x, 200, "LOCAL POSITION    /    m")
 		for axis, c := range []uint32{0xff9988, cyan, 0x92baff} {
 			y := 240 + 40*axis
@@ -189,6 +199,9 @@ func (e *studio) paint(size image.Point) {
 		}
 		heading(x, 369, fmt.Sprintf("Step / snap   %.2f m", gridStep))
 		buttonAt(x, h-100, 202, "Frame selection     F", platform.KeyF, false, white, field)
+	}
+	if e.graph != nil {
+		e.paintGraph(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
