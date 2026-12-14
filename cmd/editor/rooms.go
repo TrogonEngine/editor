@@ -216,8 +216,12 @@ func (e *studio) choose(key platform.Key, ctrl bool) {
 
 // checkpoint records the open scenes, the one in front and the selections
 // for -recover. Journals are written per edit before this runs. An
-// untouched launch leaves an older session in place.
+// untouched launch leaves an older session in place. Play records
+// nothing: its selection and changes belong to the running copy.
 func (e *studio) checkpoint() error {
+	if e.play != nil {
+		return nil
+	}
 	dirty := e.checkpointed
 	for _, s := range e.open {
 		dirty = dirty || s.Document.Dirty()
