@@ -164,6 +164,9 @@ func (e *studio) paint(size image.Point) {
 			title = "*  " + title
 		}
 	}
+	if e.char.on {
+		title = e.char.title()
+	}
 	if len(e.open) > 1 {
 		title += fmt.Sprintf("    %d / %d    Ctrl+Tab", slices.Index(e.open, e.scene)+1, len(e.open))
 	}
@@ -180,15 +183,19 @@ func (e *studio) paint(size image.Point) {
 	fill(image.Rect(0, 55, w, 57), line)
 	if e.ui.on {
 		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+	} else if e.char.on {
+		e.paintCharacter(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	} else {
 		e.paintScene(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       C   Character       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	switch {
 	case e.ui.on:
 		hint = "Drag   Move / resize at the corner       Arrows   Move 4       Tab   Next widget       Del   Delete       F5   Play       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	case e.char.on:
+		hint = "Tab / Up / Down   Slot       [ / ]   Swap part       Del   None       M   Morph       - / +   Value       L   Line       F5   Audition       Space   Pause       C   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	case e.flat:
 		hint = "Drag   Move snapped       Arrows   Move X/Y       - / +   Zoom       F5   Play the route       V   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	}

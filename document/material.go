@@ -24,8 +24,9 @@ type FileJournal struct {
 }
 
 const (
-	materialRecord = "editor.material"
-	screenRecord   = "editor.screen"
+	materialRecord  = "editor.material"
+	screenRecord    = "editor.screen"
+	characterRecord = "editor.character"
 )
 
 // OpenMaterialJournal identifies the one logical record by the asset GUID
@@ -48,6 +49,19 @@ func OpenScreenJournal(app *core.App, root, name string, disk []byte, recovery R
 	var id uuid.UUID
 	copy(id[:], sum[:])
 	return openFileJournal(app, root, name, journalPath(root, name), screenRecord, id, disk, recovery)
+}
+
+// OpenCharacterJournal journals a character preset by its
+// project-relative path, like a screen.
+func OpenCharacterJournal(app *core.App, root, name string, disk []byte, recovery Recovery) (*FileJournal, error) {
+	if !filepath.IsLocal(name) || filepath.Ext(name) != ".character" {
+		return nil, fmt.Errorf("expected a project-relative .character path")
+	}
+	name = filepath.Clean(name)
+	sum := sha256.Sum256([]byte("character:" + filepath.ToSlash(name)))
+	var id uuid.UUID
+	copy(id[:], sum[:])
+	return openFileJournal(app, root, name, journalPath(root, name), characterRecord, id, disk, recovery)
 }
 
 func openFileJournal(app *core.App, root, name, logPath, recordName string, id uuid.UUID, disk []byte, recovery Recovery) (*FileJournal, error) {
