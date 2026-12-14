@@ -78,6 +78,7 @@ func OpenWithPrefabs(app *core.App, root, name string, recovery Recovery, src wo
 		return nil, err
 	}
 	logPath := journalPath(root, name)
+	disk := data
 	data, pending, err := replayBase(logPath, data, recovery)
 	if err != nil {
 		return nil, err
@@ -133,6 +134,11 @@ func OpenWithPrefabs(app *core.App, root, name string, recovery Recovery, src wo
 	}
 	if err := d.readJournal(recovery); err != nil {
 		return nil, err
+	}
+	if pending {
+		if err := d.finishSave(disk); err != nil {
+			return nil, err
+		}
 	}
 	ok = true
 	return d, nil

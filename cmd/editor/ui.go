@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"math"
 	"path/filepath"
+	"slices"
 
 	"github.com/gogpu/ui/offscreen"
 	"github.com/gogpu/ui/primitives"
@@ -61,11 +62,13 @@ func (e *studio) hit(pt, size image.Point) {
 			return
 		}
 		e.selected = b.index
+		e.remember()
 		e.redraw()
 		return
 	}
 	if i := e.view.pick(e.nodes, viewportRect(size), pt); i >= 0 {
 		e.selected = i
+		e.remember()
 		e.redraw()
 	}
 }
@@ -113,9 +116,12 @@ func (e *studio) paint(size image.Point) {
 	draw.Draw(e.layer, viewport, image.Transparent, image.Point{}, draw.Src)
 	text(image.Rect(17, 10, 144, 46), "T R O G O N", 17, white, ink, true)
 	fill(image.Rect(12, 16, 16, 39), orange)
-	title := filepath.Base(e.path)
+	title := filepath.Base(e.scene.Path)
 	if e.scene.Document.Dirty() {
 		title = "*  " + title
+	}
+	if len(e.open) > 1 {
+		title += fmt.Sprintf("    %d / %d    Ctrl+Tab", slices.Index(e.open, e.scene)+1, len(e.open))
 	}
 	text(image.Rect(150, 12, w-428, 44), title, 15, cyan, ink, false)
 	if e.play == nil {

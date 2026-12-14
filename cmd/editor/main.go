@@ -1,6 +1,6 @@
-// Command editor opens an independent scene as transform markers.
+// Command editor opens independent scenes as transform markers.
 // Run from the editor repository with go run ./cmd/editor or specify
-// -project /path/to/project -scene scenes/example.scene.
+// -project /path/to/project -scene scenes/a.scene,scenes/b.scene.
 package main
 
 import (
@@ -21,7 +21,6 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
-	"github.com/trogonengine/editor/project"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/testscene"
@@ -33,8 +32,8 @@ func main() {
 	runtime.LockOSThread()
 	e := &studio{}
 	flag.StringVar(&e.root, "project", "examples/minimal", "project directory")
-	flag.StringVar(&e.path, "scene", "scenes/marker.scene", "scene relative to project")
-	flag.BoolVar(&e.recover, "recover", false, "replay unsaved edits from the project journal")
+	flag.StringVar(&e.path, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
+	flag.BoolVar(&e.recover, "recover", false, "reopen the last session and replay unsaved edits from the project journals")
 	flag.Parse()
 	if err := e.run(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -45,6 +44,7 @@ func main() {
 type studio struct {
 	core.BasePlugin
 	session
+	rooms
 	view                  viewport
 	win                   *window.Plugin
 	root, path            string
@@ -103,20 +103,17 @@ func (e *studio) Init(a *core.App) error {
 			}
 		}
 	}
-	scene, err := project.Open(a, e.root, e.path, document.Recovery{Replay: e.recover})
+	err := e.openRooms(a)
 	if errors.Is(err, document.ErrRecovery) {
 		return fmt.Errorf("%w: pass -recover to replay edits", err)
 	}
 	if err != nil {
 		return err
 	}
-	e.scene = scene
 	if err := e.view.init(a); err != nil {
 		return err
 	}
-	e.refresh(e.current().id)
 	e.view.focus = e.current().pose.Position
-	e.status = "Transform preview    /    Cubes mark entity positions"
 	return e.view.sync(&e.session)
 }
 
@@ -173,9 +170,11 @@ func (e *studio) Build(a *core.App) error {
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
 	id := e.current().id
-	doc := e.scene.Document
 	var err error
 	switch {
+	case e.conflict != nil:
+		e.choose(key, ctrl)
+		id = e.current().id
 	case key == keyPlay || key == platform.KeyEscape && e.play != nil:
 		err = e.toggle()
 		e.status = "Stopped    /    Play changes discarded"
@@ -185,14 +184,16 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case ctrl && e.play != nil:
 		err = errors.New("stop Play before editing the document")
 	case ctrl && key == platform.KeyS:
-		err = doc.Save()
-		e.status = "Saved    /    " + e.path
+		e.save()
+		id = e.current().id
 	case ctrl && key == platform.KeyZ:
-		err = doc.Undo()
-		e.status = "Undo"
+		id, err = e.navigate(false)
+		e.status = "Undo    /    " + e.scene.Path
 	case ctrl && key == platform.KeyY:
-		err = doc.Redo()
-		e.status = "Redo"
+		id, err = e.navigate(true)
+		e.status = "Redo    /    " + e.scene.Path
+	case ctrl && key == platform.KeyTab:
+		id = e.nextRoom()
 	case ctrl && key == platform.KeyN:
 		id, err = e.add()
 		e.status = "Added marker"
@@ -226,7 +227,14 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.status = err.Error()
 	}
 	e.refresh(id)
+	e.remember()
 	e.redraw()
+}
+
+func (e *studio) remember() {
+	if err := e.checkpoint(); err != nil {
+		e.status = "Session not recorded    /    " + err.Error()
+	}
 }
 
 var directions = [3][2]platform.Key{{platform.KeyLeft, platform.KeyRight}, {platform.KeyPageDown, platform.KeyPageUp}, {platform.KeyUp, platform.KeyDown}}

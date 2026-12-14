@@ -92,9 +92,8 @@ func saveDocuments(docs []*Document, checkClean bool, decisions map[*Document]Re
 			return err
 		}
 		for order, name := range d.pendingMoves {
-			peer := open[name]
-			if peer == nil || !peer.Dirty() || peer.pendingMoves[order] != d.w.Name() {
-				return fmt.Errorf("%w: %s", ErrPaired, name)
+			if err := d.checkPaired(open[name], order); err != nil {
+				return fmt.Errorf("%w: %s", err, name)
 			}
 		}
 		if err := d.journal.flush(); err != nil {
@@ -162,9 +161,68 @@ func saveDocuments(docs []*Document, checkClean bool, decisions map[*Document]Re
 	return archiveErr
 }
 
+// beforePublish lets a test end the process, in effect, just before a
+// file of a save is replaced: no rollback runs and nothing else is written.
+var beforePublish func(path string)
+
+// checkPaired lets a room with a pending move save only together with
+// the room on the other side. Normally both rooms are dirty with the same
+// move pending. A Save All that ended part way can leave the peer saved,
+// by its own marker or by finishSave on reopen, with its side of the move
+// already on disk: then both rooms must agree on whether it is applied.
+func (d *Document) checkPaired(peer *Document, order int64) error {
+	if peer == nil {
+		return ErrPaired
+	}
+	if peer.Dirty() && peer.pendingMoves[order] == d.w.Name() {
+		return nil
+	}
+	if _, pending := peer.pendingMoves[order]; pending {
+		return ErrPaired
+	}
+	ours, err := d.holdsMove(order, peer.w.Name())
+	if err != nil {
+		return err
+	}
+	theirs, err := peer.holdsMove(order, d.w.Name())
+	if err != nil {
+		return err
+	}
+	if ours != theirs {
+		return ErrPaired
+	}
+	return nil
+}
+
+// holdsMove reports whether the room move with this order and peer is
+// among the steps applied to d. Steps are in commit order, so the search
+// stops at the first older one.
+func (d *Document) holdsMove(order int64, peer string) (bool, error) {
+	for i := d.history.cursor - 1; i >= 0; i-- {
+		s, err := d.at(i)
+		if err != nil {
+			return false, err
+		}
+		r, err := d.journal.read(s)
+		if err != nil {
+			return false, err
+		}
+		if r.Order == order && r.Peer == peer {
+			return true, nil
+		}
+		if r.Order != 0 && r.Order < order {
+			break
+		}
+	}
+	return false, nil
+}
+
 func publishScenes(writes []sceneWrite) error { return publishChecked(writes, nil) }
 func publishChecked(writes []sceneWrite, guard func(string) error) error {
 	for i, w := range writes {
+		if beforePublish != nil {
+			beforePublish(w.path)
+		}
 		if err := w.publishChecked(guard); err != nil {
 			failure := fmt.Errorf("save %s: %w", w.path, err)
 			// A directory sync failure can occur after a successful rename.
