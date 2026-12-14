@@ -126,14 +126,33 @@ func (v *viewport) sync(s *session) error {
 	return nil
 }
 
+// ray returns the camera position and the direction through pt.
+func (v *viewport) ray(r image.Rectangle, pt image.Point) (eye, dir vec) {
+	k := float32(math.Tan(verticalFOV/2)) / float32(r.Dy())
+	dir = v.rotation().Rotate(vec{float32(2*pt.X-r.Min.X-r.Max.X) * k, float32(r.Min.Y+r.Max.Y-2*pt.Y) * k, -1})
+	return v.rotation().Rotate(vec{0, 0, v.distance}).Add(v.focus), dir
+}
+
+// ground intersects the ray through pt with the horizontal plane at
+// height y.
+func (v *viewport) ground(r image.Rectangle, pt image.Point, y float32) (vec, bool) {
+	eye, dir := v.ray(r, pt)
+	if math.Abs(float64(dir[1])) < 1e-4 {
+		return vec{}, false
+	}
+	t := (y - eye[1]) / dir[1]
+	if t <= 0 {
+		return vec{}, false
+	}
+	return eye.Add(dir.Mul(t)), true
+}
+
 // Pick the nearest proxy by intersecting its oriented box in local space.
 func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
 	if !pt.In(r) {
 		return -1
 	}
-	k := float32(math.Tan(verticalFOV/2)) / float32(r.Dy())
-	dir := v.rotation().Rotate(vec{float32(2*pt.X-r.Min.X-r.Max.X) * k, float32(r.Min.Y+r.Max.Y-2*pt.Y) * k, -1})
-	eye := v.rotation().Rotate(vec{0, 0, v.distance}).Add(v.focus)
+	eye, dir := v.ray(r, pt)
 	best, hit := float32(math.MaxFloat32), -1
 	for i, n := range nodes {
 		q := n.pose.Rotation.Conjugate()

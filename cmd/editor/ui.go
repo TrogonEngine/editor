@@ -43,13 +43,29 @@ func (e *studio) panel(w, h int) image.Rectangle {
 	return image.Rectangle{Min: physical(r.Min), Max: physical(r.Max)}
 }
 
-func (e *studio) click(x, y float32) {
+// logicalAt converts a physical pointer position to the overlay's points.
+func (e *studio) logicalAt(x, y float32) (pt, size image.Point, ok bool) {
 	w, h := e.win.FramebufferSize()
 	if w < 1 || h < 1 || e.layer == nil {
+		return pt, size, false
+	}
+	size = e.layer.Rect.Size()
+	return image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, true
+}
+
+func (e *studio) click(x, y float32) {
+	if pt, size, ok := e.logicalAt(x, y); ok {
+		e.hit(pt, size)
+	}
+}
+
+func (e *studio) pointer(x, y float32) {
+	if e.drag == nil {
 		return
 	}
-	size := e.layer.Rect.Size()
-	e.hit(image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size)
+	if pt, size, ok := e.logicalAt(x, y); ok {
+		e.dragTo(pt, size)
+	}
 }
 
 func (e *studio) hit(pt, size image.Point) {
@@ -68,6 +84,7 @@ func (e *studio) hit(pt, size image.Point) {
 	}
 	if i := e.view.pick(e.nodes, viewportRect(size), pt); i >= 0 {
 		e.selected = i
+		e.grab(pt, size)
 		e.remember()
 		e.redraw()
 	}
@@ -170,10 +187,10 @@ func (e *studio) paint(size image.Point) {
 			buttonAt(x+119, y, 39, " -", directions[axis][0], false, white, field)
 			buttonAt(x+163, y, 39, " +", directions[axis][1], false, white, field)
 		}
-		heading(x, 369, "Step   0.25 m")
+		heading(x, 369, fmt.Sprintf("Step / snap   %.2f m", gridStep))
 		buttonAt(x, h-100, 202, "Frame selection     F", platform.KeyF, false, white, field)
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	text(image.Rect(8, h-27, w-8, h-3), "Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       Ctrl+Z / Ctrl+Y   Undo / Redo", 12, muted, ink, false)
+	text(image.Rect(8, h-27, w-8, h-3), "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       Ctrl+Z / Ctrl+Y   Undo / Redo", 12, muted, ink, false)
 }

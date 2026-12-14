@@ -20,19 +20,25 @@ type node struct {
 	pose  world.GlobalTransform
 }
 
+// While Play runs, every document command (save, undo, redo, add, switch
+// scene) is refused. Moves and drags change the running copy only, and
+// Stop or a failure discards it, so nothing played reaches the authored
+// scene, its journal or the recovery session.
 type session struct {
 	scene    *project.Scene
-	play     *core.World
+	play     *project.Preview
 	nodes    []node
 	selected int
+	// script is the running copy's behaviour each tick. Studio has no
+	// gameplay of its own, so only tests set it.
+	script project.Step
 }
 
 func (s *session) store() world.Store {
-	w := s.play
-	if w == nil {
-		w = s.scene.Document.World()
+	if s.play != nil {
+		return s.play.Store()
 	}
-	st, _ := world.StoreOf(w)
+	st, _ := world.StoreOf(s.scene.Document.World())
 	return st
 }
 
@@ -69,19 +75,16 @@ func (s *session) current() node {
 
 func (s *session) toggle() error {
 	if s.play == nil {
-		w, err := s.scene.Play()
+		p, err := s.scene.StartPreview(s.script)
 		if err != nil {
 			return err
 		}
-		s.play = w
-	} else {
-		w := s.play
-		s.play = nil
-		if err := w.App().DestroyWorld(w); err != nil {
-			return err
-		}
+		s.play = p
+		return nil
 	}
-	return nil
+	p := s.play
+	s.play = nil
+	return p.Stop()
 }
 
 func (s *session) move(axis int, delta float32) error {
@@ -90,18 +93,23 @@ func (s *session) move(axis int, delta float32) error {
 	}
 	n := s.current()
 	n.local[axis] += delta
+	return s.place(n.id, n.local)
+}
+
+// place sets a marker's local position as one undo step, or only in the
+// running copy during Play, which starts from any unsaved edits.
+func (s *session) place(id uuid.UUID, local mgl32.Vec3) error {
 	if s.play != nil {
-		// Play uses a disposable world, including any unsaved authoring edits.
 		st := s.store()
-		obj, ok := st.Lookup(n.id)
+		obj, ok := st.Lookup(id)
 		if !ok {
 			return errors.New("missing play entity")
 		}
-		st.Get(obj, world.TransformComponentID).(*world.Transform).Position = n.local
+		st.Get(obj, world.TransformComponentID).(*world.Transform).Position = local
 		st.Touch()
 		return nil
 	}
-	return s.scene.Document.Edit("Move marker", core.SetField(n.id, world.TransformComponentID, 1, core.Vec3Value(n.local)))
+	return s.scene.Document.Edit("Move marker", core.SetField(id, world.TransformComponentID, 1, core.Vec3Value(local)))
 }
 
 func (s *session) add() (uuid.UUID, error) {

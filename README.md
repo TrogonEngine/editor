@@ -3,9 +3,9 @@
 Edit scenes in Studio with `CGO_ENABLED=0 go run ./cmd/editor`. For custom scenes, pass `-project /path/to/project -scene scenes/a.scene,scenes/b.scene`. After a crash, `-recover` reopens the same scenes, selections and undo history. A scene that also changed on disk waits for 1 (keep mine) or 2 (keep disk) per field before saving.
 
 - Click or Tab selects a marker. Q/E orbit and +/− zoom.
-- Arrows and Page Up/Down move it. Ctrl+N adds one.
+- Drag a marker to move it on a 0.25 m grid; release is one undo step and Esc cancels. Arrows and Page Up/Down move it by one step. Ctrl+N adds one.
 - Ctrl+Tab switches scenes. Ctrl+Z/Y undo and redo across them. Ctrl+S saves all.
-- F5 toggles Play. Stopping discards play-only movement.
+- F5 toggles Play on a copy of the scene. Moves during Play change only the copy, and Ctrl commands are refused until Stop. Stop, or a failure in the copy, discards it and leaves the scene, its journal and the `-recover` session as they were.
 
 [Headless example](examples/minimal) · [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor)
 

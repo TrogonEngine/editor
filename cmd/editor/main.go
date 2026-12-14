@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/trogonengine/assets"
@@ -54,6 +55,8 @@ type studio struct {
 	pointerX, pointerY    float32
 	layer                 *image.RGBA
 	buttons               []button
+	drag                  *drag
+	ticks                 int // simulation ticks since the last preview step
 	err                   error
 }
 
@@ -82,6 +85,7 @@ func (e *studio) run(ctx context.Context) error {
 	// work stays outside the simulation, in Update and the next safe point.
 	if err := app.SetTickObserver(func(time.Duration) {
 		e.events = append(e.events, app.Input().Snapshot().Events()...)
+		e.ticks++
 	}); err != nil {
 		return err
 	}
@@ -119,11 +123,29 @@ func (e *studio) Init(a *core.App) error {
 
 func (e *studio) Build(a *core.App) error {
 	if err := a.AddSystem(core.Update, core.System{Name: "editor.inputs", Run: func(*core.SystemCtx) {
-		events := e.events
-		e.events = e.events[:0]
+		events, ticks := e.events, e.ticks
+		e.events, e.ticks = e.events[:0], 0
+		post := func(fn func()) {
+			if err := a.Post(fn); err != nil {
+				e.err = err
+				a.RequestQuit()
+			}
+		}
+		// The running copy steps between frames, where a failure may
+		// destroy it.
+		if ticks > 0 {
+			post(func() { e.advance(ticks) })
+		}
+		moved := false
 		for _, ev := range events {
 			if ev.Kind == core.InputPointer {
 				e.pointerX, e.pointerY = ev.X, ev.Y
+				moved = true
+			}
+			if ev.Kind == core.InputRelease && ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.pointer(x, y); e.release() })
+				moved = false
 			}
 			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
 				e.ctrl = false
@@ -137,16 +159,17 @@ func (e *studio) Build(a *core.App) error {
 			}
 			x, y := e.pointerX, e.pointerY
 			ctrl := e.ctrl
-			if err := a.Post(func() {
+			post(func() {
 				if ev.Device == core.DeviceMouse {
 					e.click(x, y)
 				} else {
 					e.execute(ev.Code, ctrl)
 				}
-			}); err != nil {
-				e.err = err
-				a.RequestQuit()
-			}
+			})
+		}
+		if moved {
+			x, y := e.pointerX, e.pointerY
+			post(func() { e.pointer(x, y) })
 		}
 	}}); err != nil {
 		return err
@@ -171,6 +194,16 @@ func (e *studio) Build(a *core.App) error {
 func (e *studio) execute(key platform.Key, ctrl bool) {
 	id := e.current().id
 	var err error
+	if e.drag != nil {
+		// Any key ends a drag without an edit; Esc does nothing else.
+		e.drag = nil
+		if key == platform.KeyEscape {
+			e.status = "Move cancelled"
+			e.refresh(id)
+			e.redraw()
+			return
+		}
+	}
 	switch {
 	case e.conflict != nil:
 		e.choose(key, ctrl)
@@ -214,11 +247,11 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	default:
 		for axis, pair := range directions {
 			if key == pair[0] {
-				err = e.move(axis, -.25)
+				err = e.move(axis, -gridStep)
 				break
 			}
 			if key == pair[1] {
-				err = e.move(axis, .25)
+				err = e.move(axis, gridStep)
 				break
 			}
 		}
@@ -229,6 +262,30 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	e.refresh(id)
 	e.remember()
 	e.redraw()
+}
+
+// advance steps the running copy by the simulation ticks of a frame. A
+// failure ends Play and reports it; the authored scene is as it was.
+func (e *studio) advance(ticks int) {
+	if e.play == nil || ticks == 0 {
+		return
+	}
+	for range ticks {
+		if err := e.play.Step(); err != nil {
+			e.play, e.drag = nil, nil
+			fmt.Fprintln(os.Stderr, err)
+			cause, _, _ := strings.Cut(err.Error(), "\n")
+			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
+			e.refresh(e.current().id)
+			e.remember()
+			e.redraw()
+			return
+		}
+	}
+	if e.script != nil {
+		e.refresh(e.current().id)
+		e.redraw()
+	}
 }
 
 func (e *studio) remember() {
