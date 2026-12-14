@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/testscene"
@@ -56,7 +58,9 @@ type studio struct {
 	layer                 *image.RGBA
 	buttons               []button
 	drag                  *drag
-	ticks                 int // simulation ticks since the last preview step
+	flat                  bool // the 2D view
+	fieldTop              int  // first row of the 2D inspector's page
+	ticks                 int  // simulation ticks since the last preview step
 	err                   error
 }
 
@@ -79,7 +83,7 @@ func (e *studio) run(ctx context.Context) error {
 		}
 	}
 	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: log, OnPendingChanged: func() { e.upload = true }})
-	app := core.NewApp(e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: log}), store.New(), assets.NewPlugin(assets.Config{Source: src, Log: log}), renderer, e)
+	app := core.NewApp(e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: src, Log: log}), renderer, e)
 	// A frame may advance several ticks. Copy the events at each tick
 	// boundary so that a slow frame cannot swallow a click. All editor
 	// work stays outside the simulation, in Update and the next safe point.
@@ -209,10 +213,26 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.choose(key, ctrl)
 		id = e.current().id
 	case key == keyPlay || key == platform.KeyEscape && e.play != nil:
+		if e.play == nil {
+			e.route = nil
+			if e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
+				e.route = map2d.NewRun(map2d.DefaultRoute)
+			}
+		}
 		err = e.toggle()
 		e.status = "Stopped    /    Play changes discarded"
+		if e.route != nil && e.play == nil {
+			e.status = "Stopped    /    Route " + e.route.Result().String() + "    /    Play changes discarded"
+		}
 		if e.play != nil {
 			e.status = "Playing a copy    /    Changes are temporary"
+		}
+	case key == keyFlat:
+		e.flat, e.drag = !e.flat, nil
+		e.status = "3D view"
+		if e.flat {
+			e.frameMap(e.layerSize())
+			e.status = "2D view    /    XY plane, Y up    /    Ctrl+N tile   Ctrl+G goal   Ctrl+P player"
 		}
 	case ctrl && e.play != nil:
 		err = errors.New("stop Play before editing the document")
@@ -227,6 +247,15 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.status = "Redo    /    " + e.scene.Path
 	case ctrl && key == platform.KeyTab:
 		id = e.nextRoom()
+	case ctrl && key == platform.KeyN && e.flat:
+		id, err = e.addPiece(map2d.Solid)
+		e.status = "Added tile"
+	case ctrl && key == platform.KeyG && e.flat:
+		id, err = e.addPiece(map2d.Goal)
+		e.status = "Added goal"
+	case ctrl && key == platform.KeyP && e.flat:
+		id, err = e.addPiece(map2d.Player)
+		e.status = "Added player"
 	case ctrl && key == platform.KeyN:
 		id, err = e.add()
 		e.status = "Added marker"
@@ -246,6 +275,19 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		id = e.nodes[(e.selected+1)%len(e.nodes)].id
 	case key == platform.KeyF:
 		e.view.focus = e.current().pose.Position
+	case e.flat && key == platform.KeyPageUp:
+		e.fieldTop -= 6
+	case e.flat && key == platform.KeyPageDown:
+		e.fieldTop += 6
+	case e.flat && (key == platform.KeyUp || key == platform.KeyDown || key == platform.KeyLeft || key == platform.KeyRight):
+		for axis, pair := range flatDirections {
+			if key == pair[0] {
+				err = e.move(axis, -gridStep)
+			}
+			if key == pair[1] {
+				err = e.move(axis, gridStep)
+			}
+		}
 	case key == platform.KeyQ:
 		e.view.yaw -= .25
 	case key == platform.KeyE:
@@ -292,7 +334,10 @@ func (e *studio) advance(ticks int) {
 			return
 		}
 	}
-	if e.script != nil {
+	if e.route != nil {
+		e.status = "Playing a copy    /    Route " + e.route.Result().String()
+	}
+	if e.script != nil || e.route != nil {
 		e.refresh(e.current().id)
 		e.redraw()
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
 )
 
@@ -20,6 +21,8 @@ type node struct {
 	pose  world.GlobalTransform
 	key   string // a preview instance's key; empty for scene entities
 	kind  kind
+	box   map2d.Box  // its rectangle on the XY plane, for the 2D view
+	role  map2d.Role // what it is in a 2D map
 }
 
 // kind tells scene entities from the graph preview's instances.
@@ -44,6 +47,10 @@ type session struct {
 	// script is the running copy's behaviour each tick. Studio has no
 	// gameplay of its own, so only tests set it.
 	script project.Step
+	// route walks the 2D map's route on the running copy when Play starts
+	// in the 2D view and the map has a player. It stays after Stop with
+	// the result of the last run.
+	route *map2d.Run
 	// graph is the procedural graph attached to the scene, if any. Its
 	// preview instances follow the scene's entities in nodes, outside Play.
 	graph *graphPanel
@@ -76,7 +83,8 @@ func (s *session) refresh(focus uuid.UUID) {
 			s.selected = len(s.nodes)
 		}
 		global, _ := world.WorldTransform(st, e)
-		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global})
+		box, role := map2d.Bounds(st, e)
+		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role})
 	}
 	if s.play == nil && s.graph != nil {
 		s.graph.compose(s.scene.Document)
@@ -100,7 +108,11 @@ func (s *session) current() node {
 
 func (s *session) toggle() error {
 	if s.play == nil {
-		p, err := s.scene.StartPreview(s.script)
+		step := s.script
+		if step == nil && s.route != nil {
+			step = s.route.Step
+		}
+		p, err := s.scene.StartPreview(step)
 		if err != nil {
 			return err
 		}

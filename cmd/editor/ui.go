@@ -23,6 +23,8 @@ type button struct {
 	ctrl   bool
 	index  int
 	do     func() // a panel action, when key is 0
+	field  string // the 2D inspector's component/field.lane, for do
+	step   int    // its direction, -1 or 1
 }
 
 func logical(w, h int, scale float64) image.Point {
@@ -88,7 +90,11 @@ func (e *studio) hit(pt, size image.Point) {
 		e.redraw()
 		return
 	}
-	if i := e.view.pick(e.nodes, e.viewRect(size), pt); i >= 0 {
+	pick := e.view.pick(e.nodes, e.viewRect(size), pt)
+	if e.flat {
+		pick = e.pickFlat(e.viewRect(size), pt)
+	}
+	if i := pick; i >= 0 {
 		e.selected = i
 		e.grab(pt, size)
 		e.remember()
@@ -137,6 +143,9 @@ func (e *studio) paint(size image.Point) {
 	fill(e.layer.Rect, ink)
 	viewport := e.viewRect(size)
 	draw.Draw(e.layer, viewport, image.Transparent, image.Point{}, draw.Src)
+	if e.flat {
+		e.paintFlat(fill, viewport)
+	}
 	text(image.Rect(17, 10, 144, 46), "T R O G O N", 17, white, ink, true)
 	fill(image.Rect(12, 16, 16, 39), orange)
 	title := filepath.Base(e.scene.Path)
@@ -160,6 +169,9 @@ func (e *studio) paint(size image.Point) {
 	fill(image.Rect(0, 57, 221, h-56), rail)
 	heading(6, 77, fmt.Sprintf("HIERARCHY    /    %d", len(e.nodes)))
 	nrows := (h - 249) / 34
+	if e.flat && e.play == nil {
+		nrows = (h - 325) / 34 // room for the 2D add buttons
+	}
 	start := e.selected / nrows * nrows
 	for i := start; i < min(len(e.nodes), start+nrows); i++ {
 		y := 112 + 34*(i-start)
@@ -176,7 +188,12 @@ func (e *studio) paint(size image.Point) {
 		heading(6, 117, "No transforms")
 	}
 	buttonAt(13, h-136, 194, "Next marker       Tab", platform.KeyTab, false, white, field)
-	if e.play == nil {
+	switch {
+	case e.play == nil && e.flat:
+		buttonAt(13, h-212, 194, "+  Add player    Ctrl+P", platform.KeyP, true, orange, field)
+		buttonAt(13, h-174, 194, "+  Add goal       Ctrl+G", platform.KeyG, true, 0x8fd19e, field)
+		buttonAt(13, h-98, 194, "+  Add tile        Ctrl+N", platform.KeyN, true, cyan, field)
+	case e.play == nil:
 		buttonAt(13, h-98, 194, "+  Add marker    Ctrl+N", platform.KeyN, true, cyan, field)
 	}
 	x := w - 221
@@ -190,6 +207,12 @@ func (e *studio) paint(size image.Point) {
 			ident = n.key + "    " + []string{"", "generated", "hand edit   Del", "orphan   Del"}[n.kind]
 		}
 		text(image.Rect(x, 147, w-12, 176), ident, 12, muted, rail, false)
+	}
+	if len(e.nodes) > 0 && e.flat && e.current().key == "" {
+		e.paintFields(painter{fill: fill, text: text, heading: heading}, x, 190, h-110)
+		buttonAt(x, h-100, 202, "Frame selection     F", platform.KeyF, false, white, field)
+	} else if len(e.nodes) > 0 {
+		n := e.current()
 		heading(x, 200, "LOCAL POSITION    /    m")
 		for axis, c := range []uint32{0xff9988, cyan, 0x92baff} {
 			y := 240 + 40*axis
@@ -205,5 +228,9 @@ func (e *studio) paint(size image.Point) {
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	text(image.Rect(8, h-27, w-8, h-3), "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       Ctrl+Z / Ctrl+Y   Undo / Redo", 12, muted, ink, false)
+	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	if e.flat {
+		hint = "Drag   Move snapped       Arrows   Move X/Y       - / +   Zoom       F5   Play the route       V   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	}
+	text(image.Rect(8, h-27, w-8, h-3), hint, 12, muted, ink, false)
 }

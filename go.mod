@@ -10,7 +10,7 @@ require (
 	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
 	github.com/trogonengine/procedural v0.1.0-alpha.2
-	github.com/trogonengine/render v0.0.0-20261213015112-2f7d738f8449
+	github.com/trogonengine/render v0.1.0-alpha.5
 	github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d
 )
 
