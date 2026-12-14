@@ -37,6 +37,7 @@ func main() {
 	flag.StringVar(&e.root, "project", "examples/minimal", "project directory")
 	flag.StringVar(&e.path, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
 	flag.StringVar(&e.screenPath, "screen", "screens/hud.screen", "Game UI screen relative to project, created if missing; empty for none")
+	flag.StringVar(&e.charPath, "character", "", "character preset relative to project, such as guide.character; empty for none")
 	flag.BoolVar(&e.recover, "recover", false, "reopen the last session and replay unsaved edits from the project journals")
 	flag.Parse()
 	if err := e.run(context.Background()); err != nil {
@@ -54,6 +55,8 @@ type studio struct {
 	root, path            string
 	screenPath            string // the Game UI screen of the screen view
 	ui                    canvas
+	charPath              string // the character preset of the character view
+	char                  characterView
 	recover, upload, ctrl bool
 	status                string
 	events                []core.InputEvent
@@ -121,6 +124,12 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	if err := e.openScreen(a); err != nil {
+		if errors.Is(err, document.ErrRecovery) {
+			return fmt.Errorf("%w: pass -recover to replay edits", err)
+		}
+		return err
+	}
+	if err := e.openCharacter(a); err != nil {
 		if errors.Is(err, document.ErrRecovery) {
 			return fmt.Errorf("%w: pass -recover to replay edits", err)
 		}
@@ -214,6 +223,11 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.redraw()
 		return
 	}
+	if e.char.on {
+		e.characterKey(key, ctrl)
+		e.redraw()
+		return
+	}
 	id := e.current().id
 	var err error
 	if e.drag != nil {
@@ -260,6 +274,16 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		default:
 			e.ui.on, e.drag = true, nil
 			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"
+		}
+	case key == keyCharacter:
+		switch {
+		case e.char.ed == nil:
+			err = errors.New("no character: pass -character name.character")
+		case e.play != nil:
+			err = errors.New("stop Play before opening the character")
+		default:
+			e.char.on, e.drag = true, nil
+			e.status = "Character    /    " + e.char.ed.Path() + "    /    [ ] swap part   M / - / + morph   L line   F5 audition"
 		}
 	case key == keyFlat:
 		e.flat, e.drag = !e.flat, nil
@@ -363,7 +387,7 @@ func (e *studio) advance(ticks int) {
 	}
 	for range ticks {
 		if err := e.play.Step(); err != nil {
-			e.play, e.drag = nil, nil
+			e.play, e.drag, e.char.aud = nil, nil, nil
 			fmt.Fprintln(os.Stderr, err)
 			cause, _, _ := strings.Cut(err.Error(), "\n")
 			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
@@ -379,7 +403,10 @@ func (e *studio) advance(ticks int) {
 	if e.walk != nil {
 		e.status = "Playing a copy    /    " + e.walkStatus()
 	}
-	if e.script != nil || e.route != nil || e.walk != nil {
+	if e.char.aud != nil {
+		e.status = e.auditionStatus()
+	}
+	if e.script != nil || e.route != nil || e.walk != nil || e.char.aud != nil {
 		e.refresh(e.current().id)
 		e.redraw()
 	}
