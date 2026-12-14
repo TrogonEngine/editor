@@ -16,6 +16,7 @@ import (
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/procgraph"
 )
 
@@ -192,6 +193,7 @@ func previewNode(host uuid.UUID, p procgraph.Placed) node {
 		pose:  world.GlobalTransform{Position: pos, Rotation: procgraph.Rotation(p.Yaw), Scale: vec{1, 1, 1}},
 		key:   p.Key,
 		kind:  k,
+		box:   map2d.Box{MinX: pos[0] - .25, MinY: pos[1] - .25, MaxX: pos[0] + .25, MaxY: pos[1] + .25},
 	}
 }
 

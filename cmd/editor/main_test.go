@@ -13,6 +13,7 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
 )
 
@@ -22,7 +23,10 @@ type previewTypes struct{ core.BasePlugin }
 func (previewTypes) ID() string                  { return "preview.types" }
 func (previewTypes) Requires() []core.Capability { return []core.Capability{world.Capability} }
 func (previewTypes) Build(a *core.App) error {
-	return world.Register(a, world.Define[gfx.MeshInstance](gfx.DefaultMeshInstance()), world.Define[gfx.Camera](gfx.DefaultCamera()), world.Define[gfx.Sun](gfx.DefaultSun()))
+	if err := world.Register(a, world.Define[gfx.MeshInstance](gfx.DefaultMeshInstance()), world.Define[gfx.Camera](gfx.DefaultCamera()), world.Define[gfx.Sun](gfx.DefaultSun())); err != nil {
+		return err
+	}
+	return map2d.Plugin{}.Build(a) // Studio's map components
 }
 
 func TestStandaloneEditor(t *testing.T) {

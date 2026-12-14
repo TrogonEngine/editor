@@ -10,10 +10,11 @@ import (
 // gridStep is the snap interval of a drag, and the step of a key move.
 const gridStep = .25
 
-// A drag moves the picked marker across its horizontal plane, snapped to
-// the grid. Until release it shows only in the hierarchy, inspector and
-// viewport. Release commits one edit, so one undo returns the marker to
-// exactly where it was picked, never to a position in between.
+// A drag moves the picked marker across its horizontal plane, or in the
+// 2D view across the XY plane, snapped to the grid. Until release it
+// shows only in the hierarchy, inspector and viewport. Release commits
+// one edit, so one undo returns the marker to exactly where it was
+// picked, never to a position in between.
 type drag struct {
 	id     uuid.UUID
 	from   vec // local position when picked
@@ -33,6 +34,9 @@ func (e *studio) grab(pt, size image.Point) {
 	}
 	n := e.current()
 	anchor, ok := e.view.ground(e.viewRect(size), pt, n.pose.Position[1])
+	if e.flat {
+		anchor, ok = e.plane(e.viewRect(size), pt), true
+	}
 	if ok {
 		e.drag = &drag{id: n.id, from: n.local, pose: n.pose.Position, anchor: anchor, to: n.local}
 	}
@@ -45,11 +49,21 @@ func (e *studio) dragTo(pt, size image.Point) {
 		return
 	}
 	at, ok := e.view.ground(e.viewRect(size), pt, d.pose[1])
+	if e.flat {
+		at, ok = e.plane(e.viewRect(size), pt), true
+	}
 	if !ok {
 		return
 	}
 	to := d.from.Add(at.Sub(d.anchor))
-	to[0], to[1], to[2] = snap(to[0]), d.from[1], snap(to[2])
+	plane := ""
+	if e.flat {
+		to[0], to[1], to[2] = snap(to[0]), snap(to[1]), d.from[2]
+		plane = fmt.Sprintf("X %.2f   Y %.2f", to[0], to[1])
+	} else {
+		to[0], to[1], to[2] = snap(to[0]), d.from[1], snap(to[2])
+		plane = fmt.Sprintf("X %.2f   Z %.2f", to[0], to[2])
+	}
 	if to == d.to {
 		return
 	}
@@ -57,10 +71,13 @@ func (e *studio) dragTo(pt, size image.Point) {
 	for i := range e.nodes {
 		if n := &e.nodes[i]; n.id == d.id {
 			n.local = to
-			n.pose.Position = d.pose.Add(to.Sub(d.from))
+			pose := d.pose.Add(to.Sub(d.from))
+			dx, dy := pose[0]-n.pose.Position[0], pose[1]-n.pose.Position[1]
+			n.box.MinX, n.box.MaxX, n.box.MinY, n.box.MaxY = n.box.MinX+dx, n.box.MaxX+dx, n.box.MinY+dy, n.box.MaxY+dy
+			n.pose.Position = pose
 		}
 	}
-	e.status = fmt.Sprintf("Moving    /    X %.2f   Z %.2f    /    Snap %.2f m    /    Esc cancels", to[0], to[2], gridStep)
+	e.status = fmt.Sprintf("Moving    /    %s    /    Snap %.2f m    /    Esc cancels", plane, gridStep)
 	e.redraw()
 }
 
@@ -76,6 +93,9 @@ func (e *studio) release() {
 	if d.to != d.from {
 		err = e.place(d.id, d.to)
 		e.status = fmt.Sprintf("Moved marker    /    X %.2f   Z %.2f", d.to[0], d.to[2])
+		if e.flat {
+			e.status = fmt.Sprintf("Moved marker    /    X %.2f   Y %.2f", d.to[0], d.to[1])
+		}
 	}
 	if err != nil {
 		e.status = err.Error()
