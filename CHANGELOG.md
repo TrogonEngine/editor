@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.1.0-alpha.4 - 2026-12-14
+
+### Added
+
+- feat: assemble, save and audition a digital human in Studio (CHARACTERS-04) ([#18](https://github.com/TrogonEngine/editor/pull/18))
+- feat: reuse a worlds layout in 2D and 3D with locked rooms ([#17](https://github.com/TrogonEngine/editor/pull/17))
+- feat: design Game UI screens on a live canvas in Studio ([#15](https://github.com/TrogonEngine/editor/pull/15))
+- feat: author and play a 2D map in Studio with the inspector (NEXT-03) ([#13](https://github.com/TrogonEngine/editor/pull/13))
+- feat: procedural graph panel with branch re-run, hand edits and one-step bake ([#12](https://github.com/TrogonEngine/editor/pull/12))
+- feat: isolate Play from authored state and snap marker drags ([#11](https://github.com/TrogonEngine/editor/pull/11))
+
+### Changed
+
+- document: merge a workspace's added entities and undo them out of order ([#19](https://github.com/TrogonEngine/editor/pull/19))
+- Recover an unsaved multi-scene edit after interruption (M4-02) ([#10](https://github.com/TrogonEngine/editor/pull/10))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.3...v0.1.0-alpha.4)
+
 ## v0.1.0-alpha.3 - 2026-12-14
 
 ### Changed
