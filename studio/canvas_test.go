@@ -151,8 +151,21 @@ func screenStudio(t *testing.T, root, name, src string, recover bool) (*studio, 
 			copyFile(t, "../examples/minimal/locale/"+l, filepath.Join(root, "locale", l))
 		}
 	}
+	path := filepath.Join(root, name)
 	if src != "" {
-		copyFile(t, src, filepath.Join(root, name))
+		copyFile(t, src, path)
+	} else if _, err := os.Stat(path); err != nil {
+		// Without a file, Studio starts a screen of package ui/screen.
+		data, err := screens.New().Marshal()
+		if err == nil {
+			err = os.MkdirAll(filepath.Dir(path), 0o755)
+		}
+		if err == nil {
+			err = os.WriteFile(path, data, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	app := core.NewApp(store.New(), previewTypes{})
 	if err := app.Start(); err != nil {

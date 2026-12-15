@@ -174,6 +174,10 @@ func (e *studio) paint(size image.Point) {
 			title = "*  " + title
 		}
 	}
+	if e.design.on {
+		title = e.designTitle()
+	}
+	e.titled = title
 	if e.char.on {
 		title = e.char.title()
 	}
@@ -181,7 +185,7 @@ func (e *studio) paint(size image.Point) {
 		title += fmt.Sprintf("    %d / %d    Ctrl+Tab", slices.Index(e.open, e.scene)+1, len(e.open))
 	}
 	text(image.Rect(150, 12, w-428, 44), title, 15, cyan, ink, false)
-	if e.play == nil && e.ui.play == nil {
+	if e.play == nil && e.ui.play == nil && e.design.live == nil {
 		buttonAt(w-416, 12, 80, "Undo", platform.KeyZ, true, white, field)
 		buttonAt(w-330, 12, 80, "Redo", platform.KeyY, true, white, field)
 		buttonAt(w-244, 12, 104, "Save   Ctrl+S", platform.KeyS, true, white, field)
@@ -191,7 +195,9 @@ func (e *studio) paint(size image.Point) {
 		buttonAt(w-128, 12, 110, "Stop     F5", keyPlay, false, ink, cyan)
 	}
 	fill(image.Rect(0, 55, w, 57), line)
-	if e.ui.on {
+	if e.design.on {
+		e.paintDesign(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+	} else if e.ui.on {
 		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	} else if e.char.on {
 		e.paintCharacter(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
@@ -202,6 +208,8 @@ func (e *studio) paint(size image.Point) {
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
 	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       C   Character       Ctrl+Click   Add to selection       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	switch {
+	case e.design.on:
+		hint = "Drag   Move / resize       Arrows   Move or reorder       Esc   Select the container       Del   Delete       Ctrl+D   Duplicate       Ctrl+Wheel   Zoom       F5   Try the screen       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	case e.ui.on:
 		hint = "Drag   Move / resize at the corner       Arrows   Move 4       Tab   Next widget       Del   Delete       F5   Play       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	case e.char.on:

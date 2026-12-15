@@ -18,7 +18,7 @@ func main() {
 	var cfg studio.Config
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
-	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "Game UI screen relative to project, created if missing; empty for none")
+	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "screen file relative to project, such as ui/settings.screen, created when saved; empty for none")
 	flag.StringVar(&cfg.Character, "character", "", "character preset relative to project, such as guide.character; empty for none")
 	flag.BoolVar(&cfg.Recover, "recover", false, "reopen the last session and replay unsaved edits from the project journals")
 	flag.Parse()

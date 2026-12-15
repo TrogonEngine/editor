@@ -1,6 +1,42 @@
+# Screens
+
+Studio's screen view (U) edits a `.screen` file of [ui/screen](https://github.com/TrogonEngine/ui): the layout of any program, be it a settings window, a tool or a game's menu.
+
+```qml
+// ui/settings.screen
+Column {
+    padding: 24
+    gap: 12
+
+    Text { text: "Mail"; style: heading }
+    TextField { id: address; placeholder: "Address"; width: fill }
+    Checkbox { text: "Tell me about new mail"; checked: mail.notify }
+    Button { text: "Save"; action: mail.save }
+}
+```
+
+Open it with `-project . -screen ui/settings.screen`. A file that does not exist is created when you save. Names such as `mail.save` are the program's; the editor shows something in their place. `uiscreen docs` in the ui module lists every widget and property.
+
+| | |
+|---|---|
+| Click, Esc | Select a widget, or its container |
+| Drag | Move it, also into another container; the corners and edges resize |
+| Arrows | Move it in a Stack (Shift for 10), or among its siblings |
+| Ctrl+D, Del, Ctrl+C / X / V | Duplicate, delete, copy, cut and paste |
+| Ctrl+wheel | Zoom |
+| F5 | Try the screen: its own controls work, and the file stays as it is |
+| Ctrl+Z / Y, Ctrl+S | Undo, redo and save |
+| U | Back to the scene, unless you type in a field |
+
+The line below the canvas says what is wrong: a mistake in the file, or a widget that does not fit at the chosen window size. Comments and the order of properties stay as you wrote them.
+
+Texts with a `textKey` come from the project's `locale/en.json`. Forms are other `.screen` files in the same folder, and their changes show at once.
+
+Edits go to the project journal (`.engine/journal`) after a moment without input. `-recover` brings back those that a crash left unsaved. If somebody else has changed the file, the first Ctrl+S says so and the second one replaces it.
+
 # Game UI screens
 
-Studio's screen view (U) edits a `.screen` file: a [gameui](https://github.com/TrogonEngine/gameui) widget tree with the fields the game binds by name. Package [screens](../screens) reads, builds, checks and journals it without a window. Try `examples/minimal/screens/hud.screen`, a health meter and an inventory grid.
+A `.screen` file that is JSON opens in the older view: a [gameui](https://github.com/TrogonEngine/gameui) widget tree with the fields the game binds by name. Package [screens](../screens) reads, builds, checks and journals it without a window. Try `examples/minimal/screens/hud.screen`, a health meter and an inventory grid.
 
 ## Format
 
@@ -32,7 +68,7 @@ Studio rechecks the screen after every edit, and the panel lists each problem by
 - Every widget stays inside the safe area at 16:9 (1920 × 1080), 21:9 (2520 × 1080) and 4:3 (1440 × 1080).
 - Every text fits its widget, padding included, and no parent cuts it, at 1× and 1.5× text, in English, the pseudo-locale (bracketed and padded about 40%, from the text module) and every other `locale/*.json`. Text is measured with the text module's shaper and Inter.
 
-`screens/testdata/bad.screen` breaks each rule. `cmd/editor/canvas_test.go` authors the HUD in Studio from an empty screen, then checks undo, Play, recovery and a save and reopen by layout digest.
+`screens/testdata/bad.screen` breaks each rule. `studio/canvas_test.go` authors the HUD in Studio from an empty screen, then checks undo, Play, recovery and a save and reopen by layout digest.
 
 ## Play
 

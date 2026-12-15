@@ -35,7 +35,7 @@ import (
 type Config struct {
 	Project   string // project directory
 	Scenes    string // scenes relative to Project, separated by commas
-	Screen    string // Game UI screen relative to Project, created if missing; empty for none
+	Screen    string // screen file relative to Project, created when saved; empty for none
 	Character string // character preset relative to Project; empty for none
 	Recover   bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
@@ -60,6 +60,8 @@ type studio struct {
 	root, path            string
 	screenPath            string // the Game UI screen of the screen view
 	ui                    canvas
+	design                design
+	titled                string // the title as painted
 	charPath              string // the character preset of the character view
 	char                  characterView
 	recover, upload, ctrl bool
@@ -67,6 +69,7 @@ type studio struct {
 	events                []core.InputEvent
 	pointerX, pointerY    float32
 	layer                 *image.RGBA
+	changed               image.Rectangle // redrawn inside the layer since it was shown
 	buttons               []button
 	drag                  *drag
 	fieldTop              int // first row of the 2D inspector's page
@@ -165,11 +168,18 @@ func (e *studio) Build(a *core.App) error {
 		if ticks > 0 {
 			post(func() { e.advance(ticks) })
 		}
+		post(func() { e.stepDesign(time.Now()) })
 		moved := false
 		for _, ev := range events {
 			if ev.Kind == core.InputPointer {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
+			}
+			if e.design.on {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.designInput(ev, x, y) })
+				moved = false
+				continue
 			}
 			if ev.Kind == core.InputRelease && ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft {
 				x, y := e.pointerX, e.pointerY
@@ -218,7 +228,9 @@ func (e *studio) Build(a *core.App) error {
 			e.paint(size)
 		}
 		e.upload = false
-		if err := e.win.DrawOverlay(e.layer); err != nil {
+		part := e.changed
+		e.changed = image.Rectangle{}
+		if err := e.win.DrawOverlayRegion(e.layer, part); err != nil {
 			e.err = err
 			a.RequestQuit()
 		}
@@ -226,6 +238,10 @@ func (e *studio) Build(a *core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.design.on {
+		e.designKey(key, ctrl)
+		return
+	}
 	if e.ui.on {
 		e.screenKey(key, ctrl)
 		e.redraw()
@@ -275,10 +291,12 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 	case key == keyCanvas:
 		switch {
-		case e.ui.ed == nil:
+		case e.ui.ed == nil && e.design.s == nil:
 			err = errors.New("no screen: pass -screen screens/name.screen")
 		case e.play != nil:
 			err = errors.New("stop Play before opening the screen")
+		case e.design.s != nil:
+			e.openDesigner()
 		default:
 			e.ui.on, e.drag = true, nil
 			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"

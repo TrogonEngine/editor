@@ -16,6 +16,7 @@ import (
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/screens"
+	"github.com/trogonengine/editor/uiscreen"
 	"github.com/trogonengine/gameui"
 	"github.com/trogonengine/gameui/paint"
 )
@@ -77,9 +78,18 @@ type screenPlay struct {
 	event  gameui.Event
 }
 
-// openScreen opens -screen and the project's catalogues.
+// openScreen opens -screen, in the visual editor unless it is a Game UI
+// screen, and the project's catalogues.
 func (e *studio) openScreen(a *core.App) error {
 	if e.screenPath == "" {
+		return nil
+	}
+	if is, err := uiscreen.Is(e.root, e.screenPath); err != nil {
+		return err
+	} else if is {
+		if err := e.openDesign(a); err != nil {
+			return fmt.Errorf("%s: %w", e.screenPath, err)
+		}
 		return nil
 	}
 	ed, err := screens.Open(a, e.root, e.screenPath, document.Recovery{Replay: e.recover})
