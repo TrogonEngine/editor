@@ -24,6 +24,7 @@ import (
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/uiscreen"
+	theme "github.com/trogonengine/ui/style/studio"
 )
 
 // The screen view (U) of a screen of package ui/screen: the layout of any
@@ -41,6 +42,7 @@ type design struct {
 	held   platform.Key // repeats after a while
 	repeat time.Time
 	edited time.Time // when the last input came, for the journal
+	dirty  bool      // whether the title shows unsaved changes
 
 	locales []uiscreen.Locale
 	locale  int // the one that shows
@@ -49,7 +51,8 @@ type design struct {
 // surface is a window of widgets in a part of Studio's window.
 type surface struct {
 	*offscreen.Window
-	at image.Rectangle // where it is in Studio, in its points
+	at    image.Rectangle // where it is in Studio, in its points
+	scale float64         // size of its points in those
 }
 
 func newSurface(root widget.Widget, pp gpucontext.PlatformProvider, look *material3.Theme) *surface {
@@ -58,21 +61,24 @@ func newSurface(root widget.Widget, pp gpucontext.PlatformProvider, look *materi
 	return s
 }
 
-// place puts a window of the given size into a part of Studio.
-func (s *surface) place(size image.Point, at image.Rectangle) {
-	s.at = at
-	s.Resize(size.X, size.Y, float64(at.Dx())/float64(max(1, size.X)))
+// place puts a window of the given size into a part of Studio, where a point
+// has the given number of pixels.
+func (s *surface) place(size image.Point, at image.Rectangle, pixels float64) {
+	s.at, s.scale = at, float64(at.Dx())/float64(max(1, size.X))
+	s.Resize(size.X, size.Y, s.scale*pixels)
 }
 
-// draw paints the widgets into Studio's layer.
-func (s *surface) draw(layer *image.RGBA) {
+// draw paints the widgets into Studio's layer and returns where.
+func (s *surface) draw(p painter) image.Rectangle {
 	img, _ := s.Draw()
-	draw.Draw(layer, s.at, img, image.Point{}, draw.Src)
+	at := p.px(s.at)
+	draw.Draw(p.dst, at, img, image.Point{}, draw.Src)
+	return at
 }
 
 // point converts a point of Studio to one of the widgets.
 func (s *surface) point(pt image.Point) geometry.Point {
-	k := float32(s.ScaleFactor())
+	k := float32(s.scale)
 	return geometry.Pt(float32(pt.X-s.at.Min.X)/k, float32(pt.Y-s.at.Min.Y)/k)
 }
 
@@ -107,13 +113,13 @@ func (h host) SetCursor(c gpucontext.CursorShape) {
 
 // studioTheme has Studio's colors.
 func studioTheme() *material3.Theme {
-	t := material3.NewDark(widget.Hex(cyan))
+	t := material3.NewDark(widget.Hex(theme.Jade))
 	c := &t.Colors
-	c.Primary, c.OnPrimary = widget.Hex(cyan), widget.Hex(ink)
-	c.Background, c.Surface, c.SurfaceVariant = widget.Hex(ink), widget.Hex(rail), widget.Hex(field)
-	c.SurfaceContainer, c.SurfaceContainerHigh, c.SurfaceContainerHighest = widget.Hex(field), widget.Hex(field), widget.Hex(line)
-	c.OnBackground, c.OnSurface, c.OnSurfaceVariant = widget.Hex(white), widget.Hex(white), widget.Hex(muted)
-	c.Outline, c.OutlineVariant = widget.Hex(line), widget.Hex(line)
+	c.Primary, c.OnPrimary = widget.Hex(theme.Jade), widget.Hex(theme.Coal)
+	c.Background, c.Surface, c.SurfaceVariant = widget.Hex(theme.Edge), widget.Hex(theme.Rail), widget.Hex(theme.Steel)
+	c.SurfaceContainer, c.SurfaceContainerHigh, c.SurfaceContainerHighest = widget.Hex(theme.Coal), widget.Hex(theme.Steel), widget.Hex(theme.Raised)
+	c.OnBackground, c.OnSurface, c.OnSurfaceVariant = widget.Hex(theme.Bright), widget.Hex(theme.Bright), widget.Hex(theme.Quiet)
+	c.Outline, c.OutlineVariant = widget.Hex(theme.Bevel), widget.Hex(theme.Seam)
 	return t
 }
 
@@ -188,7 +194,7 @@ func (e *studio) saveDesign() {
 	d := &e.design
 	e.status = "Saved    /    " + d.s.Path()
 	if err := d.s.Save(); err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	} else if all := d.s.Check(d.locales); len(all) > 0 {
 		e.status = "Saved    /    " + all[0]
 		if len(all) > 1 {
@@ -235,7 +241,7 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 		return false
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.redraw()
 	return true
@@ -253,6 +259,9 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 	d := &e.design
 	s := d.shown()
 	d.edited = time.Now()
+	if ev.Kind == core.InputPointer {
+		e.hover(pt)
+	}
 	p := s.point(pt)
 	mouse := func(kind event.MouseEventType, button event.Button, buttons event.ButtonState) {
 		s.HandleEvent(event.NewMouseEvent(kind, button, buttons, p, p, d.mods))
@@ -274,7 +283,7 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 		s.HandleEvent(event.NewKeyEvent(event.KeyPress, event.KeyUnknown, rune(ev.X), event.ModNone))
 	case ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft && ev.Kind == core.InputPress:
 		if !pt.In(s.at) {
-			e.hit(pt, e.layer.Rect.Size(), d.mods.IsCtrl()) // Studio's own buttons
+			e.hit(pt, e.size, d.mods.IsCtrl()) // Studio's own buttons
 			return
 		}
 		d.button = true
@@ -322,32 +331,25 @@ func (e *studio) stepDesign(now time.Time) {
 	}
 	if !d.button && now.Sub(d.edited) > journalAfter {
 		if err := d.s.Record(); err != nil {
-			e.status = err.Error()
+			e.fail(err)
 			e.redraw()
 		}
 	}
-	if title := e.designTitle(); e.layer != nil && title != e.titled {
-		e.layer = nil // a change that is not saved has a star
+	if dirty := d.s.Dirty(); e.layer != nil && dirty != d.dirty {
+		e.layer = nil // a dot marks changes that are not saved
 	}
 	if s := d.shown(); e.layer != nil && s.Changed() {
-		s.draw(e.layer)
-		e.changed, e.upload = e.changed.Union(s.at), true
+		at := s.draw(painter{e: e, dst: e.layer, size: e.size})
+		e.changed, e.upload = e.changed.Union(at), true
 	}
-}
-
-func (e *studio) designTitle() string {
-	title := filepath.Base(e.design.s.Path())
-	if e.design.s.Dirty() {
-		title = "*  " + title
-	}
-	return title
 }
 
 // paintDesign draws the view between Studio's bars.
-func (e *studio) paintDesign(p painter, size image.Point) {
+func (e *studio) paintDesign(p painter) {
 	d := &e.design
-	area := image.Rect(0, 57, size.X, size.Y-56)
-	p.fill(area, 0x05080c)
+	d.dirty = d.s.Dirty()
+	area := image.Rect(0, topH, p.size.X, p.size.Y-footH)
+	p.fill(area, theme.Edge)
 	s := d.shown()
 	window, at := area.Size(), area
 	if d.live != nil {
@@ -357,8 +359,8 @@ func (e *studio) paintDesign(p painter, size image.Point) {
 		fit := image.Pt(int(want.Width*k), int(want.Height*k))
 		at = image.Rectangle{Max: fit}.Add(area.Min).Add(area.Size().Sub(fit).Div(2))
 	}
-	s.place(window, at)
-	s.draw(e.layer)
+	s.place(window, at, p.scale())
+	s.draw(p)
 }
 
 var modifiers = map[platform.Key]event.Modifiers{

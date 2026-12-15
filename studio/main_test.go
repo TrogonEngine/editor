@@ -52,7 +52,12 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("viewport must remain transparent")
 	}
 	marker := s.current().id
-	s.hit(image.Pt(1240, 256), size, false)
+	for _, b := range s.buttons {
+		if b.key == platform.KeyRight {
+			s.hit(center(b.bounds), size, false) // the inspector's X +
+			break
+		}
+	}
 	if s.current().local[0] != 1.25 || !s.scene.Document.Dirty() {
 		t.Fatal(s.current(), s.status)
 	}
@@ -66,7 +71,7 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("add", s.nodes, s.status)
 	}
 	s.paint(size)
-	s.hit(image.Pt(634, 400), size, false)
+	s.hit(center(viewportRect(size)), size, false)
 	if s.current().id != marker {
 		t.Fatal("viewport selection")
 	}

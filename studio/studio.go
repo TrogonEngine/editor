@@ -40,7 +40,7 @@ type Config struct {
 	Recover   bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
-	// EXTENSIONS.
+	// Extensions.
 	Plugins []core.Plugin
 }
 
@@ -60,15 +60,18 @@ type studio struct {
 	root, path            string
 	screenPath            string // of the screen view
 	design                design
-	titled                string // the title as painted
 	charPath              string // the character preset of the character view
 	char                  characterView
 	recover, upload, ctrl bool
 	status                string
+	failed                string // the status that reports the last error
 	events                []core.InputEvent
 	pointerX, pointerY    float32
 	layer                 *image.RGBA
 	changed               image.Rectangle // redrawn inside the layer since it was shown
+	size                  image.Point     // the overlay in logical points
+	mouse                 image.Point     // the pointer, in logical points
+	labels                labels
 	buttons               []button
 	drag                  *drag
 	fieldTop              int // first row of the 2D inspector's page
@@ -115,10 +118,22 @@ func (*studio) Requires() []core.Capability {
 	return []core.Capability{platform.CapWindow, gfx.CapRenderer, world.Capability}
 }
 
+// smooth turns on the best edge filter the device has: four samples a pixel,
+// or FXAA in software. Grid lines and box edges shimmer without one.
+func smooth(r *render.Renderer) error {
+	if r.SetAntiAliasing(render.AAMSAA4x) == nil {
+		return nil
+	}
+	return r.SetAntiAliasing(render.AAAuto)
+}
+
 func (e *studio) Init(a *core.App) error {
 	if dev, ok := a.Resource[gfx.Device](); ok {
 		if surface, ok := dev.(gfx.SurfaceDevice); ok {
 			if r, ok := a.MustResource[gfx.Renderer]().(*render.Renderer); ok {
+				if err := smooth(r); err != nil {
+					return err
+				}
 				if err := r.PrewarmBuiltins(surface.SurfaceFormat()); err != nil {
 					return err
 				}
@@ -220,9 +235,9 @@ func (e *studio) Build(a *core.App) error {
 		if w < 1 || h < 1 {
 			return
 		}
-		size := logical(w, h, e.win.ScaleFactor())
-		if e.layer == nil || e.layer.Rect.Size() != size {
-			e.paint(size)
+		out := image.Pt(w, h)
+		if e.layer == nil || e.layer.Rect.Size() != out {
+			e.paintAt(logical(w, h, e.win.ScaleFactor()), out)
 		}
 		e.upload = false
 		part := e.changed
@@ -298,7 +313,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 			err = errors.New("stop Play before opening the character")
 		default:
 			e.char.on, e.drag = true, nil
-			e.status = "Character    /    " + e.char.ed.Path() + "    /    [ ] swap part   M / - / + morph   L line   F5 audition"
+			e.status = "Character    /    " + e.char.ed.Path()
 		}
 	case key == keyFlat:
 		e.flat, e.drag = !e.flat, nil
@@ -306,7 +321,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.refresh(id) // a layout shows one projection per view
 		if e.flat {
 			e.frameMap(e.layerSize())
-			e.status = "2D view    /    XY plane, Y up    /    Ctrl+N tile   Ctrl+G goal   Ctrl+P player"
+			e.status = "2D view    /    XY plane, Y up"
 		}
 	case ctrl && e.play != nil:
 		err = errors.New("stop Play before editing the document")
@@ -387,7 +402,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.refresh(id)
 	e.remember()
@@ -404,7 +419,7 @@ func (e *studio) extend(c extension.Command) {
 	}
 	e.status = fmt.Sprintf("%s    /    %d selected", c.Label, len(ids))
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.refresh(e.current().id)
 	e.remember()
@@ -423,6 +438,7 @@ func (e *studio) advance(ticks int) {
 			fmt.Fprintln(os.Stderr, err)
 			cause, _, _ := strings.Cut(err.Error(), "\n")
 			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
+			e.failed = e.status
 			e.refresh(e.current().id)
 			e.remember()
 			e.redraw()
@@ -443,6 +459,9 @@ func (e *studio) advance(ticks int) {
 		e.redraw()
 	}
 }
+
+// fail shows an error in the status line.
+func (e *studio) fail(err error) { e.status = err.Error(); e.failed = e.status }
 
 func (e *studio) remember() {
 	if err := e.checkpoint(); err != nil {

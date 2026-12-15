@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"image"
+	"image/color"
 	"math"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +16,8 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/character"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/ui/style"
+	theme "github.com/trogonengine/ui/style/studio"
 )
 
 // The character view (C) assembles a digital human from a .character
@@ -120,7 +122,7 @@ func (e *studio) characterKey(key platform.Key, ctrl bool) {
 		}
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 }
 
@@ -258,7 +260,7 @@ func (e *studio) auditionStatus() string {
 	case a.Done():
 		state = "Line done"
 	}
-	return fmt.Sprintf("%s %s    /    %s / %s    /    Space pause   Left / Right one frame   Home restart   F5 stop",
+	return fmt.Sprintf("%s %s    /    %s / %s",
 		state, a.Line().ID, clock(a.Cursor()), clock(a.Line().Length))
 }
 
@@ -268,46 +270,41 @@ func clock(d time.Duration) string { return fmt.Sprintf("%.3f s", d.Seconds()) }
 func partTint(id string) uint32 {
 	h := fnv.New32a()
 	h.Write([]byte(id))
-	palette := []uint32{0x8fd19e, 0xf2c94c, 0xb3a8f0, 0x92baff, 0xff9988, 0x56e0cf, 0xd9a066}
+	palette := []uint32{0x8fae7a, 0xd3b069, 0x9d92c8, 0x7b9cc4, 0xc98570, 0x5fa698, 0xb8865c}
 	return palette[h.Sum32()%uint32(len(palette))]
 }
 
 // paintCharacter draws the slots, the figure, the inspector and the
 // dialogue panel.
-func (e *studio) paintCharacter(p painter, size image.Point) {
+func (e *studio) paintCharacter(p painter) {
 	c := &e.char
-	w, h := size.X, size.Y
+	dock, mid, side := e.docks(p.size)
 	pre := c.ed.Preset()
 	asm := c.ed.Assembly()
 
 	// Slots, then the selected slot's library parts.
-	p.fill(image.Rect(0, 57, 221, h-56), rail)
-	p.heading(6, 77, fmt.Sprintf("SLOTS    /    %s", pre.ID))
 	slot := c.slotID()
-	y := 108
+	y := p.panel(dock, "Character", pre.ID) + 6
 	for i, s := range pre.Rig.Slots {
-		r := image.Rect(10, y, 211, y+28)
-		name := "none"
+		it := entryRow{icon: "tile", label: humanize(s.ID), note: "none", selected: i == c.slot}
 		if asm != nil {
 			if part, ok := asm.Slot(s.ID); ok {
-				_, name, _ = character.SplitPart(part.ID)
+				_, it.note, _ = character.SplitPart(part.ID)
+				it.icon, it.tint = "panel", partTint(part.ID)
 			}
 		}
-		fg, bg := uint32(white), uint32(rail)
-		if i == c.slot {
-			fg, bg = cyan, 0x14393e
-			p.fill(image.Rect(7, y, 10, y+28), cyan)
-		}
-		p.text(r, fmt.Sprintf("%-9s %s", s.ID, name), 13, fg, bg, i == c.slot)
-		e.buttons = append(e.buttons, button{bounds: r, field: "slot/" + s.ID, do: func() { c.slot, c.problem = i, "" }})
-		y += 30
+		p.row(image.Rect(6, y, dock.Max.X-8, y+rowH-2), it, button{field: "slot/" + s.ID, do: func() { c.slot, c.problem = i, "" }})
+		y += rowH
 	}
-	y += 10
-	p.heading(6, y, "PARTS    /    [ ]   Del none")
-	y += 30
+	bottom := dock.Max.Y
+	if e.play == nil {
+		bottom -= ctlH + 2*pad
+		p.button(image.Rect(pad, bottom+pad, dock.Max.X-pad, bottom+pad+ctlH), action{icon: "refresh", label: "Next part", key: "]"}, press(platform.KeyRightBracket, false))
+	}
+	y = p.section(dock, y+8, "Parts for "+slot, "")
 	cands, err := c.ed.Candidates(slot)
 	if err != nil {
-		p.text(image.Rect(10, y, 211, y+22), err.Error(), 10, orange, rail, false)
+		y = p.paragraph(pad, dock.Max.X-pad, y, err.Error(), theme.Danger, 4)
 	}
 	current := ""
 	if asm != nil {
@@ -316,155 +313,155 @@ func (e *studio) paintCharacter(p painter, size image.Point) {
 		}
 	}
 	for i, cand := range cands {
-		if y > h-120 {
+		if y+rowH > bottom {
 			break
 		}
-		label := "none"
+		it := entryRow{icon: "minus", label: "None"}
 		if cand.ID != "" {
-			label = strings.TrimPrefix(cand.ID, pre.Library+"/")
+			file, name, _ := character.SplitPart(cand.ID)
+			it.icon, it.label, it.note = "cube", name, strings.TrimPrefix(file, pre.Library+"/")
 		}
-		fg := uint32(muted)
 		switch {
 		case cand.ID == current:
-			fg, label = cyan, "> "+label
+			it.icon, it.selected = "check", true
 		case c.problem != "" && c.pick[slot] == i:
-			fg = 0xff6b6b
+			it.icon, it.tint = "warning", theme.Danger
 		}
-		r := image.Rect(10, y, 211, y+24)
-		p.text(r, label, 11, fg, rail, cand.ID == current)
-		if e.play == nil {
-			e.buttons = append(e.buttons, button{bounds: r, field: "part/" + cand.ID, do: func() {
-				c.pick[slot] = i
-				if err := e.swapPart(slot, cand.ID); err != nil {
-					e.status = err.Error()
-				}
-			}})
-		}
-		y += 26
-	}
-	if e.play == nil {
-		p.button(13, h-98, 194, "Next part           ]", platform.KeyRightBracket, false, cyan, field)
+		r := image.Rect(6, y, dock.Max.X-8, y+rowH-2)
+		p.row(r, it, button{field: "part/" + cand.ID, do: func() {
+			if e.play != nil {
+				return
+			}
+			c.pick[slot] = i
+			if err := e.swapPart(slot, cand.ID); err != nil {
+				e.fail(err)
+			}
+		}})
+		y += rowH
 	}
 
-	e.paintFigure(p, e.viewRect(size))
+	e.paintFigure(p, e.viewRect(p.size))
+	e.paintMorphs(p, side, slot)
+	e.paintDialogue(p, mid)
+}
 
-	// Inspector: the selected slot's part and the morph controls.
-	x := w - 221
-	p.fill(image.Rect(x-12, 57, w, h-56), rail)
-	p.heading(x, 77, "INSPECTOR")
+// paintMorphs draws the selected slot's part and the morph controls.
+func (e *studio) paintMorphs(p painter, dock image.Rectangle, slot string) {
+	c := &e.char
+	asm := c.ed.Assembly()
+	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
+	y := p.panel(dock, "Inspector", "")
 	if asm == nil {
-		p.text(image.Rect(x, 104, w-12, 126), "NOT ASSEMBLED", 12, orange, rail, true)
-		lines := wrap(fmt.Sprint(c.ed.Problem()), 30)
-		for i, part := range lines[:min(6, len(lines))] {
-			p.text(image.Rect(x, 128+18*i, w-12, 146+18*i), part, 10, muted, rail, false)
-		}
+		y = p.verdict(x0, x1, y+10, "warning", "Not assembled", theme.Danger)
+		p.paragraph(x0+22, x1, y, fmt.Sprint(c.ed.Problem()), theme.Soft, 8)
 		return
 	}
-	attach := "skinned"
-	for _, s := range pre.Rig.Slots {
+	attach := "Skinned to the rig"
+	for _, s := range c.ed.Preset().Rig.Slots {
 		if s.ID == slot && s.Attach != "" {
-			attach = "on " + s.Attach
+			attach = "Attached to " + s.Attach
 		}
 	}
 	part, worn := asm.Slot(slot)
-	p.text(image.Rect(x, 104, w-12, 130), slot+"    "+attach, 14, white, rail, true)
-	info := "empty"
+	p.text(image.Rect(x0, y+10, x1, y+34), humanize(slot), theme.Title, theme.Bright, true)
+	p.text(image.Rect(x0, y+33, x1, y+51), attach, theme.Caption, theme.Quiet, false)
+	y += 58
 	if worn {
-		info = part.ID
+		for _, s := range []string{part.ID, part.Rights} {
+			p.text(image.Rect(x0, y, x1, y+17), s, theme.Caption, theme.Quiet, false)
+			y += 17
+		}
+		y += 8
 	}
-	p.text(image.Rect(x, 130, w-12, 152), info, 10, muted, rail, false)
-	if worn {
-		p.text(image.Rect(x, 150, w-12, 172), part.Rights, 10, muted, rail, false)
-	}
-	p.heading(x, 180, "MORPHS    /    M   - / +")
+	y = p.section(dock, y, "Morphs", "")
+	p.keycap(x1, y-16, "M", theme.Soft, theme.Bevel)
 	ws := e.controls()
 	c.morph = max(0, min(c.morph, len(ws)-1))
+	split := x0 + (x1-x0)*44/100
 	for i, wt := range ws {
-		y := 210 + 28*i
-		if y > h-150 {
+		if y+rowH > dock.Max.Y-pad {
 			break
 		}
-		fg := uint32(white)
+		fg := uint32(theme.Quiet)
 		if i == c.morph {
-			fg = cyan
+			// The morph that the - and + keys change.
+			p.box(image.Rect(dock.Min.X+6, y-2, dock.Max.X-6, y+rowH), 4, theme.Selected, theme.Selected)
+			fg = theme.Bright
 		}
-		p.text(image.Rect(x, y, x+140, y+26), fmt.Sprintf("%-11s %.2f", wt.Morph, wt.Value), 12, fg, rail, i == c.morph)
+		name := strings.Replace(wt.Morph, "viseme.", "viseme ", 1)
+		p.text(image.Rect(x0, y, split-6, y+26), humanize(name), theme.Small, fg, i == c.morph)
+		var pair *[2]button
 		if e.play == nil {
+			pair = new([2]button)
 			for j, dir := range []float64{-1, 1} {
-				b := image.Rect(x+144+30*j, y, x+170+30*j, y+26)
-				p.fill(b, line)
-				p.text(b.Inset(1), []string{"-", "+"}[j], 13, white, field, true)
-				e.buttons = append(e.buttons, button{bounds: b, field: "morph/" + wt.Morph, step: int(dir), do: func() {
+				pair[j] = button{field: "morph/" + wt.Morph, step: int(dir), do: func() {
 					c.morph = i
 					if err := e.nudgeMorph(dir); err != nil {
-						e.status = err.Error()
+						e.fail(err)
 					}
-				}})
+				}}
 			}
 		}
+		p.stepper(image.Rect(split, y, x1, y+26), "", fmt.Sprintf("%.2f", wt.Value), 0, pair)
+		y += 31
 	}
-
-	e.paintDialogue(p, size)
 }
 
 // paintDialogue draws the lines and the running audition beside the view.
-func (e *studio) paintDialogue(p painter, size image.Point) {
+func (e *studio) paintDialogue(p painter, dock image.Rectangle) {
 	c := &e.char
 	pre := c.ed.Preset()
-	h := size.Y
-	x0 := e.viewRect(size).Max.X
-	p.fill(image.Rect(x0, 57, size.X-233, h-56), rail)
-	p.fill(image.Rect(x0, 57, x0+1, h-56), line)
-	x, x1 := x0+12, size.X-245
-	p.heading(x, 77, fmt.Sprintf("DIALOGUE    /    %d", len(pre.Lines)))
-	y := 104
+	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
+	y := p.panel(dock, "Dialogue", fmt.Sprint(len(pre.Lines))) + 6
 	for i, l := range pre.Lines {
-		r := image.Rect(x, y, x1, y+24)
-		fg := uint32(white)
-		if i == c.line {
-			fg = cyan
-		}
-		p.text(r, l.ID+"    "+clock(l.Length), 12, fg, rail, i == c.line)
-		if e.play == nil {
-			e.buttons = append(e.buttons, button{bounds: r, field: "line/" + l.ID, do: func() { c.line = i }})
-		}
-		y += 26
+		r := image.Rect(dock.Min.X+6, y, dock.Max.X-8, y+rowH-2)
+		p.row(r, entryRow{icon: "speech", label: humanize(l.ID), note: clock(l.Length), selected: i == c.line}, button{field: "line/" + l.ID, do: func() {
+			if e.play == nil {
+				c.line = i
+			}
+		}})
+		y += rowH
 	}
 	if len(pre.Lines) > 0 {
 		l := pre.Lines[min(c.line, len(pre.Lines)-1)]
-		text := wrap(`"`+l.Text+`"`, 34)
-		for _, part := range text[:min(3, len(text))] {
-			p.text(image.Rect(x, y, x1, y+20), part, 11, muted, rail, false)
-			y += 20
-		}
+		y = p.paragraph(x0+16, x1, y+6, "“"+l.Text+"”", theme.Soft, 4)
 	}
-	y += 10
+	if e.play == nil {
+		p.button(image.Rect(x0, dock.Max.Y-pad-ctlH, x1, dock.Max.Y-pad), action{icon: "play", label: "Audition line", key: "F5"}, press(keyPlay, false))
+	}
+	y += 12
 	if a := c.aud; a != nil {
-		p.heading(x, y, "AUDITION    /    a copy")
-		rows := []string{
-			fmt.Sprintf("cursor   %s / %s", clock(a.Cursor()), clock(a.Line().Length)),
-			fmt.Sprintf("frame    %d at %d fps", a.Cursor()/a.FrameTime(), a.Line().FPS),
-			"viseme   " + orElse(a.Viseme(), "rest"),
-			fmt.Sprintf("eyes     %+.2f  %+.2f", a.Face.Eyes.Yaw, a.Face.Eyes.Pitch),
-			fmt.Sprintf("head     %+.2f  %+.2f    body + gaze", a.Head().Yaw, a.Head().Pitch),
+		y = p.section(dock, y, "Audition", "on a copy")
+		// How far the line has played.
+		bar := image.Rect(x0, y+2, x1, y+8)
+		p.box(bar, 3, theme.Coal, theme.Coal)
+		if n := a.Line().Length; n > 0 {
+			done := bar
+			done.Max.X = bar.Min.X + int(float64(bar.Dx())*min(1, float64(a.Cursor())/float64(n)))
+			if done.Dx() >= 6 {
+				p.box(done, 3, theme.Orange, theme.Orange)
+			}
+		}
+		y += 16
+		rows := [][2]string{
+			{"Time", clock(a.Cursor()) + " of " + clock(a.Line().Length)},
+			{"Frame", fmt.Sprintf("%d at %d fps", a.Cursor()/a.FrameTime(), a.Line().FPS)},
+			{"Viseme", orElse(a.Viseme(), "rest")},
+			{"Eyes", fmt.Sprintf("%+.2f  %+.2f", a.Face.Eyes.Yaw, a.Face.Eyes.Pitch)},
+			{"Head", fmt.Sprintf("%+.2f  %+.2f", a.Head().Yaw, a.Head().Pitch)},
 		}
 		for i, j := range a.Line().Body {
 			if i < len(a.Body) {
-				rows = append(rows, fmt.Sprintf("body %s    %+.2f  %+.2f  %+.2f", j.Joint, a.Body[i].Yaw, a.Body[i].Pitch, a.Body[i].Roll))
+				rows = append(rows, [2]string{humanize(j.Joint), fmt.Sprintf("%+.2f  %+.2f  %+.2f", a.Body[i].Yaw, a.Body[i].Pitch, a.Body[i].Roll)})
 			}
 		}
-		for i, r := range rows {
-			p.text(image.Rect(x, y+26+20*i, x1, y+46+20*i), r, 11, white, rail, false)
+		for _, r := range rows {
+			y = p.pair(x0, x1, y, r[0], r[1], theme.Bright)
 		}
 	} else if c.problem != "" {
-		p.text(image.Rect(x, y, x1, y+22), "SWAP REFUSED", 12, orange, rail, true)
-		lines := wrap(c.problem, 34)
-		for i, part := range lines[:min(6, len(lines))] {
-			p.text(image.Rect(x, y+24+18*i, x1, y+42+18*i), part, 10, muted, rail, false)
-		}
-	}
-	if e.play == nil {
-		p.button(x, h-100, x1-x, "Audition line      F5", keyPlay, false, ink, orange)
+		p.hline(dock.Min.X, dock.Max.X, y, theme.Seam)
+		y = p.verdict(x0, x1, y+10, "warning", "Swap refused", theme.Danger)
+		p.paragraph(x0+22, x1, y, c.problem, theme.Soft, 8)
 	}
 }
 
@@ -475,12 +472,24 @@ func orElse(s, empty string) string {
 	return s
 }
 
-// paintFigure draws a front view of the character: its parts as blocks
-// in their colours, eyes and head turned by the gaze, lids, brows and
-// mouth from the morph values.
+// shade scales a packed colour: below 1 darker, above 1 towards white.
+func shade(c uint32, k float64) color.NRGBA {
+	f := func(v uint32) uint8 {
+		x := float64(v & 255)
+		if k > 1 {
+			return uint8(x + (255-x)*(k-1))
+		}
+		return uint8(x * k)
+	}
+	return color.NRGBA{R: f(c >> 16), G: f(c >> 8), B: f(c), A: 255}
+}
+
+// paintFigure draws a front view of the character: its parts as rounded
+// volumes in their colours, eyes and head turned by the gaze, lids, brows
+// and mouth from the morph values.
 func (e *studio) paintFigure(p painter, r image.Rectangle) {
 	c := &e.char
-	p.fill(r, ink)
+	p.styled(r, style.Style{Fill: style.Brush{Top: style.RGB(0x2a2e32), Bottom: style.RGB(0x1b1e21)}})
 	asm := c.ed.Assembly()
 	if asm == nil {
 		return
@@ -494,75 +503,87 @@ func (e *studio) paintFigure(p painter, r image.Rectangle) {
 	if a := c.aud; a != nil {
 		head, eyes = a.Head(), a.Face.Eyes
 	}
-	u := max(4, min(r.Dx()/16, r.Dy()/22))
-	cx, top := (r.Min.X+r.Max.X)/2, r.Min.Y+r.Dy()/2-11*u
+	u := max(4, min(r.Dx()/16, r.Dy()/23))
+	cx, top := (r.Min.X+r.Max.X)/2, r.Min.Y+r.Dy()/2-10*u
 	hx := cx - int(math.Round(math.Sin(head.Yaw)*float64(2*u)))
-	hy := top + 2*u - int(math.Round(math.Sin(head.Pitch)*float64(2*u)))
+	hy := top + u - int(math.Round(math.Sin(head.Pitch)*float64(2*u)))
 	slot := c.slotID()
-	tint := func(s string) (uint32, bool) {
-		part, ok := asm.Slot(s)
-		col := partTint(part.ID)
-		if s == slot && !ok {
-			return line, true
+	// part draws a volume lit from above if its slot is worn. The selected
+	// slot gets a jade line around it.
+	part := func(s string, b image.Rectangle, radius int) {
+		worn, ok := asm.Slot(s)
+		if !ok && s != slot {
+			return
 		}
-		return col, ok
-	}
-	outline := func(b image.Rectangle, s string) {
 		if s == slot {
-			p.fill(b.Inset(-2), cyan)
+			p.box(b.Inset(-3), radius+3, theme.Jade, theme.Jade)
+			p.box(b.Inset(-1), radius+1, theme.Coal, theme.Coal)
+		}
+		if ok {
+			tint := partTint(worn.ID)
+			p.styled(b, style.Style{Fill: style.Brush{Top: shade(tint, 1.12), Bottom: shade(tint, .82)}, Radius: float64(radius)})
 		}
 	}
-	if col, ok := tint("body"); ok {
-		b := image.Rect(cx-3*u, top+8*u, cx+3*u, top+20*u)
-		outline(b, "body")
-		p.fill(b, col)
+	dot := func(b image.Rectangle, col uint32) { p.box(b, min(b.Dx(), b.Dy())/2, col, col) }
+
+	f := func(v int) float64 { return float64(v) }
+
+	// A soft contact shadow, then the body from the feet up.
+	// A box casts no shadow under itself, so this one stands well above it.
+	away := image.Pt(0, 40*u)
+	p.styled(image.Rect(cx-5*u/2, top+20*u-u/4, cx+5*u/2, top+20*u+u/4).Sub(away), style.Style{Radius: f(u) / 4, Shadow: style.Shadow{Color: color.NRGBA{A: 150}, Offset: away, Blur: f(u)}})
+	part("body", image.Rect(cx-3*u, top+7*u, cx+3*u, top+20*u), u)
+	if worn, ok := asm.Slot("head"); ok { // the neck
+		p.styled(image.Rect(cx-u*3/4, top+5*u, cx+u*3/4, top+8*u), style.Style{Fill: style.Solid(shade(partTint(worn.ID), .72)), Radius: f(u) / 2})
 	}
-	if col, ok := tint("clothing"); ok {
-		b := image.Rect(cx-3*u-u/2, top+8*u, cx+3*u+u/2, top+15*u)
-		outline(b, "clothing")
-		p.fill(b, col)
-	}
+	part("clothing", image.Rect(cx-4*u, top+7*u, cx+4*u, top+15*u), u*3/2)
+	hair := int(weight["hair_volume"] * float64(u))
+	back := image.Rect(hx-2*u-u/2, hy-u-hair/2, hx+2*u+u/2, hy+3*u)
+	part("hair", back, u*2)
 	face := image.Rect(hx-2*u, hy, hx+2*u, hy+5*u)
-	skin, ok := tint("head")
-	if ok {
-		outline(face, "head")
-		p.fill(face, skin)
+	part("head", face, u*3/2)
+	if worn, ok := asm.Slot("hair"); ok { // the fringe, over the forehead
+		tint := partTint(worn.ID)
+		p.styled(image.Rect(hx-2*u-u/4, hy-u/2-hair/2, hx+2*u+u/4, hy+u), style.Style{Fill: style.Brush{Top: shade(tint, 1.12), Bottom: shade(tint, .95)}, Radius: f(u) * 3 / 4})
 	}
-	if col, ok := tint("hair"); ok {
-		b := image.Rect(hx-2*u-u/3, hy-u-int(weight["hair_volume"]*float64(u)), hx+2*u+u/3, hy+u/2)
-		outline(b, "hair")
-		p.fill(b, col)
+	skin := uint32(theme.Steel)
+	if worn, ok := asm.Slot("head"); ok {
+		skin = partTint(worn.ID)
 	}
+
 	// Eyes turn within the head; lids close with blink.
-	ex, ey := int(math.Round(eyes.Yaw/1.2*float64(u)/2)), -int(math.Round(eyes.Pitch/1.2*float64(u)/2))
+	ex, ey := int(math.Round(eyes.Yaw/1.2*float64(u)/3)), -int(math.Round(eyes.Pitch/1.2*float64(u)/3))
 	brow := int(math.Round(weight["brow_up"] * float64(u) / 2))
+	blink := weight["blink"]
 	for _, side := range []int{-1, 1} {
-		eye := image.Rect(hx+side*u-u/2, hy+3*u/2, hx+side*u+u/2, hy+5*u/2)
-		p.fill(eye, white)
-		p.fill(image.Rect(eye.Min.X+u/3+ex, eye.Min.Y+u/3+ey, eye.Min.X+2*u/3+ex, eye.Min.Y+2*u/3+ey), ink)
-		if lid := int(math.Round(weight["blink"] * float64(u))); lid > 0 {
-			p.fill(image.Rect(eye.Min.X, eye.Min.Y, eye.Max.X, eye.Min.Y+lid), skin)
+		at := image.Pt(hx+side*u, hy+u*9/4)
+		open := max(1, int(math.Round(float64(u)*(1-blink))))
+		eye := image.Rect(at.X-u/2, at.Y-open/2, at.X+u/2, at.Y-open/2+open)
+		dot(eye, 0xf5f3ee)
+		if open > u/3 {
+			d := min(u/2, open)
+			dot(image.Rect(at.X-d/2+ex, at.Y-d/2+ey, at.X-d/2+ex+d, at.Y-d/2+ey+d), theme.Coal)
 		}
-		p.fill(image.Rect(eye.Min.X, eye.Min.Y-u/3-brow, eye.Max.X, eye.Min.Y-u/6-brow), ink)
+		line := shade(skin, .42)
+		p.styled(image.Rect(at.X-u*5/8, at.Y-u-brow, at.X+u*5/8, at.Y-u-brow+max(2, u/6)), style.Style{Fill: style.Solid(line), Radius: max(1, f(u)/12)})
 	}
-	if col, ok := tint("glasses"); ok {
-		b := image.Rect(hx-2*u, hy+2*u-1, hx+2*u, hy+2*u+2)
-		outline(b, "glasses")
-		p.fill(b, col)
+	if worn, ok := asm.Slot("glasses"); ok {
+		col := partTint(worn.ID)
+		if slot == "glasses" {
+			col = theme.Jade
+		}
+		w := max(2, u/8)
+		for _, side := range []int{-1, 1} {
+			lens := image.Rect(hx+side*u-u*3/4, hy+u*3/2, hx+side*u+u*3/4, hy+3*u)
+			p.styled(lens, style.Style{Border: style.Stroke{Color: style.RGB(col), Width: f(w)}, Radius: f(u) / 2})
+		}
+		p.fill(image.Rect(hx-u/4, hy+u*9/4-w/2, hx+u/4, hy+u*9/4-w/2+w), col)
 	}
 	// The mouth opens with aa and oh, narrows with oh and mm and widens
 	// with a smile.
 	open := max(weight["viseme.aa"], weight["viseme.oh"]*0.8)
-	width := float64(u) * (1 + weight["smile"]*0.6 - weight["viseme.oh"]*0.4 - weight["viseme.mm"]*0.2)
-	mh := 2 + int(math.Round(open*float64(u)))
-	p.fill(image.Rect(hx-int(width), hy+7*u/2, hx+int(width), hy+7*u/2+mh), 0x6b1f2a)
-}
-
-// characterTitle is the preset's file name for the title bar.
-func (c *characterView) title() string {
-	t := filepath.Base(c.ed.Path())
-	if c.ed.Dirty() {
-		t = "*  " + t
-	}
-	return t
+	width := float64(u) * (.8 + weight["smile"]*0.5 - weight["viseme.oh"]*0.35 - weight["viseme.mm"]*0.2)
+	mh := max(2, u/6) + int(math.Round(open*float64(u)*.8))
+	mouth := image.Rect(hx-int(width), hy+u*15/4, hx+int(width), hy+u*15/4+mh)
+	p.box(mouth, min(mouth.Dx(), mouth.Dy())/2, 0x5a2526, 0x5a2526)
 }

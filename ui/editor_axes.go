@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/style/studio"
 )
 
 // Outlined strokes remain readable against bright and dark geometry.
@@ -30,7 +31,7 @@ func absInt(i int) int {
 }
 
 func (d chrome) gizmo(p ui.Editor) {
-	axes := [3]uint32{0xff786b, 0x6fe899, 0x76baff}
+	axes := [3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}
 	for i, h := range p.Handles {
 		if !h.Visible {
 			continue
@@ -107,7 +108,7 @@ func (d chrome) viewCube(p ui.Editor) {
 		}
 		for k := range 4 {
 			a, b := f.Corners[k], f.Corners[(k+1)%4]
-			d.axisLine(image.Pt(int(a[0]+.5), int(a[1]+.5)), image.Pt(int(b[0]+.5), int(b[1]+.5)), 0, 0x5d6c80)
+			d.axisLine(image.Pt(int(a[0]+.5), int(a[1]+.5)), image.Pt(int(b[0]+.5), int(b[1]+.5)), 0, 0x6b737b)
 		}
 	}
 	for _, f := range faces {
@@ -123,7 +124,7 @@ func (d chrome) viewCube(p ui.Editor) {
 		if f.Facing < .45 || float32(w) > wide*.95 {
 			continue
 		}
-		fg := uint32(0xc9d2dd)
+		fg := uint32(typeSoft)
 		if f.Facing > .9 {
 			fg = typeBright
 		}

@@ -243,7 +243,7 @@ func TestDesignScreen(t *testing.T) {
 	if !d.on || !strings.Contains(d.s.Text(), `"Mailu"`) {
 		t.Fatalf("typed into the field: on %v, %s", d.on, d.s.Text())
 	}
-	if !strings.HasPrefix(a.s.titled, "*") {
+	if _, dirty := a.s.title(); !dirty || !a.s.design.dirty {
 		t.Error("the title has no star")
 	}
 
