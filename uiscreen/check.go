@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing/fstest"
 
-	"github.com/gogpu/ui/geometry"
-	"github.com/gogpu/ui/screen"
-	"github.com/gogpu/ui/screen/designer"
 	"github.com/trogonengine/text"
+	"github.com/trogonengine/ui/geometry"
+	"github.com/trogonengine/ui/screen"
+	"github.com/trogonengine/ui/screen/designer"
 )
 
 // LocaleDir is where a project keeps its catalogues.

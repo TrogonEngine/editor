@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/gogpu/ui/screen"
-	"github.com/gogpu/ui/screen/designer"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/ui/screen"
+	"github.com/trogonengine/ui/screen/designer"
 )
 
 // Session is a screen being edited.

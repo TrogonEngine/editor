@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gogpu/ui/core/checkbox"
-	"github.com/gogpu/ui/core/textfield"
-	"github.com/gogpu/ui/screen"
-	"github.com/gogpu/ui/screen/designer"
-	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/platform"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/ui/core/checkbox"
+	"github.com/trogonengine/ui/core/textfield"
+	"github.com/trogonengine/ui/screen"
+	"github.com/trogonengine/ui/screen/designer"
+	"github.com/trogonengine/ui/widget"
 )
 
 // layoutAuthor edits a screen through Studio's input, as a person does.
@@ -44,7 +44,7 @@ func (a layoutAuthor) send(pt image.Point, evs ...core.InputEvent) {
 
 // step draws and passes the time without input.
 func (a layoutAuthor) step(rest time.Duration) {
-	if a.s.layer == nil {
+	if a.s.painted != a.size {
 		a.s.paint(a.size)
 	}
 	a.s.stepDesign(time.Now().Add(rest))
@@ -110,7 +110,7 @@ func (a layoutAuthor) middle(id string) image.Point {
 	return image.Point{}
 }
 
-func copyFile(t *testing.T, from, to string) {
+func copyFile(t testing.TB, from, to string) {
 	t.Helper()
 	data, err := os.ReadFile(from)
 	if err == nil {

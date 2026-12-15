@@ -3,12 +3,10 @@ package studio
 import (
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"strings"
 
 	"github.com/trogonengine/core/contracts/platform"
-	"github.com/trogonengine/editor/ui"
 	"github.com/trogonengine/text/shape"
 	"github.com/trogonengine/ui/style"
 	theme "github.com/trogonengine/ui/style/studio"
@@ -19,8 +17,9 @@ import (
 // hairlines stay sharp on a scaled display.
 type painter struct {
 	e    *studio
-	dst  *image.RGBA
+	dst  target
 	size image.Point // logical
+	out  image.Point // the overlay's pixels
 }
 
 const (
@@ -39,19 +38,16 @@ func toPixels(p, size, out image.Point) image.Point {
 }
 
 func (p painter) px(r image.Rectangle) image.Rectangle {
-	out := p.dst.Rect.Size()
-	return image.Rectangle{Min: toPixels(r.Min, p.size, out), Max: toPixels(r.Max, p.size, out)}
+	return image.Rectangle{Min: toPixels(r.Min, p.size, p.out), Max: toPixels(r.Max, p.size, p.out)}
 }
 
-func (p painter) scale() float64 { return float64(p.dst.Rect.Dx()) / float64(p.size.X) }
+func (p painter) scale() float64 { return float64(p.out.X) / float64(p.size.X) }
 
 func rgba(c uint32) color.RGBA {
 	return color.RGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 255}
 }
 
-func (p painter) fill(r image.Rectangle, c uint32) {
-	draw.Draw(p.dst, p.px(r), image.NewUniform(rgba(c)), image.Point{}, draw.Src)
-}
+func (p painter) fill(r image.Rectangle, c uint32) { p.dst.fill(p.px(r), c) }
 
 // hline and vline are hairlines: one overlay pixel at least.
 func (p painter) hline(x0, x1, y int, c uint32) { p.fill(image.Rect(x0, y, x1, y+1), c) }
@@ -59,7 +55,7 @@ func (p painter) vline(x, y0, y1 int, c uint32) { p.fill(image.Rect(x, y0, x+1, 
 
 // styled draws a box in a style given in logical pixels.
 func (p painter) styled(r image.Rectangle, s style.Style) {
-	_ = style.Draw(p.dst, p.px(r), p.dst.Rect, s.Scale(p.scale()), nil) // fails only for a missing material
+	p.dst.box(p.px(r), s.Scale(p.scale()))
 }
 
 // box draws a rounded box. A border equal to the fill draws none.
@@ -72,8 +68,7 @@ func (p painter) box(r image.Rectangle, radius int, fill, border uint32) {
 }
 
 func (p painter) icon(name string, x, y, size int, c uint32) {
-	at := toPixels(image.Pt(x, y), p.size, p.dst.Rect.Size())
-	ui.DrawIcon(p.dst, name, at, max(1, int(math.Round(float64(size)*p.scale()))), c)
+	p.dst.icon(name, toPixels(image.Pt(x, y), p.size, p.out), max(1, int(math.Round(float64(size)*p.scale()))), c)
 }
 
 // Labels are shaped once and kept while consecutive frames show them.
@@ -199,11 +194,9 @@ func (p painter) put(r image.Rectangle, s string, size int, c uint32, bold bool,
 	case alignRight:
 		x = b.Max.X - int(math.Round(w))
 	}
-	v := p.e.labels.get(labelKey{s, px, c, bold})
 	// Inter's capitals are 0.727 em high.
 	base := float64(b.Min.Y) + (float64(b.Dy())+.727*px)/2
-	at := image.Pt(x-1, int(math.Round(base-v.ascent)))
-	draw.Draw(p.dst, v.img.Rect.Add(at), v.img, image.Point{}, draw.Over)
+	p.dst.text(image.Pt(x, int(math.Round(base))), labelKey{s, px, c, bold})
 	return r.Min.X + int(math.Ceil((float64(x-b.Min.X)+w)/k))
 }
 

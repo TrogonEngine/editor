@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gogpu/ui/screen"
 	"github.com/trogonengine/core"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/ui/screen"
 )
 
 func start(t *testing.T) *core.App {

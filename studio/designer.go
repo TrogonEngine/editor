@@ -4,27 +4,26 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/gogpu/gpucontext"
-	"github.com/gogpu/ui/app"
-	"github.com/gogpu/ui/event"
-	"github.com/gogpu/ui/geometry"
-	"github.com/gogpu/ui/offscreen"
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/screen"
-	"github.com/gogpu/ui/screen/designer"
-	"github.com/gogpu/ui/screen/game"
-	"github.com/gogpu/ui/theme/material3"
-	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/uiscreen"
+	"github.com/trogonengine/ui/app"
+	"github.com/trogonengine/ui/event"
+	"github.com/trogonengine/ui/geometry"
+	"github.com/trogonengine/ui/offscreen"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/screen"
+	"github.com/trogonengine/ui/screen/designer"
+	"github.com/trogonengine/ui/screen/game"
 	theme "github.com/trogonengine/ui/style/studio"
+	"github.com/trogonengine/ui/theme/material3"
+	"github.com/trogonengine/ui/widget"
 )
 
 // The screen view (U) of a screen of package ui/screen: the layout of any
@@ -51,8 +50,9 @@ type design struct {
 // surface is a window of widgets in a part of Studio's window.
 type surface struct {
 	*offscreen.Window
-	at    image.Rectangle // where it is in Studio, in its points
-	scale float64         // size of its points in those
+	at      image.Rectangle // where it is in Studio, in its points
+	scale   float64         // size of its points in those
+	version int             // counts the pictures drawn
 }
 
 func newSurface(root widget.Widget, pp gpucontext.PlatformProvider, look *material3.Theme) *surface {
@@ -68,11 +68,14 @@ func (s *surface) place(size image.Point, at image.Rectangle, pixels float64) {
 	s.Resize(size.X, size.Y, s.scale*pixels)
 }
 
-// draw paints the widgets into Studio's layer and returns where.
+// draw paints the widgets into Studio's overlay and returns where.
 func (s *surface) draw(p painter) image.Rectangle {
-	img, _ := s.Draw()
+	img, changed := s.Draw()
+	if changed {
+		s.version++
+	}
 	at := p.px(s.at)
-	draw.Draw(p.dst, at, img, image.Point{}, draw.Src)
+	p.dst.image(at, img, s.version)
 	return at
 }
 
@@ -335,11 +338,11 @@ func (e *studio) stepDesign(now time.Time) {
 			e.redraw()
 		}
 	}
-	if dirty := d.s.Dirty(); e.layer != nil && dirty != d.dirty {
-		e.layer = nil // a dot marks changes that are not saved
+	if dirty := d.s.Dirty(); dirty != d.dirty {
+		e.painted = image.Point{} // a dot marks changes that are not saved
 	}
-	if s := d.shown(); e.layer != nil && s.Changed() {
-		at := s.draw(painter{e: e, dst: e.layer, size: e.size})
+	if s := d.shown(); e.painted != (image.Point{}) && s.Changed() {
+		at := s.draw(painter{e: e, dst: e.target(), size: e.size, out: e.painted})
 		e.changed, e.upload = e.changed.Union(at), true
 	}
 }

@@ -8,9 +8,9 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/gogpu/ui/offscreen"
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/widget"
+	"github.com/trogonengine/ui/offscreen"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
 )
@@ -26,6 +26,7 @@ type lineMeasure struct {
 
 type textMeasure struct {
 	*primitives.TextWidget
+	sh     ui.TextShaper
 	lines  []lineMeasure
 	width  int
 	items  []ui.Item
@@ -37,16 +38,18 @@ func (m *textMeasure) Draw(_ widget.Context, c widget.Canvas) {
 		if line.text == "" {
 			continue
 		}
-		m.width = max(m.width, line.width(c))
+		m.width = max(m.width, line.width(m.sh, c))
 	}
 	if m.speech != nil {
-		m.width = m.speech.layout(c, m.items, m.width)
+		m.width = m.speech.layout(m.sh, c, m.items, m.width)
 	}
 }
 
-func (line lineMeasure) width(c widget.Canvas) int {
+func (line lineMeasure) width(sh ui.TextShaper, c widget.Canvas) int {
 	var advance float32
-	if pos, ok := c.(widget.TextCaretPositioner); ok {
+	if needsShaping(sh, line.text) {
+		advance = float32(sh.Layout(line.text, float64(line.size), line.bold).Width())
+	} else if pos, ok := c.(widget.TextCaretPositioner); ok {
 		offsets := pos.CaretOffsets(line.text, line.size, line.bold)
 		if len(offsets) > 0 {
 			advance = offsets[len(offsets)-1]
@@ -59,8 +62,8 @@ func (line lineMeasure) width(c widget.Canvas) int {
 	return line.padding + int(math.Ceil(float64(advance+line.size/2)))
 }
 
-func measureWidth(minWidth int, lines []lineMeasure) int {
-	return (&textMeasure{TextWidget: primitives.Text(" "), lines: lines, width: minWidth}).measure()
+func measureWidth(sh ui.TextShaper, minWidth int, lines []lineMeasure) int {
+	return (&textMeasure{sh: sh, TextWidget: primitives.Text(" "), lines: lines, width: minWidth}).measure()
 }
 
 func (probe *textMeasure) measure() int {
@@ -101,7 +104,7 @@ func (h *Host) panelWidth(p ui.Panel) int {
 		}
 		lines = append(lines, lineMeasure{text, 19, false, 80})
 	}
-	probe := &textMeasure{TextWidget: primitives.Text(" "), lines: lines, width: 400, items: p.Items[:p.Count], speech: &h.speech}
+	probe := &textMeasure{sh: h.Shaper, TextWidget: primitives.Text(" "), lines: lines, width: 400, items: p.Items[:p.Count], speech: &h.speech}
 	return probe.measure()
 }
 
@@ -159,15 +162,15 @@ func (h *Host) Show(p ui.Panel) {
 	cream := widget.Hex(0xfff5dd)
 	brass := widget.Hex(0xf3be68)
 	lines := []widget.Widget{
-		primitives.Text(p.Title).MaxLines(1).FontSize(32).Bold().Color(cream),
+		label(h.Shaper, p.Title, 32, true, cream, float32(width-48)),
 	}
 	if p.Subtitle != "" {
-		lines = append(lines, primitives.Text(p.Subtitle).MaxLines(1).FontSize(16).Color(brass))
+		lines = append(lines, label(h.Shaper, p.Subtitle, 16, false, brass, float32(width-48)))
 	}
 	height := 100 + 54*p.Count
 	for i, item := range p.Items[:p.Count] {
 		if item.Kind == ui.RichText {
-			lines = append(lines, speechRow(item.Text, h.speech[i], width, cream))
+			lines = append(lines, speechRow(h.Shaper, item.Text, h.speech[i], width, cream))
 			height += h.speech.extra(i)
 			continue
 		}
@@ -191,7 +194,7 @@ func (h *Host) Show(p ui.Panel) {
 		} else if item.Hovered {
 			bg = widget.Hex(0x336564)
 		}
-		row := primitives.HBox(primitives.Text(rowLabel(item)).MaxLines(1).FontSize(19).Color(fg)).Width(float32(width-48)).Height(45).PaddingXY(16, 10).Background(bg).Rounded(5)
+		row := primitives.HBox(label(h.Shaper, rowLabel(item), 19, false, fg, float32(width-80))).Width(float32(width-48)).Height(45).PaddingXY(16, 10).Background(bg).Rounded(5)
 		lines = append(lines, row)
 	}
 	root := primitives.VBox(lines...).Width(float32(width)).Padding(24).Gap(9).Background(ink)
@@ -240,7 +243,12 @@ type Prompt struct {
 	ids    []map[string]ui.StringID
 	images [][]*image.RGBA
 	hud    hudComposite
+	shaper ui.TextShaper
 }
+
+// SetShaper installs the shaper of the next Load. Without one every line
+// keeps the toolkit's own text.
+func (p *Prompt) SetShaper(sh ui.TextShaper) { p.shaper = sh }
 
 // Load shares equal messages across variants and keeps a single texture
 // size so changing device or objective never resizes the HUD.
@@ -267,12 +275,12 @@ func (p *Prompt) Load(keys []string, format func(string, int, map[string]string)
 		}
 	}
 	p.images = make([][]*image.RGBA, len(lines)+1)
-	width := measureWidth(440, lines)
+	width := measureWidth(p.shaper, 440, lines)
 	p.hud = newHUDComposite(width, icons)
 	for i, line := range lines {
 		msg := line.text
 		bg := widget.Hex(0x102f31)
-		root := primitives.HBox(primitives.Text(msg).MaxLines(1).FontSize(17).Color(widget.Hex(0xfff5dd))).PaddingXY(20, 13).Background(bg)
+		root := primitives.HBox(label(p.shaper, msg, 17, false, widget.Hex(0xfff5dd), 0)).PaddingXY(20, 13).Background(bg)
 		r := offscreen.NewRenderer(width, hudLineHeight, offscreen.WithBackground(bg))
 		r.Render(root)
 		base := r.Image()

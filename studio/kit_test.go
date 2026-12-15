@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gogpu/ui/geometry"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/platform"
 	store "github.com/trogonengine/core/world"
+	"github.com/trogonengine/ui/geometry"
 )
 
 func exampleStudio(t *testing.T) *studio {
@@ -125,11 +125,11 @@ func TestHover(t *testing.T) {
 	at := play.Min.Add(image.Pt(4, play.Dy()/2))
 	plain := s.layer.RGBAAt(at.X, at.Y)
 	s.hover(center(viewportRect(size)))
-	if s.layer == nil {
+	if s.painted != size {
 		t.Fatal("repainted without a control under the pointer")
 	}
 	s.hover(at)
-	if s.layer != nil {
+	if s.painted == size {
 		t.Fatal("hover not shown")
 	}
 	s.paint(size)
@@ -137,7 +137,7 @@ func TestHover(t *testing.T) {
 		t.Fatal("hovered button looks the same")
 	}
 	s.hover(at.Add(image.Pt(3, 0)))
-	if s.layer == nil {
+	if s.painted != size {
 		t.Fatal("repainted inside the same control")
 	}
 }
@@ -178,7 +178,7 @@ func TestViewSwitch(t *testing.T) {
 
 // screenStudio opens Studio on a fresh project with the marker scene, the
 // example catalogues and the screen at name, copied from src if given.
-func screenStudio(t *testing.T, root, name, src string, recover bool) (*studio, error) {
+func screenStudio(t testing.TB, root, name, src string, recover bool) (*studio, error) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, "marker.scene")); err != nil {
 		for _, suffix := range []string{"", ".meta"} {

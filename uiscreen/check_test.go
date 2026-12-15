@@ -7,9 +7,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/gogpu/ui/screen"
-	"github.com/gogpu/ui/screen/game"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/ui/screen"
+	"github.com/trogonengine/ui/screen/game"
 )
 
 func TestLocales(t *testing.T) {

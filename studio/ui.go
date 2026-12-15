@@ -3,7 +3,6 @@ package studio
 import (
 	"fmt"
 	"image"
-	"image/draw"
 	"math"
 	"path/filepath"
 	"slices"
@@ -100,7 +99,7 @@ func (e *studio) hover(pt image.Point) {
 	before := under(e.mouse)
 	e.mouse = pt
 	if under(pt) != before && e.drag == nil {
-		e.layer = nil
+		e.painted = image.Point{}
 	}
 }
 
@@ -146,17 +145,38 @@ func (e *studio) hit(pt, size image.Point, ctrl bool) {
 // paint draws the window's overlay at one pixel per logical point.
 func (e *studio) paint(size image.Point) { e.paintAt(size, size) }
 
+// target is what the painter draws on: the GPU UI's next frame, or the CPU
+// layer.
+func (e *studio) target() target {
+	if e.gpu != nil {
+		return e.gpu
+	}
+	return raster{e.layer, &e.labels}
+}
+
 // paintAt draws the overlay of a window of size logical points into out
-// pixels. The 3D viewport stays transparent.
+// pixels, in a new layer or as the GPU UI's next frame. It also lays out the
+// buttons. The 3D viewport stays transparent.
 func (e *studio) paintAt(size, out image.Point) {
-	e.size = size
-	e.layer = image.NewRGBA(image.Rectangle{Max: out})
+	e.size, e.painted, e.changed = size, out, image.Rectangle{}
+	if e.gpu != nil {
+		e.gpu.size, e.gpu.ops = out, e.gpu.ops[:0]
+	} else {
+		e.layer = image.NewRGBA(image.Rectangle{Max: out})
+	}
 	e.buttons = e.buttons[:0]
 	e.labels.begin()
-	p := painter{e: e, dst: e.layer, size: size}
+	p := painter{e: e, dst: e.target(), size: size, out: out}
 	view := e.viewRect(size)
-	p.fill(image.Rectangle{Max: size}, theme.Edge)
-	draw.Draw(e.layer, p.px(view), image.Transparent, image.Point{}, draw.Src)
+	if e.design.on || e.char.on || e.flat {
+		p.fill(image.Rectangle{Max: size}, theme.Edge)
+	} else {
+		// The scene shows through the viewport, so nothing may be drawn there.
+		p.fill(image.Rect(0, 0, size.X, view.Min.Y), theme.Edge)
+		p.fill(image.Rect(0, view.Max.Y, size.X, size.Y), theme.Edge)
+		p.fill(image.Rect(0, view.Min.Y, view.Min.X, view.Max.Y), theme.Edge)
+		p.fill(image.Rect(view.Max.X, view.Min.Y, size.X, view.Max.Y), theme.Edge)
+	}
 	switch {
 	case e.design.on:
 		e.paintDesign(p)

@@ -5,9 +5,10 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/gogpu/ui/event"
-	"github.com/gogpu/ui/geometry"
-	"github.com/gogpu/ui/widget"
+	"github.com/trogonengine/ui/event"
+	"github.com/trogonengine/ui/geometry"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
 )
@@ -44,6 +45,20 @@ func shapedLabel(sh ui.TextShaper, s string, size float32, bold bool, fg widget.
 		t.width = float32(math.Ceil(l.Width()))
 	}
 	t.SetVisible(true)
+	return t
+}
+
+// label is one line of menu or HUD text. Text the toolkit cannot draw
+// takes the shaped path, with the paragraph's start edge at the start of
+// width; other text keeps the toolkit's widget.
+func label(sh ui.TextShaper, s string, size float32, bold bool, fg widget.Color, width float32) widget.Widget {
+	if needsShaping(sh, s) {
+		return shapedLabel(sh, s, size, bold, fg, width)
+	}
+	t := primitives.Text(s).MaxLines(1).FontSize(size).Color(fg)
+	if bold {
+		t.Bold()
+	}
 	return t
 }
 
