@@ -7,6 +7,7 @@ package screens
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,10 +18,10 @@ import (
 	"strings"
 
 	"github.com/trogonengine/gameui"
+	"github.com/trogonengine/ui/style/game"
 )
 
-// Doc is the saved form of a screen. Anchors and offsets are left, top,
-// right and bottom, as in [gameui.Box]. Offsets are in logical units, one
+// Doc is the saved form of a screen. Lengths are in logical units, one
 // pixel of a 1080-line viewport ([ReferenceHeight]).
 type Doc struct {
 	SchemaVersion int `json:"schema_version"`
@@ -59,13 +60,23 @@ type Component struct {
 // Widget is an authored gameui widget. Text is a message key of the
 // project's locale catalogue, or literal text without one.
 //
-// Meter names a field whose value, such as "75 / 100", "0.75" or "75%",
-// sets the filled fraction of the widget's width. Grid lays out one slot
-// child per cell, bound to the items of a list field.
+// Layout arranges the children. In a stack, the default, each child is
+// placed by its Anchors and Offsets: left, top, right and bottom, as in
+// [gameui.Box]. The children of a row, column or grid need neither. Width,
+// Height and Aspect size the widget as in [gameui.Widget].
+//
+// Meter makes the widget a meter: a track filled as far as the value of the
+// named field, such as "75 / 100", "0.75" or "75%", says. Style is then the
+// fill's, and the widget's text is written over it. The parts are called
+// "<meter>/fill" and "<meter>/value".
 type Widget struct {
 	ID       string            `json:"id"`
-	Anchors  [4]float64        `json:"anchors"`
-	Offsets  [4]float64        `json:"offsets"`
+	Anchors  [4]float64        `json:"anchors,omitzero"`
+	Offsets  [4]float64        `json:"offsets,omitzero"`
+	Layout   gameui.Layout     `json:"layout,omitzero"`
+	Width    gameui.Size       `json:"width,omitzero"`
+	Height   gameui.Size       `json:"height,omitzero"`
+	Aspect   float64           `json:"aspect,omitzero"`
 	Text     string            `json:"text,omitempty"`
 	Binding  string            `json:"binding,omitempty"`
 	Style    string            `json:"style,omitempty"`
@@ -78,15 +89,21 @@ type Widget struct {
 	Children []*Widget         `json:"children,omitempty"`
 }
 
-// Grid divides its widget into Cols × Rows slots, Gap logical units apart.
+// Grid fills its widget with Cols × Rows slots, Gap logical units apart and
+// at least Cell wide and tall (0 is [DefaultCell]).
 // Slot i is called "<grid>/<i>" and binds item i of the list field Items.
 type Grid struct {
 	Cols  int     `json:"cols"`
 	Rows  int     `json:"rows"`
 	Gap   float64 `json:"gap"`
+	Cell  float64 `json:"cell,omitzero"`
 	Items string  `json:"items"`
 	Style string  `json:"style,omitempty"`
 }
+
+// DefaultCell is the smallest slot of a grid that sets none: a comfortable
+// touch target.
+const DefaultCell = 48
 
 // ReferenceHeight is the viewport height, in pixels, at which one logical
 // unit is one pixel.
@@ -208,7 +225,7 @@ func (b *Built) Compile() (*gameui.Screen, error) {
 
 // Build converts the screen for gameui with its sample values, translating
 // each text with localize (nil keeps it). A meter's fraction comes from its
-// field; at zero the meter is left out.
+// field; at zero its fill is left out.
 func (d *Doc) Build(localize func(string) string) (*Built, error) {
 	if localize == nil {
 		localize = func(s string) string { return s }
@@ -244,9 +261,6 @@ func (d *Doc) Build(localize func(string) string) (*Built, error) {
 	if err != nil {
 		return nil, err
 	}
-	if root == nil {
-		return nil, errors.New("the root cannot be an empty meter")
-	}
 	b.Root = root
 	return b, nil
 }
@@ -271,6 +285,7 @@ func (c *converter) widget(w *Widget) (*gameui.Widget, error) {
 		return nil, fmt.Errorf("widget %q: an ID cannot contain a slash", w.ID)
 	}
 	g := &gameui.Widget{ID: gameui.ID(w.ID), Box: gameui.Box{Anchors: rect(w.Anchors), Offsets: rect(w.Offsets)},
+		Layout: w.Layout, Width: w.Width, Height: w.Height, Aspect: w.Aspect,
 		Binding: w.Binding, Style: w.Style, Action: gameui.Action(w.Action), Disabled: w.Disabled,
 		Use: w.Use, Bind: w.Bind}
 	if w.Text != "" {
@@ -288,25 +303,34 @@ func (c *converter) widget(w *Widget) (*gameui.Widget, error) {
 		if err != nil {
 			return nil, fmt.Errorf("widget %q: meter %q: %w", w.ID, w.Meter, err)
 		}
-		if f == 0 {
-			return nil, nil
+		part := func(name string, right float64) *gameui.Widget {
+			p := &gameui.Widget{ID: gameui.ID(w.ID + "/" + name), Box: gameui.Fill(0)}
+			p.Box.Anchors.Right = right
+			return p
 		}
-		a, o := &g.Box.Anchors, &g.Box.Offsets
-		a.Right = a.Left + f*(a.Right-a.Left)
-		o.Right = o.Left + f*(o.Right-o.Left)
+		if f > 0 {
+			fill := part("fill", f)
+			fill.Style = cmp.Or(w.Style, game.MeterFill)
+			g.Children = append(g.Children, fill)
+		}
+		if w.Text != "" || w.Binding != "" {
+			value := part("value", 1)
+			value.Text, value.Binding, value.Style = g.Text, g.Binding, game.Value
+			g.Children = append(g.Children, value)
+		}
+		g.Text, g.Binding, g.Style = "", "", game.Meter
 	}
 	if gr := w.Grid; gr != nil {
 		items, ok := c.lists[gr.Items]
 		if !ok {
 			return nil, fmt.Errorf("widget %q: unknown list binding %q", w.ID, gr.Items)
 		}
-		if gr.Cols < 1 || gr.Rows < 1 || gr.Cols*gr.Rows > 256 || !(gr.Gap >= 0) {
-			return nil, fmt.Errorf("widget %q: grid needs 1 to 256 cells and a gap of zero or more", w.ID)
+		if gr.Cols < 1 || gr.Rows < 1 || gr.Cols*gr.Rows > 256 || !(gr.Gap >= 0) || !(gr.Cell >= 0) {
+			return nil, fmt.Errorf("widget %q: grid needs 1 to 256 cells, and a gap and cell of zero or more", w.ID)
 		}
+		g.Layout.Kind, g.Layout.Columns, g.Layout.Gap = gameui.Grid, gr.Cols, gr.Gap
+		cell := cmp.Or(gr.Cell, DefaultCell)
 		for i := range gr.Cols * gr.Rows {
-			col, row := float64(i%gr.Cols), float64(i/gr.Cols)
-			cols, rows := float64(gr.Cols), float64(gr.Rows)
-			// Each cell is an equal share of the span less the gaps.
 			field := fmt.Sprintf("%s.%d", gr.Items, i)
 			if _, dup := c.values[field]; !dup {
 				c.built.Fields = append(c.built.Fields, field)
@@ -317,12 +341,8 @@ func (c *converter) widget(w *Widget) (*gameui.Widget, error) {
 			}
 			g.Children = append(g.Children, &gameui.Widget{
 				ID:      gameui.ID(fmt.Sprintf("%s/%d", w.ID, i)),
-				Binding: field, Style: cmpOr(gr.Style, "slot"),
-				Box: gameui.Box{
-					Anchors: gameui.Rect{Left: col / cols, Top: row / rows, Right: (col + 1) / cols, Bottom: (row + 1) / rows},
-					Offsets: gameui.Rect{Left: gr.Gap * col / cols, Top: gr.Gap * row / rows,
-						Right: -gr.Gap * (cols - 1 - col) / cols, Bottom: -gr.Gap * (rows - 1 - row) / rows},
-				},
+				Binding: field, Style: cmp.Or(gr.Style, game.Slot),
+				Width: gameui.Size{Min: cell}, Height: gameui.Size{Mode: gameui.SizeFill, Min: cell},
 			})
 		}
 	}
@@ -331,18 +351,9 @@ func (c *converter) widget(w *Widget) (*gameui.Widget, error) {
 		if err != nil {
 			return nil, err
 		}
-		if cg != nil {
-			g.Children = append(g.Children, cg)
-		}
+		g.Children = append(g.Children, cg)
 	}
 	return g, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // Fraction reads a meter value: "a / b", "a/b", "75%" or "0.75", clamped

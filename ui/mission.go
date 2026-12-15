@@ -13,11 +13,11 @@ func (d chrome) mission(p ui.Editor, paint func(int, int, int, int, widget.Color
 	a := m.Mission
 	b := p.MissionControls()
 	g := b.Goal
-	border := uint32(0x347779)
+	border := uint32(bevel)
 	if a.Focus {
 		border = cyan
 	}
-	d.mount(g, 0x101e27, border, edge)
+	d.mount(g, coal, border, edge)
 	d.symbol(search, g.Min.X+17, 27, cyan)
 	x := g.Min.X + 34
 	if m.Prompt == "" {
@@ -25,13 +25,13 @@ func (d chrome) mission(p ui.Editor, paint func(int, int, int, int, widget.Color
 		if g.Dx() < 336 {
 			text = "Scene goal…"
 		}
-		d.label(x, 17, g.Dx()-100, text, 14, typeQuiet, 0x101e27, false)
-		d.keycap(g.Max.X-6, 16, "Ctrl+K", 0x101e27)
+		d.label(x, 17, g.Dx()-100, text, 14, typeQuiet, coal, false)
+		d.keycap(g.Max.X-6, 16, "Ctrl+K", coal)
 	} else if a.Focus && p.Shaper != nil {
 		field := shapedField(p.Shaper, m.Prompt, m.Caret, m.Anchor, 14, float32(g.Dx()-46), widget.Hex(typeBright), widget.Hex(coal))
-		paint(x, 16, g.Dx()-44, 24, widget.Hex(0x101e27), primitives.HBox(field))
+		paint(x, 16, g.Dx()-44, 24, widget.Hex(coal), primitives.HBox(field))
 	} else {
-		d.label(x, 17, g.Dx()-42, trimEditor(m.Prompt, max(5, (g.Dx()-45)/8)), 14, typeBright, 0x101e27, false)
+		d.label(x, 17, g.Dx()-42, m.Prompt, 14, typeBright, coal, false)
 	}
 	title := "Propose"
 	if m.Busy {
@@ -57,18 +57,18 @@ func (d chrome) mission(p ui.Editor, paint func(int, int, int, int, widget.Color
 		d.label(14, 193, l-28, "Automated playtests", 14, typeBright, rail, true)
 		d.labButton(b.Run, "Run suite", true, !m.Busy)
 		d.labButton(b.Sweep, "Step sweep", false, !m.Busy)
-		card, tint, border := uint32(selected), uint32(cyan), uint32(0x29585d)
+		card, tint, border := uint32(selected), uint32(cyan), uint32(0x2f6a5e)
 		if a.Failure {
-			card, tint, border = 0x32231e, orange, 0x925329
+			card, tint, border = 0x33261a, orange, 0x8a5222
 		}
 		d.mount(b.Result, card, border, edge)
-		d.label(23, 273, l-42, trimEditor(a.Result, max(10, (l-43)/8)), 14, tint, card, true)
-		d.label(23, 295, l-42, trimEditor(a.Status, max(10, (l-43)/7)), 12, typeBright, card, false)
+		d.label(23, 273, l-42, a.Result, 14, tint, card, true)
+		d.label(23, 295, l-42, a.Status, 12, typeBright, card, false)
 		d.labButton(b.Explain, "Ask "+m.Provider, false, a.HasResult && !m.Busy && m.Available)
 	} else {
 		d.label(14, 193, l-28, fmt.Sprintf("Proposal %d of %d", m.Selected+1, len(m.Rows)), 14, cyan, rail, true)
-		d.mount(image.Rect(12, 218, l-12, 256), selected, 0x29585d, edge)
-		d.label(21, 227, l-44, trimEditor(m.Rows[m.Selected].Name, max(8, (l-42)/9)), 14, typeBright, selected, true)
+		d.mount(image.Rect(12, 218, l-12, 256), selected, 0x2f6a5e, edge)
+		d.label(21, 227, l-44, m.Rows[m.Selected].Name, 14, typeBright, selected, true)
 		d.labButton(b.Prev, "‹", false, !m.Busy && m.Selected > 0)
 		d.labButton(b.Next, "›", false, !m.Busy && m.Selected+1 < len(m.Rows))
 		d.center(l/2, 52, l-52, 273, "Alternatives", 13, typeQuiet, rail, false)
@@ -108,7 +108,7 @@ func (d chrome) mission(p ui.Editor, paint func(int, int, int, int, widget.Color
 		if b.Detail.Min.Y >= 546 {
 			d.mount(image.Rect(12, 471, l-12, b.Detail.Min.Y-14), steel, bevel, edge)
 			d.label(23, 483, l-42, "Scene target", 13, typeQuiet, steel, true)
-			d.label(23, 506, l-42, trimEditor(a.Target, max(6, (l-44)/9)), 15, typeBright, steel, true)
+			d.label(23, 506, l-42, a.Target, 15, typeBright, steel, true)
 			if b.Detail.Min.Y >= 595 {
 				d.label(23, 537, l-42, "Approval required", 13, cyan, steel, false)
 				d.label(23, 558, l-42, "One undoable edit", 13, typeQuiet, steel, false)

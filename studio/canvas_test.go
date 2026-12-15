@@ -165,8 +165,9 @@ func screenStudio(t *testing.T, root, name, src string, recover bool) (*studio, 
 
 // TestAuthorScreen authors a HUD with a health meter and an inventory grid
 // in Studio, from an empty screen, without code: fields typed as
-// name=sample, widgets added with Ctrl keys, placed by dragging, resizing
-// and arrows, anchored with the inspector and bound by name. A text that
+// name=sample, widgets added with Ctrl keys into panels that line them up
+// and grow with them, sizes and padding typed or stepped in the inspector,
+// order changed by dragging and arrows, and text bound by name. A text that
 // conflicts with a binding fails to compile and Play refuses it until the
 // text is cleared. The finished screen passes every check: the safe area
 // at 16:9, 21:9 and 4:3, and label fit at 1× and 1.5× in English, the
@@ -198,79 +199,126 @@ func TestAuthorScreen(t *testing.T) {
 		t.Fatal("fields", ed.Doc().Fields, s.status)
 	}
 
-	// The health meter: a panel with a caption, a meter and the value.
+	widget := func(id string) *screens.Widget {
+		t.Helper()
+		w, _ := ed.Doc().Find(id)
+		if w == nil {
+			t.Fatal("no widget", id)
+		}
+		return w
+	}
+	order := func(id string) (out string) {
+		for _, c := range widget(id).Children {
+			out += c.ID + " "
+		}
+		return strings.TrimSpace(out)
+	}
+
+	// The health panel: a caption over a meter with its value.
 	a.key(platform.KeyN, true, 1)
 	a.set("id", "health")
 	a.drag("health", -16, -16, false)
-	a.drag("health", 40, -28, true)
-	if o := a.offsets("health"); o != [4]float64{0, 0, 360, 92} {
+	if o := a.offsets("health"); o != [4]float64{} {
 		t.Fatal("health", o)
 	}
+	a.click("screen/width", 0, 1)
+	a.enter("hug, min 340")
+	a.click("screen/padding", 0, 1)
+	a.enter("16 12")
+	if w := widget("health"); w.Width != (gameui.Size{Mode: gameui.SizeHug, Min: 340}) || w.Layout.Padding != (gameui.Insets{Left: 16, Top: 12, Right: 16, Bottom: 12}) {
+		t.Fatal("typed size", w.Width, w.Layout)
+	}
+	a.key(platform.KeyM, true, 1)
+	a.set("id", "health_meter")
+	if w := widget("health_meter"); w.Meter != "hp" || w.Height != (gameui.Size{Min: 24}) {
+		t.Fatal("meter", w)
+	}
+	a.set("binding", "hp")
+	a.selectWidget("health")
 	a.key(platform.KeyL, true, 1)
 	a.set("id", "health_label")
 	a.set("text", "hud.health")
-	a.key(platform.KeyUp, false, 3)
-	a.selectWidget("health")
-	a.key(platform.KeyM, true, 1)
-	a.set("id", "health_fill")
-	if w, _ := ed.Doc().Find("health_fill"); w.Meter != "hp" || w.Style != "meter.fill" {
-		t.Fatal("meter", w)
+	a.key(platform.KeyUp, false, 1)
+	if got := order("health"); got != "health_label health_meter" {
+		t.Fatal("order", got)
 	}
-	a.key(platform.KeyDown, false, 8)
-	a.drag("health_fill", 72, 12, true)
-	a.selectWidget("health")
-	a.key(platform.KeyL, true, 1)
-	a.set("id", "health_value")
+	// A text and a binding conflict: the panel shows it and Play refuses.
+	a.selectWidget("health_meter")
+	a.set("text", "hud.health")
+	a.set("meter", "hp")
+	a.selectWidget("health_label")
 	a.set("binding", "hp")
-	// "Label" and the binding conflict: the panel shows it and Play refuses.
-	if r := s.ui.check(); r.Err == nil || !strings.Contains(r.Err.Error(), `"health_value"`) {
+	if r := s.ui.check(); r.Err == nil || !strings.Contains(r.Err.Error(), `"health_label"`) {
 		t.Fatal("conflict not reported", r.Err)
 	}
 	a.key(keyPlay, false, 1)
-	if s.ui.play != nil || !strings.Contains(s.status, "fix the screen before Play") || !strings.Contains(s.status, "health_value") {
+	if s.ui.play != nil || !strings.Contains(s.status, "fix the screen before Play") || !strings.Contains(s.status, "health_label") {
 		t.Fatal("Play", s.status)
 	}
+	a.set("binding", "")
+	a.selectWidget("health_meter")
 	a.set("text", "")
-	a.set("style", "value")
-	a.key(platform.KeyDown, false, 8)
 	if r := s.ui.check(); r.Err != nil {
 		t.Fatal(r.Err)
 	}
 
-	// The inventory: a panel anchored bottom right, a title, a grid bound
-	// to inventory.slots and a button.
+	// The inventory: a panel anchored bottom right with a title, a grid
+	// bound to inventory.slots and a button.
 	a.selectWidget("screen")
 	a.key(platform.KeyN, true, 1)
 	a.set("id", "inventory")
-	a.drag("inventory", 120, 208, true)
 	a.click("screen/anchors", 1, 8)
-	if w, _ := ed.Doc().Find("inventory"); w.Anchors != [4]float64{1, 1, 1, 1} || w.Offsets != [4]float64{16 - 1728, 16 - 972, 456 - 1728, 344 - 972} {
-		t.Fatal("anchors keep the rectangle", w.Anchors, w.Offsets)
+	a.click("screen/right", 0, 1)
+	a.enter("0")
+	a.click("screen/bottom", 0, 1)
+	a.enter("0")
+	if w := widget("inventory"); w.Anchors != [4]float64{1, 1, 1, 1} || w.Offsets[2] != 0 || w.Offsets[3] != 0 {
+		t.Fatal("anchors", w.Anchors, w.Offsets)
 	}
-	a.drag("inventory", 1272, 628, false)
-	if o := a.offsets("inventory"); o != [4]float64{-440, -328, 0, 0} {
-		t.Fatal("inventory", o)
-	}
-	a.key(platform.KeyL, true, 1)
-	a.set("id", "inventory_title")
-	a.set("text", "hud.inventory")
-	a.set("style", "title")
-	a.drag("inventory_title", 200, 8, true)
-	a.selectWidget("inventory")
-	a.key(platform.KeyG, true, 1)
-	a.set("id", "slots")
-	if w, _ := ed.Doc().Find("slots"); w.Grid == nil || w.Grid.Items != "inventory.slots" || w.Grid.Cols != 4 || w.Grid.Rows != 2 {
-		t.Fatal("grid", w)
-	}
-	a.key(platform.KeyDown, false, 14)
-	a.drag("slots", 92, 44, true)
-	a.selectWidget("inventory")
 	a.key(platform.KeyB, true, 1)
 	a.set("id", "use_item")
 	a.set("text", "hud.use_item")
 	a.set("action", "inventory.use")
-	a.drag("use_item", 192, 0, true)
-	a.drag("use_item", 0, 260, false)
+	a.selectWidget("inventory")
+	a.key(platform.KeyG, true, 1)
+	a.set("id", "slots")
+	if w := widget("slots"); w.Grid == nil || w.Grid.Items != "inventory.slots" || w.Grid.Cols != 4 || w.Grid.Rows != 2 {
+		t.Fatal("grid", w)
+	}
+	a.selectWidget("inventory")
+	a.key(platform.KeyL, true, 1)
+	a.set("id", "inventory_title")
+	a.set("text", "hud.inventory")
+	a.set("style", "title")
+	a.key(platform.KeyUp, false, 2)
+	if got := order("inventory"); got != "inventory_title use_item slots" {
+		t.Fatal("order", got)
+	}
+	// Dropping the button below the grid swaps the two, as one undo step.
+	was := ed.Records()
+	a.drag("use_item", 0, 240, false)
+	if got := order("inventory"); got != "inventory_title slots use_item" || ed.Records() != was+1 {
+		t.Fatal("drop", got, ed.Records()-was, s.status)
+	}
+	// The panel hugs all of it and keeps its corner.
+	in, full := a.item("inventory"), a.item("screen")
+	if in.Max != full.Max || !a.item("slots").In(in) || !a.item("use_item").In(in) {
+		t.Fatal("inventory", in, full)
+	}
+	a.selectWidget("inventory")
+	for _, step := range []string{"row", "grid", "column"} {
+		for widget("inventory").Layout.Kind.String() != step {
+			a.click("screen/direction", 1, 1)
+		}
+	}
+	// A grid that was a row and a stack on the way still grows with its items.
+	if w := widget("slots"); w.Width.Mode != gameui.SizeAuto || w.Height.Mode != gameui.SizeAuto {
+		t.Fatal("grid frozen", w.Width, w.Height)
+	}
+	a.drag("use_item", 0, 20, true)
+	if h := widget("use_item").Height; h.Mode != gameui.SizeFixed || h.Value < 40 {
+		t.Fatal("resize", h)
+	}
 
 	report := s.ui.check()
 	if !report.OK() {
@@ -288,8 +336,8 @@ func TestAuthorScreen(t *testing.T) {
 	// and the slots with the list's items.
 	for i := range screens.Aspects {
 		s.ui.aspect = i
-		track := a.item("health_fill")
-		c := s.layer.RGBAAt((track.Min.X+track.Max.X)/2, (track.Min.Y+track.Max.Y)/2)
+		track := a.item("health_meter/fill")
+		c := s.layer.RGBAAt((track.Min.X+track.Max.X)/2, track.Max.Y-3)
 		if c.R < 150 || c.G > 120 {
 			t.Fatal("meter not painted", screens.Aspects[i].Name, c)
 		}
@@ -298,19 +346,16 @@ func TestAuthorScreen(t *testing.T) {
 		}
 	}
 	s.ui.aspect = 0
-	full := a.offsets("health_fill")
-	if full != [4]float64{16, 48, 328, 80} {
-		t.Fatal("meter box", full)
-	}
 	f := s.ui.frame
-	fill, _ := f.Lookup("health_fill")
-	if got, want := fill.Bounds.Right-fill.Bounds.Left, .75*312*f.Viewport().Scale; math.Abs(got-want) > 1e-9 {
+	track, _ := f.Lookup("health_meter")
+	fill, _ := f.Lookup("health_meter/fill")
+	if got, want := fill.Bounds.Right-fill.Bounds.Left, .75*(track.Bounds.Right-track.Bounds.Left); math.Abs(got-want) > 1e-9 {
 		t.Fatal("meter fraction", got, want)
 	}
 
 	// Undo of a move, by key and by drag, restores the screen exactly.
 	for _, move := range []func(){
-		func() { a.key(platform.KeyRight, false, 1) },
+		func() { a.key(platform.KeyUp, false, 1) },
 		func() { a.drag("inventory", -40, 12, false) },
 	} {
 		before, err := ed.Snapshot()
@@ -371,7 +416,7 @@ func TestAuthorScreen(t *testing.T) {
 	if s.ui.play != nil || !bytes.Equal(authored, after) || ed.Records() != records || ed.Revision() != revision || !bytes.Equal(disk, now) {
 		t.Fatal("Play changed the authored screen")
 	}
-	if o := a.offsets("health"); o != [4]float64{0, 0, 360, 92} {
+	if o := a.offsets("health"); o != [4]float64{} {
 		t.Fatal("health after Stop", o)
 	}
 
@@ -443,5 +488,35 @@ func TestScreenProblems(t *testing.T) {
 	}
 	if c.ui.problem == "" {
 		t.Fatal("canvas laid out a cycle")
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for text, want := range map[string]gameui.Size{
+		"240": gameui.Fixed(240), "hug": gameui.Hug(), "Fill 2": gameui.Grow(2), "auto, min 40": {Min: 40},
+		"hug, min 120, max 300": {Mode: gameui.SizeHug, Min: 120, Max: 300}, "fill min 10 max 20": {Mode: gameui.SizeFill, Min: 10, Max: 20},
+	} {
+		got, err := parseSize(text)
+		if err != nil || got != want {
+			t.Errorf("%q: %+v, %v", text, got, err)
+		}
+		if again, err := parseSize(sizeText(got)); err != nil || again != got {
+			t.Errorf("%q shows as %q, which reads as %+v", text, sizeText(got), again)
+		}
+	}
+	for _, text := range []string{"", "wide", "-4", "hug min 9 max 3", "NaN"} {
+		if s, err := parseSize(text); err == nil {
+			t.Errorf("%q accepted as %+v", text, s)
+		}
+	}
+	for text, want := range map[string]gameui.Insets{"8": {Left: 8, Top: 8, Right: 8, Bottom: 8}, "16, 12": {Left: 16, Top: 12, Right: 16, Bottom: 12}, "1 2 3 4": {Left: 1, Top: 2, Right: 3, Bottom: 4}} {
+		if got, err := insets(text); err != nil || got != want {
+			t.Error(text, got, err)
+		}
+	}
+	for _, text := range []string{"", "1 2 3", "-1", "x"} {
+		if _, err := insets(text); err == nil {
+			t.Errorf("%q accepted", text)
+		}
 	}
 }

@@ -6,14 +6,13 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/gogpu/ui/offscreen"
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/widget"
+	"sync"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/text/shape"
 	"github.com/trogonengine/ui/style"
 	"github.com/trogonengine/ui/style/studio"
 )
@@ -28,8 +27,9 @@ const (
 	bevel      = studio.Bevel
 	edge       = studio.Edge
 	typeBright = studio.Bright
+	typeSoft   = studio.Soft
 	typeQuiet  = studio.Quiet
-	cyan       = studio.Cyan
+	cyan       = studio.Jade
 	selected   = studio.Selected
 	orange     = studio.Orange
 )
@@ -131,8 +131,9 @@ func (d chrome) blend(pt image.Point, c uint32, a uint8) {
 	draw.Draw(d.RGBA, image.Rectangle{pt, pt.Add(image.Pt(1, 1))}, image.NewUniform(src), image.Point{}, draw.Over)
 }
 
-// Group the labels into one gogpu/ui layout pass. Keep only the previous
-// frame's shaped cells, so changing the selection cannot grow the cache.
+// Labels are shaped once and kept while consecutive frames show them, so
+// changing the selection cannot grow the cache. They are drawn last, over
+// whatever is behind them.
 type labelKey struct {
 	txt       string
 	sz, width int
@@ -141,87 +142,86 @@ type labelKey struct {
 }
 type labelBatch struct {
 	previous, current map[labelKey]*image.RGBA
-	rows              []widget.Widget
 	places            []labelPlace
 }
 type labelPlace struct {
-	key    labelKey
-	bounds image.Rectangle
+	key labelKey
+	at  image.Point
 }
 
+// label queues one line of text, cut with an ellipsis at width. bg is the
+// surface it lies on.
 func (d chrome) label(x, y, width int, txt string, sz int, fg, bg uint32, bold bool) {
 	if width <= 0 || txt == "" {
 		return
 	}
-	width = min(width, len(txt)*sz+4)
-	bounds := image.Rect(x, y, x+width, y+sz+6).Intersect(d.Rect)
-	if bounds.Empty() {
-		return
-	}
-	key := labelKey{txt, sz, width, fg, bg, bold}
+	b := &d.painter.labels
+	b.places = append(b.places, labelPlace{labelKey{txt, sz, width, fg, bg, bold}, image.Pt(x, y)})
+}
+
+func (d chrome) flushLabels() {
 	b := &d.painter.labels
 	if b.current == nil {
 		b.current = make(map[labelKey]*image.RGBA, 64)
 	}
-	if img := b.previous[key]; img != nil {
-		draw.Draw(d.RGBA, bounds, img, image.Point{}, draw.Src)
-		b.current[key] = img
-		return
-	}
-	el := primitives.Text(txt).FontSize(float32(sz)).Color(widget.Hex(fg))
-	if bold {
-		el.Bold()
-	}
-	b.rows = append(b.rows, primitives.HBox(el).CrossAlign(primitives.CrossAxisStart).Width(float32(width)).Height(float32(sz+6)).Background(widget.Hex(bg)))
-	b.places = append(b.places, labelPlace{key, bounds})
-}
-func (d chrome) flushLabels() {
-	b := &d.painter.labels
-	if len(b.rows) > 0 {
-		w, h := 0, 0
-		for _, p := range b.places {
-			h += p.key.sz + 6
-			w = max(w, p.key.width)
+	for _, p := range b.places {
+		img := b.current[p.key]
+		if img == nil {
+			if img = b.previous[p.key]; img == nil {
+				img = textImage(p.key)
+			}
+			b.current[p.key] = img
 		}
-		r := offscreen.NewRenderer(w, h)
-		r.Render(primitives.VBox(b.rows...))
-		top := 0
-		for _, p := range b.places {
-			cell := image.NewRGBA(image.Rect(0, 0, p.key.width, p.key.sz+6))
-			draw.Draw(cell, cell.Rect, r.Image(), image.Pt(0, top), draw.Src)
-			top += p.key.sz + 6
-			draw.Draw(d.RGBA, p.bounds, cell, image.Point{}, draw.Src)
-			b.current[p.key] = cell
-		}
-		clear(b.rows)
-		clear(b.places)
-		b.rows, b.places = b.rows[:0], b.places[:0]
+		draw.Draw(d.RGBA, img.Rect.Add(p.at), img, image.Point{}, draw.Over)
 	}
+	clear(b.places)
+	b.places = b.places[:0]
 	clear(b.previous)
 	b.previous, b.current = b.current, b.previous
 }
 
+// textImage draws a label on a transparent cell, its line box at the top.
+func textImage(k labelKey) *image.RGBA {
+	txt := fitText(k.txt, k.sz, k.width, k.bold)
+	line := labelShaper.Layout(txt, float64(k.sz), k.bold).(*shape.Line)
+	ascent, _, _, _ := line.Box()
+	w := min(k.width, int(math.Ceil(line.Width()))+1)
+	return line.Render(max(1, w), k.sz+6, 0, math.Round(ascent), solid(k.fg).At(0, 0))
+}
+
+// fitText shortens txt with an ellipsis until it is at most width wide.
+func fitText(txt string, sz, width int, bold bool) string {
+	if textWidth(txt, sz, bold) <= width {
+		return txt
+	}
+	r := []rune(txt)
+	n := sort.Search(len(r), func(n int) bool { return textWidth(string(r[:n+1])+"…", sz, bold) > width })
+	return strings.TrimRight(string(r[:n]), " ") + "…"
+}
+
 func (d chrome) symbol(s symbol, x, y int, c uint32) { d.painter.icon(d.RGBA, s, x, y, c) }
 
-// textWidth estimates a label's advance for centring and fitting. Labels
-// are shaped later in one batch, so the exact width is not known here.
-func textWidth(txt string, sz int, bold bool) int {
-	em := 0
-	for _, ch := range txt {
-		switch {
-		case ch == ' ':
-			em += 28
-		case strings.ContainsRune("iljtfrI.,:;/|!'", ch):
-			em += 32
-		case ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == 'm', ch == 'w', ch == '+':
-			em += 64
-		default:
-			em += 56
-		}
+// textWidths keeps measured labels. Frames repeat nearly all of them.
+var (
+	labelShaper shape.Shaper
+	textWidths  struct {
+		sync.Mutex
+		px map[labelKey]int
 	}
-	w := em * sz * 109 / 10000
-	if bold {
-		w = w * 110 / 100
+)
+
+// textWidth is a label's advance in pixels, rounded up.
+func textWidth(txt string, sz int, bold bool) int {
+	k := labelKey{txt: txt, sz: sz, bold: bold}
+	textWidths.Lock()
+	defer textWidths.Unlock()
+	w, ok := textWidths.px[k]
+	if !ok {
+		if len(textWidths.px) > 4096 || textWidths.px == nil {
+			textWidths.px = map[labelKey]int{}
+		}
+		w = int(math.Ceil(labelShaper.Layout(txt, float64(sz), bold).Width()))
+		textWidths.px[k] = w
 	}
 	return w
 }
@@ -242,7 +242,8 @@ func (d chrome) button(b image.Rectangle, txt, key string, primary bool) {
 	look := studio.Default().Button(primary, 0)
 	d.paintControl(b, look)
 	bg, fg := packed(look.Fill.Top), packed(look.Text.Color)
-	tw := textWidth(txt, look.Text.Size, look.Text.Bold)
+	sz := int(look.Text.Size)
+	tw := textWidth(txt, sz, look.Text.Bold)
 	right := b.Max.X - 6
 	x, icon := b.Min.X+look.Padding.X, true
 	if key != "" {
@@ -264,13 +265,13 @@ func (d chrome) button(b image.Rectangle, txt, key string, primary bool) {
 		d.symbol(plus, x+7, cy, plusColor)
 		x += 17
 	}
-	d.label(x, cy-9, right-x, txt, look.Text.Size, fg, bg, look.Text.Bold)
+	d.label(x, cy-9, right-x, txt, sz, fg, bg, look.Text.Bold)
 }
 
 func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 	d.fill(image.Rect(0, 0, p.Width, ui.EditorTop), rail)
 	d.line(0, ui.EditorTop-1, p.Width, bevel)
-	d.symbol(logo, 28, 27, 0)
+	d.symbol(logo, 25, 27, 0)
 	d.label(42, 17, 62, "Trogon", 15, typeBright, rail, true)
 	mission := p.Lab != nil && p.Lab.Mission != nil
 	for i, g := range p.Menu.Groups {
@@ -278,7 +279,7 @@ func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 			break
 		}
 		x := ui.MenuStart + i*ui.MenuTab
-		bg, fg := uint32(rail), uint32(0xc9d2dd)
+		bg, fg := uint32(rail), uint32(typeSoft)
 		if p.Menu.Title == g {
 			bg, fg = raised, typeBright
 			d.mount(image.Rect(x+2, 11, x+ui.MenuTab-2, 43), bg, bg, bg)
@@ -286,7 +287,7 @@ func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 		d.label(x+max(8, (ui.MenuTab-textWidth(g, 14, false))/2), 17, ui.MenuTab-12, g, 14, fg, bg, false)
 	}
 	if b := c.Playtests; !b.Empty() {
-		d.mount(b, selected, cyan, 0x226065)
+		d.mount(b, selected, cyan, bevel)
 		label, key := "Agents", "Ctrl+K"
 		if mission {
 			label, key = "Playtests", "Ctrl+G"
@@ -311,7 +312,7 @@ func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 	for i, b := range [2]image.Rectangle{c.Undo, c.Redo} {
 		if !b.Empty() {
 			d.mount(b, rail, rail, rail)
-			d.symbol([2]symbol{undo, redo}[i], b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2, 0xc9d2dd)
+			d.symbol([2]symbol{undo, redo}[i], b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2, typeSoft)
 		}
 	}
 	if !c.Redo.Empty() {
@@ -322,7 +323,7 @@ func (d chrome) top(p ui.Editor, c ui.EditorControls) {
 		d.paintControl(b, studio.Default().Button(true, 0))
 		d.symbol(play, b.Min.X+20, 27, coal)
 		d.label(b.Min.X+36, 17, 36, "Play", 14, coal, orange, true)
-		d.label(b.Min.X+75, 18, 22, "F5", 12, 0x5a2a0c, orange, true)
+		d.label(b.Min.X+75, 18, 22, "F5", 12, studio.OnOrange, orange, true)
 	}
 }
 
@@ -342,7 +343,7 @@ func (d chrome) viewBars(p ui.Editor, c ui.EditorControls) {
 		d.fill(image.Rect(t.Min.X+1, t.Max.Y-1, t.Max.X-1, t.Max.Y+6), rail)
 		d.fill(image.Rect(t.Min.X+6, t.Min.Y, t.Max.X-6, t.Min.Y+2), orange)
 		d.symbol(sheet, t.Min.X+17, t.Min.Y+15, cyan)
-		d.label(t.Min.X+30, t.Min.Y+5, t.Dx()-52, trimEditor(p.Document, max(4, (t.Dx()-52)/7)), 13, typeBright, rail, true)
+		d.label(t.Min.X+30, t.Min.Y+5, t.Dx()-52, p.Document, 13, typeBright, rail, true)
 		if p.Dirty {
 			d.round(image.Rect(t.Max.X-17, t.Min.Y+12, t.Max.X-10, t.Min.Y+19), 3, orange)
 		}
@@ -351,7 +352,7 @@ func (d chrome) viewBars(p ui.Editor, c ui.EditorControls) {
 		g := image.Rect(c.Tools[0].Min.X-3, c.Tools[0].Min.Y-3, c.Tools[3].Max.X+3, c.Tools[0].Max.Y+3)
 		d.mount(g, coal, bevel, bevel)
 		for i, b := range c.Tools {
-			fg := uint32(0xc9d2dd)
+			fg := uint32(typeSoft)
 			if i == p.ToolIndex {
 				d.mount(b, selected, mixRGB(cyan, selected), mixRGB(cyan, selected))
 				fg = cyan
@@ -399,7 +400,7 @@ func (d chrome) viewBars(p ui.Editor, c ui.EditorControls) {
 				x += 14
 			}
 			tw := textWidth(s, 12, false) + 6
-			d.label(x, b.Min.Y+5, min(tw, b.Max.X-4-x), s, 12, 0xc9d2dd, rail, false)
+			d.label(x, b.Min.Y+5, min(tw, b.Max.X-4-x), s, 12, typeSoft, rail, false)
 			x += tw
 		}
 	}
@@ -493,7 +494,7 @@ func (d chrome) tree(p ui.Editor, c ui.EditorControls) {
 		mid := (card.Min.X + card.Max.X) / 2
 		icon := image.Rect(mid-22, card.Min.Y+20, mid+22, card.Min.Y+64)
 		d.mount(icon, rail, bevel, bevel)
-		d.symbol(cube, mid, icon.Min.Y+22, 0xc9d2dd)
+		d.symbol(cube, mid, icon.Min.Y+22, typeSoft)
 		d.round(image.Rect(icon.Max.X-6, icon.Min.Y-3, icon.Max.X+3, icon.Min.Y+6), 4, orange)
 		d.round(image.Rect(icon.Min.X-4, icon.Max.Y-5, icon.Min.X+4, icon.Max.Y+3), 4, cyan)
 		lo, hi := card.Min.X+4, card.Max.X-4
@@ -538,7 +539,7 @@ func (d chrome) footer(p ui.Editor) {
 	if p.Browsing {
 		caption = p.AssetStatus
 	}
-	d.label(3*ui.DockTabWidth+18, y+9, p.Width-396, trimEditor(caption, max(4, (p.Width-396)/8)), 13, typeQuiet, rail, false)
+	d.label(3*ui.DockTabWidth+18, y+9, p.Width-396, caption, 13, typeQuiet, rail, false)
 	if p.Browsing {
 		return
 	}
@@ -556,14 +557,14 @@ func (d chrome) footer(p ui.Editor) {
 		}
 	}
 	d.symbol(console, 22, bodyY+10, orange)
-	d.label(42, bodyY, p.Width-60, trimEditor(body, max(8, (p.Width-60)/8)), 14, typeBright, coal, false)
+	d.label(42, bodyY, p.Width-60, body, 14, typeBright, coal, false)
 	if !status {
 		return
 	}
 	sy := p.Height - 24
 	d.fill(image.Rect(0, sy, p.Width, p.Height), rail)
 	d.line(0, sy, p.Width, bevel)
-	state, dot := "Ready", uint32(0x4ccf7e)
+	state, dot := "Ready", uint32(studio.Good)
 	if p.Playing {
 		state, dot = "Playing", orange
 	}
@@ -618,7 +619,7 @@ func (d chrome) inspector(p ui.Editor, c ui.EditorControls) {
 				d.label(x+16, y+6, 80, row[0], 13, typeQuiet, rail, false)
 				field := image.Rect(x+100, y, p.Width-16, y+30)
 				d.mount(field, coal, bevel, bevel)
-				d.label(field.Min.X+10, y+5, field.Dx()-14, trimEditor(row[1], max(4, (field.Dx()-14)/7)), 13, typeBright, coal, false)
+				d.label(field.Min.X+10, y+5, field.Dx()-14, row[1], 13, typeBright, coal, false)
 			}
 			d.line(x, c.FirstBlock.Min.Y-14, r, bevel)
 		}
@@ -635,7 +636,7 @@ func (d chrome) inspector(p ui.Editor, c ui.EditorControls) {
 	s, tint := typeIcon(p.ActiveIcon)
 	d.mount(image.Rect(x+16, 118, x+56, 158), steel, bevel, bevel)
 	d.symbol(s, x+36, 138, tint)
-	d.label(x+64, 113, r-74, trimEditor(p.Name, max(6, (r-78)/10)), 17, typeBright, rail, true)
+	d.label(x+64, 113, r-74, p.Name, 17, typeBright, rail, true)
 	id := p.ID
 	if p.SelectionCount > 1 {
 		id = fmt.Sprintf("%d selected", p.SelectionCount)
@@ -684,7 +685,7 @@ func (d chrome) inspector(p ui.Editor, c ui.EditorControls) {
 		if index < 3 {
 			name = string("XYZ"[index])
 			value = fmt.Sprintf("%+.3f", p.XYZ[index])
-			fg = [3]uint32{0xff8578, 0x74e6a1, 0x82bcff}[index]
+			fg = [3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}[index]
 			mixed = p.Mixed[index]
 			active = index == p.Axis && p.LightFocus == 0
 		} else if index == ui.LightShadowsRow {
@@ -725,7 +726,7 @@ func (d chrome) inspector(p ui.Editor, c ui.EditorControls) {
 		}
 		d.fill(image.Rect(cut, y+7, cut+1, line.Max.Y-7), bevel)
 		d.label(line.Min.X+11, y+7, cut-line.Min.X-13, name, 13, fg, coal, true)
-		d.label(cut+12, y+6, line.Max.X-cut-25, trimEditor(value, max(4, (line.Max.X-cut-28)/9)), 14, typeBright, coal, false)
+		d.label(cut+12, y+6, line.Max.X-cut-25, value, 14, typeBright, coal, false)
 		if index != ui.LightShadowsRow {
 			for j := range 3 {
 				d.line(line.Max.X-13, y+12+4*j, 4, bevel)
@@ -829,9 +830,9 @@ func (d chrome) transformRow(p ui.Editor, index, row, r int) {
 			border = cyan
 		}
 		d.mount(cell, coal, border, border)
-		fg := [3]uint32{0xff8578, 0x74e6a1, 0x82bcff}[col]
+		fg := [3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}[col]
 		d.label(cell.Min.X+6, y+8, 10, string("XYZ"[col]), 11, fg, coal, true)
-		d.label(cell.Min.X+17, y+7, cell.Dx()-19, trimEditor(value, max(3, (cell.Dx()-19)/7)), 12, typeBright, coal, false)
+		d.label(cell.Min.X+17, y+7, cell.Dx()-19, value, 12, typeBright, coal, false)
 	}
 }
 
@@ -847,7 +848,7 @@ func (d chrome) outline(b image.Rectangle, c uint32) {
 func (d chrome) shadow(b image.Rectangle) {
 	for i := 1; i <= 18; i++ {
 		r := b.Inset(-i).Add(image.Pt(0, 5))
-		c := image.NewUniform(color.NRGBA{R: 2, G: 6, B: 10, A: uint8((19 - i) * (19 - i) * 110 / 324)})
+		c := image.NewUniform(color.NRGBA{A: uint8((19 - i) * (19 - i) * 110 / 324)})
 		for _, strip := range []image.Rectangle{
 			image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+1),
 			image.Rect(r.Min.X, r.Max.Y-1, r.Max.X, r.Max.Y),

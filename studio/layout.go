@@ -12,6 +12,7 @@ import (
 
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/layout"
+	theme "github.com/trogonengine/ui/style/studio"
 	"github.com/trogonengine/worlds"
 )
 
@@ -96,22 +97,22 @@ func (st *layoutState) tint(p *layout.Piece) uint32 {
 		if locked {
 			return 0x8a7fc4
 		}
-		return 0x5b6b7c
+		return 0x6f777f
 	case layout.Gate:
-		return 0xd9534f
+		return theme.Danger
 	case layout.Floor:
-		return 0x26313c
+		return 0x30353a
 	case layout.Room:
 		if locked {
-			return 0x3a2f63
+			return 0x3d3560
 		}
-		return 0x1d3442
+		return 0x24403b
 	case layout.Key:
-		return 0xf2c94c
+		return theme.Warn
 	case layout.Objective:
-		return 0x8fd19e
+		return theme.Good
 	}
-	return orange
+	return theme.Orange
 }
 
 // regenerate lays the layout out for seed and cfg, or for the next of
@@ -233,21 +234,16 @@ func (e *studio) walkStatus() string {
 }
 
 // paintLayout draws the layout panel in place of the graph panel.
-func (e *studio) paintLayout(p painter, size image.Point) {
+func (e *studio) paintLayout(p painter, dock image.Rectangle) {
 	st := e.layout
-	w, h := size.X, size.Y
-	x0 := e.viewRect(size).Max.X
-	p.fill(image.Rect(x0, 57, w-233, h-56), rail)
-	p.fill(image.Rect(x0, 57, x0+1, h-56), line)
-	x, x1 := x0+12, w-245
+	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
+	y := p.panel(dock, "Layout", fmt.Sprintf("%s projection", e.front()))
 	if st.l == nil {
-		p.heading(x, 77, "LAYOUT")
-		p.text(image.Rect(x, 104, x1, 128), st.problem, 11, orange, rail, false)
+		y = p.verdict(x0, x1, y+10, "warning", "Not generated", theme.Danger)
+		p.paragraph(x0+22, x1, y, st.problem, theme.Soft, 6)
 		return
 	}
 	l := st.l
-	p.heading(x, 77, fmt.Sprintf("LAYOUT    /    %s view", e.front()))
-	y := 108
 	type param struct {
 		name  string
 		value int64
@@ -261,66 +257,67 @@ func (e *studio) paintLayout(p painter, size image.Point) {
 		{"Locks", int64(st.cfg.Locks), func(c *layout.Config, _ *uint64, v int64) { c.Locks = int(v) }},
 		{"Loops", int64(st.cfg.Loops), func(c *layout.Config, _ *uint64, v int64) { c.Loops = int(v) }},
 	}
+	y += 10
 	for _, pr := range params {
-		p.text(image.Rect(x, y, x+96, y+26), pr.name, 12, muted, rail, false)
-		p.text(image.Rect(x+90, y, x1-62, y+26), fmt.Sprint(pr.value), 12, white, rail, true)
+		var pair *[2]button
 		if e.play == nil {
+			pair = new([2]button)
 			for i, dir := range []int64{-1, 1} {
-				b := image.Rect(x1-56+30*i, y, x1-30+30*i, y+26)
-				p.fill(b, line)
-				p.text(b.Inset(1), []string{"-", "+"}[i], 13, white, field, true)
-				e.buttons = append(e.buttons, button{bounds: b, field: "layout/" + pr.name, step: int(dir), do: func() {
+				pair[i] = button{field: "layout/" + pr.name, step: int(dir), do: func() {
 					cfg, seed := st.cfg, l.Seed
 					pr.set(&cfg, &seed, pr.value+dir)
 					if err := e.regenerate(seed, cfg, 1); err != nil {
-						e.status = err.Error()
+						e.fail(err)
 					}
 					e.refresh(e.current().id)
 					e.remember()
-				}})
+				}}
 			}
 		}
-		y += 30
+		p.text(image.Rect(x0, y, x0+84, y+26), pr.name, theme.Small, theme.Quiet, false)
+		p.stepper(image.Rect(x0+88, y, x1, y+26), "", fmt.Sprint(pr.value), 0, pair)
+		y += 31
 	}
-	locked := make([]string, len(l.Locked))
-	for i, c := range l.Locked {
-		locked[i] = fmt.Sprintf("%d,%d", c.X, c.Z)
+
+	y = p.section(dock, y+6, "Locked rooms", fmt.Sprint(len(l.Locked)))
+	if len(l.Locked) == 0 {
+		y = p.paragraph(x0, x1, y, "None. A locked room keeps its entities when the layout regenerates.", theme.Quiet, 3)
+	} else {
+		locked := make([]string, len(l.Locked))
+		for i, c := range l.Locked {
+			locked[i] = fmt.Sprintf("%d,%d", c.X, c.Z)
+		}
+		p.icon("lock", x0+7, y+8, 13, theme.Violet)
+		y = p.paragraph(x0+22, x1, y, strings.Join(locked, "   "), theme.Soft, 2)
 	}
-	list := "none    Ctrl+L locks the selected room"
-	if len(locked) > 0 {
-		list = strings.Join(locked, "   ")
-	}
-	p.text(image.Rect(x, y+4, x1, y+26), "Locked    "+list, 11, 0xb3a8f0, rail, false)
-	y += 34
 	if st.problem != "" {
-		p.text(image.Rect(x, y, x1, y+22), "NOT REGENERATED", 12, orange, rail, true)
-		lines := wrap(st.problem, 34)
-		for i, part := range lines[:min(4, len(lines))] {
-			p.text(image.Rect(x, y+24+18*i, x1, y+42+18*i), part, 10, muted, rail, false)
-		}
-		y += 24 + 18*4
+		y = p.verdict(x0, x1, y+12, "warning", "Not regenerated", theme.Danger)
+		y = p.paragraph(x0+22, x1, y, st.problem, theme.Soft, 4)
 	}
-	p.heading(x, y, "ROUTE")
+
+	y = p.section(dock, y+12, "Route", "")
 	for i, r := range st.results {
-		line := fmt.Sprintf("%s    not played", layout.Projection(i))
+		value, c := "not played", uint32(theme.Quiet)
 		if r != nil {
-			end := "stopped"
+			value, c = fmt.Sprintf("stopped, %d checkpoints", len(r.Checkpoints)), theme.Warn
 			if r.Reached {
-				end = "objective"
+				value, c = fmt.Sprintf("reached, %d checkpoints", len(r.Checkpoints)), theme.Good
 			}
-			line = fmt.Sprintf("%s    %d checkpoints    %s", r.Projection, len(r.Checkpoints), end)
 		}
-		p.text(image.Rect(x, y+26+20*i, x1, y+46+20*i), line, 11, white, rail, false)
+		y = p.pair(x0, x1, y, fmt.Sprint(layout.Projection(i)), value, c)
 	}
 	if a, b := st.results[0], st.results[1]; a != nil && b != nil {
-		verdict, fg := "Same checkpoints in 2D and 3D", uint32(cyan)
-		if same, diff := layout.Same(*a, *b); !same {
-			verdict, fg = diff, orange
+		if same, diff := layout.Same(*a, *b); same {
+			p.verdict(x0, x1, y+4, "check", "Same route in 2D and 3D", theme.Jade)
+		} else {
+			y = p.verdict(x0, x1, y+4, "warning", "Routes differ", theme.Danger)
+			p.paragraph(x0+22, x1, y, diff, theme.Soft, 3)
 		}
-		p.text(image.Rect(x, y+68, x1, y+88), verdict, 11, fg, rail, true)
 	}
 	if e.play == nil {
-		p.button(x, h-140, x1-x, "Regenerate     Ctrl+R", keyRegenerate, true, white, field)
-		p.button(x, h-100, x1-x, "Lock room        Ctrl+L", keyLockRoom, true, 0xb3a8f0, field)
+		y := dock.Max.Y - pad - ctlH
+		p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "lock", label: "Lock room", key: "Ctrl+L", tint: theme.Violet}, press(keyLockRoom, true))
+		y -= ctlH + 6
+		p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "refresh", label: "Regenerate", key: "Ctrl+R"}, press(keyRegenerate, true))
 	}
 }

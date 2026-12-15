@@ -3,7 +3,7 @@ package screens
 import (
 	"bytes"
 	"errors"
-	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,14 +106,14 @@ func TestBadFixtureReportsWidgets(t *testing.T) {
 		scale float64
 	}{{1, 1}, {2, 1}} {
 		l := locales(t, "testdata")
-		f, err := d.Layout(d.Viewport(1920, 1080), l[c.loc])
+		f, err := d.Layout(d.Viewport(1920, 1080), l[c.loc], c.scale)
 		must(t, err)
 		ps := textProblems(f, c.scale)
 		if !slices.ContainsFunc(ps, func(p Problem) bool { return p.Widget == "tag" && p.Kind == "text overflow" }) {
 			t.Fatal(l[c.loc].Name, c.scale, ps)
 		}
 	}
-	f, err := d.Layout(d.Viewport(1920, 1080), locales(t, "testdata")[0])
+	f, err := d.Layout(d.Viewport(1920, 1080), locales(t, "testdata")[0], 1)
 	must(t, err)
 	if slices.ContainsFunc(textProblems(f, 1), func(p Problem) bool { return p.Widget == "tag" }) {
 		t.Fatal("English at 1× fits")
@@ -124,9 +124,9 @@ func TestBadFixtureReportsWidgets(t *testing.T) {
 // widget or the cycle.
 func TestCompileErrors(t *testing.T) {
 	d := load(t, "../examples/minimal/screens/hud.screen")
-	w, _ := d.Find("health_value")
+	w, _ := d.Find("health_meter")
 	w.Binding = "hpp"
-	if r := Check(d, nil); r.Err == nil || !strings.Contains(r.Err.Error(), `"health_value"`) || !strings.Contains(r.Err.Error(), "hpp") {
+	if r := Check(d, nil); r.Err == nil || !strings.Contains(r.Err.Error(), `"health_meter/value"`) || !strings.Contains(r.Err.Error(), "hpp") {
 		t.Fatal(r.Err)
 	}
 	w.Binding = "hp"
@@ -140,16 +140,20 @@ func TestCompileErrors(t *testing.T) {
 	}
 }
 
+func width(i gameui.Item) float64  { return i.Bounds.Right - i.Bounds.Left }
+func height(i gameui.Item) float64 { return i.Bounds.Bottom - i.Bounds.Top }
+
 // The meter's filled width follows its field, and the preview paints it.
 func TestMeterAndRender(t *testing.T) {
 	d := load(t, "../examples/minimal/screens/hud.screen")
 	loc := locales(t, "../examples/minimal/locale")[0]
-	f, err := d.Layout(d.Viewport(1920, 1080), loc)
+	f, err := d.Layout(d.Viewport(1920, 1080), loc, 1)
 	must(t, err)
-	track, _ := f.Lookup("health_track")
-	fill, _ := f.Lookup("health_fill")
-	if w := fill.Bounds.Right - fill.Bounds.Left; w != .75*(track.Bounds.Right-track.Bounds.Left) {
-		t.Fatal(w)
+	track, _ := f.Lookup("health_meter")
+	fill, _ := f.Lookup("health_meter/fill")
+	value, _ := f.Lookup("health_meter/value")
+	if width(fill) != .75*width(track) || value.Text != "75 / 100" || value.Bounds != track.Bounds {
+		t.Fatal(track, fill, value)
 	}
 	for _, id := range []gameui.ID{"slots/0", "slots/7"} {
 		if item, ok := f.Lookup(id); !ok || (id == "slots/0") != (item.Text == "Sword") {
@@ -157,40 +161,175 @@ func TestMeterAndRender(t *testing.T) {
 		}
 	}
 	d.Fields[0].Sample = "0 / 100"
-	f, err = d.Layout(d.Viewport(1920, 1080), loc)
+	f, err = d.Layout(d.Viewport(1920, 1080), loc, 1)
 	must(t, err)
-	if _, ok := f.Lookup("health_fill"); ok {
-		t.Fatal("an empty meter is left out")
+	if _, ok := f.Lookup("health_meter/fill"); ok {
+		t.Fatal("an empty meter has a fill")
 	}
 	d.Fields[0].Sample = "75 / 100"
 	img, _, err := Render(d, Preview{Width: 1920, Height: 1080, Locale: loc})
 	must(t, err)
 	// The fill is red three quarters of the way along the track, and dark
 	// past it.
-	at := func(x, y float64) [4]uint8 {
-		c := img.RGBAAt(int(x), int(y))
+	b := track.Bounds
+	at := func(x float64) [4]uint8 {
+		c := img.RGBAAt(int(b.Left+x*width(track)), int(b.Bottom)-6)
 		return [4]uint8{c.R, c.G, c.B, c.A}
 	}
-	scale := 1.0
-	x0, y := (96+12)*scale, (54+44)*scale
-	if c := at(x0+.5*336*scale, y); c[0] < 150 || c[1] > 120 {
+	if c := at(.5); c[0] < 150 || c[1] > 120 {
 		t.Fatal("fill", c)
 	}
-	if c := at(x0+.9*336*scale, y); c[0] > 40 {
+	if c := at(.9); c[0] > 40 {
 		t.Fatal("track", c)
 	}
 	// Labels have ink.
+	label, _ := f.Lookup("health_label")
 	lit := 0
-	label := image.Rect(int((96+12)*scale), int((54+4)*scale), int((96+100)*scale), int((54+38)*scale))
-	for py := label.Min.Y; py < label.Max.Y; py++ {
-		for px := label.Min.X; px < label.Max.X; px++ {
-			if img.RGBAAt(px, py).G > 150 {
+	for y := int(label.Bounds.Top); y < int(label.Bounds.Bottom); y++ {
+		for x := int(label.Bounds.Left); x < int(label.Bounds.Right); x++ {
+			if img.RGBAAt(x, y).G > 150 {
 				lit++
 			}
 		}
 	}
 	if lit < 20 {
 		t.Fatal("no label ink", lit)
+	}
+}
+
+// Longer words and larger text make a hugging panel grow from its anchor
+// instead of overflowing it.
+func TestPanelsGrowWithText(t *testing.T) {
+	d := load(t, "../examples/minimal/screens/hud.screen")
+	locs := locales(t, "../examples/minimal/locale")
+	title, _ := d.Find("inventory_title")
+	title.Text = "A title that is much longer than the grid of slots below it"
+	var last gameui.Item
+	for i, scale := range []float64{1, 1.5} {
+		f, err := d.Layout(d.Viewport(1920, 1080), locs[0], scale)
+		must(t, err)
+		panel, _ := f.Lookup("inventory")
+		if panel.Bounds.Right != 1824 || panel.Bounds.Bottom != 1026 {
+			t.Fatal("left its corner", panel.Bounds)
+		}
+		if i > 0 && (width(panel) <= width(last) || height(panel) <= height(last)) {
+			t.Fatal("did not grow", last.Bounds, panel.Bounds)
+		}
+		last = panel
+	}
+	if r := Check(d, locs); !r.OK() {
+		t.Fatal(r.Err, r.Problems)
+	}
+}
+
+func bounds(t *testing.T, d *Doc, id string) [4]float64 {
+	t.Helper()
+	r, _, err := d.Bounds(id)
+	must(t, err)
+	return [4]float64{math.Round(r.Left), math.Round(r.Top), math.Round(r.Right), math.Round(r.Bottom)}
+}
+
+// New widgets line up in a new panel, which grows with them.
+func TestAddedWidgetsFlow(t *testing.T) {
+	d := New()
+	panel, err := d.Add("screen", Panel)
+	must(t, err)
+	before := bounds(t, d, panel)
+	if before != [4]float64{112, 70, 352, 134} {
+		t.Fatal("empty panel", before)
+	}
+	var ids []string
+	for _, k := range []Kind{Label, Button, Label} {
+		id, err := d.Add(panel, k)
+		must(t, err)
+		ids = append(ids, id)
+	}
+	if after := bounds(t, d, panel); after[3] < before[3]+40 || after[2] != before[2] {
+		t.Fatal("panel", before, after)
+	}
+	for i, id := range ids[1:] {
+		if a, b := bounds(t, d, ids[i]), bounds(t, d, id); b[1] < a[3]+9 || b[0] != a[0] || b[2] != a[2] {
+			t.Fatal("not in a column", a, b)
+		}
+	}
+	if r := Check(d, nil); !r.OK() {
+		t.Fatal(r.Err, r.Problems)
+	}
+	// Arrows and drops reorder, and a place past the end is the end.
+	must(t, d.Move(ids[0], 0, 4))
+	must(t, d.MoveTo(ids[1], 99))
+	p, _ := d.Find(panel)
+	if got := []string{p.Children[0].ID, p.Children[1].ID, p.Children[2].ID}; !slices.Equal(got, []string{ids[0], ids[2], ids[1]}) {
+		t.Fatal(got)
+	}
+	// Resizing fixes the size that changed and leaves the other alone.
+	was := bounds(t, d, ids[1])
+	must(t, d.Resize(ids[1], 0, 20))
+	w, _ := d.Find(ids[1])
+	if now := bounds(t, d, ids[1]); now[3]-now[1] != was[3]-was[1]+20 || w.Height.Mode != gameui.SizeFixed || w.Width.Mode != gameui.SizeAuto {
+		t.Fatal(was, now, w.Width, w.Height)
+	}
+	if err := d.SetAnchors(ids[1], [4]float64{}); err == nil {
+		t.Fatal("anchored a widget its panel places")
+	}
+}
+
+// Changing how a panel arranges its children keeps their order, and going
+// back to a stack keeps every one where it is.
+func TestSetLayoutKeepsThePicture(t *testing.T) {
+	d := load(t, "../examples/minimal/screens/hud.screen")
+	ids := []string{"inventory_title", "slots", "use_item"}
+	before := map[string][4]float64{}
+	for _, id := range append(ids, "inventory") {
+		before[id] = bounds(t, d, id)
+	}
+	w, _ := d.Find("inventory")
+	l := w.Layout
+	l.Kind = gameui.Stack
+	must(t, d.SetLayout("inventory", l))
+	for id, want := range before {
+		if got := bounds(t, d, id); got != want {
+			t.Errorf("%s moved from %v to %v", id, want, got)
+		}
+	}
+	must(t, d.Move("use_item", 0, -400)) // now above the others
+	l.Kind = gameui.Column
+	must(t, d.SetLayout("inventory", l))
+	if w.Children[0].ID != "use_item" || w.Children[1].ID != "inventory_title" {
+		t.Error("the column does not follow the placement", w.Children[0].ID)
+	}
+	l.Kind = gameui.Grid
+	must(t, d.SetLayout("inventory", l))
+	l.Kind, l.Columns = gameui.Row, w.Layout.Columns
+	must(t, d.SetLayout("inventory", l))
+	if w.Layout.Columns != 0 || Check(d, nil).Err != nil {
+		t.Error("row", w.Layout, Check(d, nil).Err)
+	}
+	if d.SetLayout("slots", l) == nil || d.SetLayout("health_meter", l) == nil {
+		t.Error("a grid or meter lost its parts")
+	}
+}
+
+// Switching an anchored widget between its box and a size of its own does
+// not move it.
+func TestSetSizeKeepsPlace(t *testing.T) {
+	for _, p := range Presets[:9] {
+		d := New()
+		id, err := d.Add("screen", Button)
+		must(t, err)
+		must(t, d.Move(id, 300, 200))
+		must(t, d.SetAnchors(id, p.Anchors))
+		was := bounds(t, d, id)
+		for _, m := range []gameui.Mode{gameui.SizeFixed, gameui.SizeAuto, gameui.SizeHug} {
+			must(t, d.SetSize(id, false, gameui.Size{Mode: m}))
+			must(t, d.SetSize(id, true, gameui.Size{Mode: m}))
+			now := bounds(t, d, id)
+			for i := range now {
+				if math.Abs(now[i]-was[i]) > 1 {
+					t.Fatalf("%s, %v: %v became %v", p.Name, m, was, now)
+				}
+			}
+		}
 	}
 }
 
@@ -232,7 +371,7 @@ func TestEditorJournal(t *testing.T) {
 		t.Fatalf("undo\n%s\n%s", before, after)
 	}
 	must(t, e.Redo())
-	if w, _ := e.Doc().Find(id); w.Offsets != [4]float64{29, 14, 269, 34} {
+	if w, _ := e.Doc().Find(id); w.Offsets != [4]float64{29, 14, 29, 14} {
 		t.Fatal(w.Offsets)
 	}
 	// A crash leaves the journal; only recovery replays it.
@@ -242,7 +381,7 @@ func TestEditorJournal(t *testing.T) {
 	}
 	e, err = Open(app(t), root, "ui/new.screen", document.Recovery{Replay: true})
 	must(t, err)
-	if w, _ := e.Doc().Find(id); w == nil || w.Offsets != [4]float64{29, 14, 269, 34} {
+	if w, _ := e.Doc().Find(id); w == nil || w.Offsets != [4]float64{29, 14, 29, 14} {
 		t.Fatal("recovered", w)
 	}
 	loc := Locale{Name: "en"}
@@ -266,14 +405,14 @@ func TestEditorJournal(t *testing.T) {
 // Changing anchors keeps the rectangle at 16:9.
 func TestSetAnchorsKeepsRect(t *testing.T) {
 	d := load(t, "../examples/minimal/screens/hud.screen")
-	r, _, _ := d.Bounds("inventory")
+	r := bounds(t, d, "inventory")
 	for _, p := range Presets {
 		must(t, d.SetAnchors("inventory", p.Anchors))
-		if got, _, _ := d.Bounds("inventory"); got != r {
+		if got := bounds(t, d, "inventory"); got != r {
 			t.Fatal(p.Name, got, r)
 		}
 	}
-	if w, _ := d.Find("inventory"); PresetOf(w.Anchors) != len(Presets)-1 {
-		t.Fatal(w.Anchors)
+	if w, _ := d.Find("inventory"); PresetOf(w.Anchors) != len(Presets)-1 || w.Width.Mode != gameui.SizeAuto {
+		t.Fatal(w.Anchors, w.Width)
 	}
 }

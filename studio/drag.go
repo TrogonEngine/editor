@@ -102,7 +102,7 @@ func (e *studio) release() {
 		}
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.refresh(d.id)
 	e.remember()

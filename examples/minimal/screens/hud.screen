@@ -6,19 +6,27 @@
     {"name": "inventory.slots", "list": true, "items": ["Sword", "Shield", "Potion", "", "Key"]}
   ],
   "root": {
-    "id": "hud", "anchors": [0, 0, 1, 1], "offsets": [0, 0, 0, 0],
+    "id": "hud", "anchors": [0, 0, 1, 1],
     "children": [
-      {"id": "health", "style": "panel", "anchors": [0, 0, 0, 0], "offsets": [0, 0, 360, 92], "children": [
-        {"id": "health_label", "text": "hud.health", "anchors": [0, 0, 0, 0], "offsets": [12, 4, 348, 38]},
-        {"id": "health_track", "style": "meter", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]},
-        {"id": "health_fill", "style": "meter.fill", "meter": "hp", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]},
-        {"id": "health_value", "binding": "hp", "style": "value", "anchors": [0, 0, 0, 0], "offsets": [12, 42, 348, 80]}
-      ]},
-      {"id": "inventory", "style": "panel", "anchors": [1, 1, 1, 1], "offsets": [-440, -330, 0, 0], "children": [
-        {"id": "inventory_title", "text": "hud.inventory", "style": "title", "anchors": [0, 0, 1, 0], "offsets": [12, 4, -12, 52]},
-        {"id": "slots", "grid": {"cols": 4, "rows": 2, "gap": 8, "items": "inventory.slots"}, "anchors": [0, 0, 1, 1], "offsets": [12, 60, -12, -68]},
-        {"id": "use_item", "text": "hud.use_item", "action": "inventory.use", "anchors": [0, 1, 1, 1], "offsets": [12, -58, -12, -12]}
-      ]}
+      {
+        "id": "health", "style": "panel",
+        "layout": {"kind": "column", "gap": 8, "padding": {"left": 16, "top": 12, "right": 16, "bottom": 16}},
+        "width": {"mode": "hug", "min": 340}, "height": {"mode": "hug"},
+        "children": [
+          {"id": "health_label", "text": "hud.health"},
+          {"id": "health_meter", "meter": "hp", "binding": "hp", "height": {"min": 24}}
+        ]
+      },
+      {
+        "id": "inventory", "style": "panel", "anchors": [1, 1, 1, 1],
+        "layout": {"kind": "column", "gap": 14, "padding": {"left": 18, "top": 14, "right": 18, "bottom": 18}},
+        "width": {"mode": "hug"}, "height": {"mode": "hug"},
+        "children": [
+          {"id": "inventory_title", "text": "hud.inventory", "style": "title"},
+          {"id": "slots", "grid": {"cols": 4, "rows": 2, "gap": 8, "cell": 88, "items": "inventory.slots"}},
+          {"id": "use_item", "text": "hud.use_item", "action": "inventory.use"}
+        ]
+      }
     ]
   }
 }

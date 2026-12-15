@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/trogonengine/editor/layout"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/render/scene2d"
+	theme "github.com/trogonengine/ui/style/studio"
 )
 
 // The 2D view shows the scene's XY plane from the side, through a
@@ -49,9 +51,9 @@ func (e *studio) plane(vp image.Rectangle, pt image.Point) vec {
 func sprite(n node) scene2d.Sprite {
 	b := n.box
 	layer := [...]int32{map2d.Marker: 2, map2d.Solid: 0, map2d.Goal: 1, map2d.Player: 3, map2d.Unsupported: 2}[n.role]
-	c := [...]uint32{map2d.Marker: 0x7088a8, map2d.Solid: 0x5b6b7c, map2d.Goal: 0x8fd19e, map2d.Player: orange, map2d.Unsupported: 0xff6b6b}[n.role]
+	c := [...]uint32{map2d.Marker: 0x7f95b3, map2d.Solid: 0x656d75, map2d.Goal: theme.Good, map2d.Player: theme.Orange, map2d.Unsupported: theme.Danger}[n.role]
 	if n.role == map2d.Marker && n.kind != authored {
-		c = []uint32{white, 0x8fd19e, orange, 0xff6b6b}[n.kind]
+		c = []uint32{theme.Bright, theme.Good, theme.Warn, theme.Danger}[n.kind]
 	}
 	if n.tint != 0 {
 		c = n.tint
@@ -80,46 +82,57 @@ func (e *studio) pickFlat(vp image.Rectangle, pt image.Point) int {
 	return e.flatScene(vp).Hit(float32(pt.X), float32(pt.Y))
 }
 
-func (e *studio) paintFlat(fill func(image.Rectangle, uint32), vp image.Rectangle) {
-	fill(vp, 0x0e151d)
+func (e *studio) paintFlat(p painter) {
+	vp := e.viewRect(p.size)
+	p.fill(vp, 0x1f2225)
 	c := e.camera2D(vp)
 	lo, hi := e.plane(vp, vp.Min), e.plane(vp, vp.Max)
-	for x := math.Ceil(float64(lo[0])); x <= float64(hi[0]); x++ {
-		px := c.Pixels(scene2d.Rect{X: float32(x)}).Min.X
-		col := uint32(0x1b2733)
-		if x == 0 {
-			col = 0x14757f
+	// Metre lines, every fifth one stronger, then the axes on top. Far out,
+	// where metre lines would crowd, only the strong ones stay.
+	shade := func(at float64) (uint32, bool) {
+		if math.Mod(at, 5) == 0 {
+			return 0x33383d, true
 		}
-		fill(image.Rect(px, vp.Min.Y, px+1, vp.Max.Y), col)
+		return 0x272b2f, c.Scale >= 9
+	}
+	for x := math.Ceil(float64(lo[0])); x <= float64(hi[0]); x++ {
+		if col, ok := shade(x); ok {
+			p.vline(c.Pixels(scene2d.Rect{X: float32(x)}).Min.X, vp.Min.Y, vp.Max.Y, col)
+		}
 	}
 	for y := math.Ceil(float64(hi[1])); y <= float64(lo[1]); y++ {
-		py := c.Pixels(scene2d.Rect{Y: -float32(y)}).Min.Y
-		col := uint32(0x1b2733)
-		if y == 0 {
-			col = 0xb03621
+		if col, ok := shade(y); ok {
+			p.hline(vp.Min.X, vp.Max.X, c.Pixels(scene2d.Rect{Y: -float32(y)}).Min.Y, col)
 		}
-		fill(image.Rect(vp.Min.X, py, vp.Max.X, py+1), col)
+	}
+	origin := c.Pixels(scene2d.Rect{}).Min
+	if origin.X >= vp.Min.X && origin.X < vp.Max.X {
+		p.vline(origin.X, vp.Min.Y, vp.Max.Y, 0x4f7a4a)
+	}
+	if origin.Y >= vp.Min.Y && origin.Y < vp.Max.Y {
+		p.hline(vp.Min.X, vp.Max.X, origin.Y, 0x8f4742)
 	}
 	s := e.flatScene(vp)
 	for _, q := range s.Quads(nil) {
-		fill(q.Rect.Intersect(vp), uint32(q.Color.R)<<16|uint32(q.Color.G)<<8|uint32(q.Color.B))
-	}
-	outline := func(i int, col uint32) {
-		r := c.Pixels(s.Sprites[i].Rect)
-		for _, edge := range []image.Rectangle{
-			{Min: r.Min, Max: image.Pt(r.Max.X, r.Min.Y+2)}, {Min: image.Pt(r.Min.X, r.Max.Y-2), Max: r.Max},
-			{Min: r.Min, Max: image.Pt(r.Min.X+2, r.Max.Y)}, {Min: image.Pt(r.Max.X-2, r.Min.Y), Max: r.Max},
-		} {
-			fill(edge.Intersect(vp), col)
+		r := q.Rect.Intersect(vp)
+		p.fill(r, uint32(q.Color.R)<<16|uint32(q.Color.G)<<8|uint32(q.Color.B))
+		// A lit top edge separates tiles that touch.
+		if r.Min.Y == q.Rect.Min.Y && r.Dy() > 6 {
+			up := func(v uint8) uint32 { return uint32(v) + (255-uint32(v))/4 }
+			p.hline(r.Min.X, r.Max.X, r.Min.Y, up(q.Color.R)<<16|up(q.Color.G)<<8|up(q.Color.B))
 		}
 	}
+	clipped := func(r image.Rectangle, col uint32) { p.fill(r.Intersect(vp), col) }
 	for i, n := range e.nodes {
 		if i != e.selected && e.marked(n.id) {
-			outline(i, 0x2a8f88)
+			outline(clipped, c.Pixels(s.Sprites[i].Rect), 0x2f8f7a, 2)
 		}
 	}
 	if len(e.nodes) > 0 {
-		outline(e.selected, cyan)
+		// A dark line inside the jade one keeps it visible on any colour.
+		r := c.Pixels(s.Sprites[e.selected].Rect)
+		outline(clipped, r.Inset(1), theme.Edge, 2)
+		outline(clipped, r.Inset(-1), theme.Jade, 2)
 	}
 }
 
@@ -142,8 +155,8 @@ func (e *studio) frameMap(size image.Point) {
 // layerSize is the overlay's size, or the default window's before the
 // first paint.
 func (e *studio) layerSize() image.Point {
-	if e.layer != nil {
-		return e.layer.Rect.Size()
+	if e.size.X > 0 {
+		return e.size
 	}
 	return image.Pt(1280, 800)
 }
@@ -294,39 +307,53 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 
 // paintFields draws the 2D inspector from y down to bottom, a page at a
 // time: PgUp and PgDn scroll it.
-func (e *studio) paintFields(p painter, x, y, bottom int) {
+func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
 	rows := e.rows()
-	fits := max(1, (bottom-y-30)/28)
+	const step = 30
+	fits := max(1, (bottom-y)/step)
 	e.fieldTop = max(0, min(e.fieldTop, len(rows)-fits))
-	title := "FIELDS"
-	if len(rows) > fits {
-		title = fmt.Sprintf("FIELDS    %d-%d / %d    PgUp / PgDn", e.fieldTop+1, min(len(rows), e.fieldTop+fits), len(rows))
-	}
-	p.heading(x, y, title)
-	y += 30
+	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
+	split := x0 + (x1-x0)*42/100
+	top := y
 	id := e.current().id
 	for _, r := range rows[e.fieldTop:min(len(rows), e.fieldTop+fits)] {
 		if r.heading != "" {
-			p.text(image.Rect(x, y+6, x+202, y+26), r.heading, 11, cyan, rail, true)
-			y += 28
+			owner, name, ok := strings.Cut(r.heading, ".")
+			if !ok {
+				owner, name = "", r.heading
+			}
+			p.hline(dock.Min.X, dock.Max.X, y, theme.Seam)
+			p.heading(dock, y+3, humanize(name), owner)
+			y += step
 			continue
 		}
-		p.text(image.Rect(x, y, x+98, y+26), r.name(), 12, muted, rail, false)
-		p.text(image.Rect(x+92, y, x+148, y+26), r.value(), 12, white, rail, true)
+		p.text(image.Rect(x0, y, split-6, y+26), humanize(r.name()), theme.Small, theme.Quiet, false)
+		var pair [2]button
 		for i, dir := range []int{-1, 1} {
-			b := image.Rect(x+150+28*i, y, x+176+28*i, y+26)
-			p.fill(b, line)
-			p.text(b.Inset(1), []string{"-", "+"}[i], 13, white, field, true)
-			e.buttons = append(e.buttons, button{bounds: b, field: r.component + "/" + r.name(), step: dir, do: func() {
+			pair[i] = button{field: r.component + "/" + r.name(), step: dir, do: func() {
 				err := e.nudge(id, r, dir)
 				e.status = fmt.Sprintf("Set %s    /    %s", r.name(), r.component)
 				if err != nil {
-					e.status = err.Error()
+					e.fail(err)
 				}
 				e.refresh(id)
 				e.remember()
-			}})
+			}}
 		}
-		y += 28
+		p.stepper(image.Rect(split, y, x1, y+26), "", tidy(r.value()), 0, &pair)
+		y += step
 	}
+	p.scroll(dock.Max.X, top, bottom, e.fieldTop, fits, len(rows))
+}
+
+// tidy shortens a long fraction for display. The stored value is exact.
+func tidy(s string) string {
+	if _, frac, ok := strings.Cut(s, "."); !ok || len(frac) <= 3 {
+		return s
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return s
+	}
+	return strconv.FormatFloat(math.Round(v*1000)/1000, 'f', -1, 64)
 }

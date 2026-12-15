@@ -53,7 +53,7 @@ func (d chrome) lab(p ui.Editor, paint func(int, int, int, int, widget.Color, wi
 		if m.Prompt == "" {
 			d.label(x+12, r.Min.Y+9, w-24, "Describe a change to this entity…", 14, typeQuiet, coal, false)
 		} else if p.Shaper == nil || m.Reviewing {
-			d.label(x+12, r.Min.Y+9, w-24, trimEditor(m.Prompt, max(1, (w-24)/8)), 14, typeBright, coal, false)
+			d.label(x+12, r.Min.Y+9, w-24, m.Prompt, 14, typeBright, coal, false)
 		} else {
 			field := shapedField(p.Shaper, m.Prompt, m.Caret, m.Anchor, 14, float32(w-24), widget.Hex(typeBright), widget.Hex(coal))
 			paint(x+12, r.Min.Y+7, w-24, 25, widget.Hex(coal), primitives.HBox(field))
@@ -81,7 +81,7 @@ func (d chrome) lab(p ui.Editor, paint func(int, int, int, int, widget.Color, wi
 			d.fill(image.Rect(x, yy, x+3, yy+ui.LabRowHeight-1), cyan)
 		}
 		d.label(x+11, yy+7, 48, row.Status, 12, status, bg, true)
-		d.label(x+66, yy+6, w-183, trimEditor(row.Name, 29), 14, fg, bg, i == m.Selected)
+		d.label(x+66, yy+6, w-183, row.Name, 14, fg, bg, i == m.Selected)
 		d.label(x+w-106, yy+7, 96, row.Value, 13, typeQuiet, bg, false)
 	}
 	d.labScroll(b.List, len(m.Rows), b.Page(), m.First)

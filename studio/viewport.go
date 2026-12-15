@@ -62,26 +62,26 @@ func (v *viewport) init(a *core.App) error {
 		return err
 	}
 	v.camera = e
-	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV, Near: .05, Clear: mgl32.Vec4{.009, .015, .026, 1}}
+	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV, Near: .05, Clear: mgl32.Vec4{.014, .016, .018, 1}}
 	t.Rotation = mgl32.QuatBetweenVectors(vec{0, 0, -1}, vec{-.5, -1, -.3}.Normalize())
 	_, sun, err := spawn(st, t, gfx.SunComponentID)
 	if err != nil {
 		return err
 	}
 	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
-	if _, err = cube(st, vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.027, .046, .065, 1}); err != nil {
+	if _, err = cube(st, vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.036, .040, .044, 1}); err != nil {
 		return err
 	}
 	for i := -10; i <= 10; i++ {
-		color := mgl32.Vec4{.09, .14, .18, 1}
+		color := mgl32.Vec4{.12, .13, .14, 1}
 		if i == 0 {
-			color = mgl32.Vec4{.08, .46, .54, 1}
+			color = mgl32.Vec4{.16, .34, .62, 1}
 		}
 		if _, err = cube(st, vec{float32(i), -.504, 0}, vec{.006, .003, 10}, color); err != nil {
 			return err
 		}
 		if i == 0 {
-			color = mgl32.Vec4{.69, .21, .13, 1}
+			color = mgl32.Vec4{.62, .17, .14, 1}
 		}
 		if _, err = cube(st, vec{0, -.503, float32(i)}, vec{10, .003, .006}, color); err != nil {
 			return err
@@ -114,15 +114,15 @@ func (v *viewport) sync(s *session) error {
 		tr := st.Get(v.cubes[i], world.TransformComponentID).(*world.Transform)
 		tr.Position, tr.Rotation, tr.Scale = n.pose.Position, n.pose.Rotation, n.pose.Scale.Mul(.5)
 		m := st.Get(v.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
-		m.Color = [...]mgl32.Vec4{{.44, .55, .68, 1}, {.30, .62, .38, 1}, {.95, .55, .20, 1}, {.85, .25, .25, 1}}[n.kind]
+		m.Color = [...]mgl32.Vec4{{.22, .24, .27, 1}, {.14, .22, .15, 1}, {.62, .34, .06, 1}, {.60, .12, .09, 1}}[n.kind]
 		if n.tint != 0 {
 			m.Color = mgl32.Vec4{float32(n.tint>>16&255) / 255, float32(n.tint>>8&255) / 255, float32(n.tint&255) / 255, 1}
 		}
 		if s.marked(n.id) {
-			m.Color = mgl32.Vec4{.02, .42, .47, 1}
+			m.Color = mgl32.Vec4{.03, .24, .18, 1}
 		}
 		if i == s.selected {
-			m.Color = mgl32.Vec4{.025, .71, .77, 1}
+			m.Color = mgl32.Vec4{.04, .52, .36, 1}
 		}
 	}
 	cam := st.Get(v.camera, world.TransformComponentID).(*world.Transform)
