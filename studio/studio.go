@@ -92,7 +92,7 @@ func (e *studio) run(ctx context.Context) error {
 		}
 	}
 	log := slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
-	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, NeedsDraw: func() bool { return e.layer == nil || e.upload }})
+	e.win = window.New(e.windowConfig(log))
 	src := assets.NewMemSource()
 	for _, b := range testscene.Assets() {
 		if err := src.Put(b); err != nil {
@@ -111,6 +111,15 @@ func (e *studio) run(ctx context.Context) error {
 		return err
 	}
 	return errors.Join(e.win.Drive(ctx, app), e.err)
+}
+
+// windowConfig describes Studio's window. The fields of the screen view need
+// the text that is typed, not only the keys.
+func (e *studio) windowConfig(log *slog.Logger) window.Config {
+	return window.Config{
+		Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, TextInput: true,
+		NeedsDraw: func() bool { return e.layer == nil || e.upload },
+	}
 }
 
 func (*studio) ID() string { return "editor" }

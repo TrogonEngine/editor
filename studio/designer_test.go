@@ -379,3 +379,10 @@ func TestDesignLanguages(t *testing.T) {
 		t.Errorf("got %q", a.s.status)
 	}
 }
+
+// Without it the window passes on keys, but no letters.
+func TestWindowTakesText(t *testing.T) {
+	if !new(studio).windowConfig(nil).TextInput {
+		t.Error("nobody can type into the fields of the screen view")
+	}
+}
