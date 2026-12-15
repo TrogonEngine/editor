@@ -1,5 +1,5 @@
 // Package studio is the Studio window: it opens independent scenes as
-// transform markers, a Game UI screen and a character preset. A program
+// transform markers, a screen and a character preset. A program
 // composes its own plugins into it through Config.
 package studio
 
@@ -58,8 +58,7 @@ type studio struct {
 	view                  viewport
 	win                   *window.Plugin
 	root, path            string
-	screenPath            string // the Game UI screen of the screen view
-	ui                    canvas
+	screenPath            string // of the screen view
 	design                design
 	titled                string // the title as painted
 	charPath              string // the character preset of the character view
@@ -187,9 +186,7 @@ func (e *studio) Build(a *core.App) error {
 				moved = false
 			}
 			if ev.Kind == core.InputText {
-				r := rune(ev.X)
-				post(func() { e.typeRune(r) })
-				continue
+				continue // only the screen view has text fields
 			}
 			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
 				e.ctrl = false
@@ -242,11 +239,6 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.designKey(key, ctrl)
 		return
 	}
-	if e.ui.on {
-		e.screenKey(key, ctrl)
-		e.redraw()
-		return
-	}
 	if e.char.on {
 		e.characterKey(key, ctrl)
 		e.redraw()
@@ -291,15 +283,12 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 	case key == keyCanvas:
 		switch {
-		case e.ui.ed == nil && e.design.s == nil:
+		case e.design.s == nil:
 			err = errors.New("no screen: pass -screen screens/name.screen")
 		case e.play != nil:
 			err = errors.New("stop Play before opening the screen")
-		case e.design.s != nil:
-			e.openDesigner()
 		default:
-			e.ui.on, e.drag = true, nil
-			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"
+			e.openDesigner()
 		}
 	case key == keyCharacter:
 		switch {

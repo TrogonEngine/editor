@@ -8,6 +8,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/gogpu/ui/offscreen"
 	"github.com/gogpu/ui/primitives"
@@ -58,6 +59,8 @@ func (e *studio) logicalAt(x, y float32) (pt, size image.Point, ok bool) {
 	return image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, true
 }
 
+const keyCanvas = platform.KeyU // the screen view
+
 func (e *studio) click(x, y float32, ctrl bool) {
 	if pt, size, ok := e.logicalAt(x, y); ok {
 		e.hit(pt, size, ctrl)
@@ -65,14 +68,10 @@ func (e *studio) click(x, y float32, ctrl bool) {
 }
 
 func (e *studio) pointer(x, y float32) {
-	if e.drag == nil && e.ui.drag == nil {
+	if e.drag == nil {
 		return
 	}
 	if pt, size, ok := e.logicalAt(x, y); ok {
-		if e.ui.drag != nil {
-			e.dragWidget(pt)
-			return
-		}
 		e.dragTo(pt, size)
 	}
 }
@@ -100,12 +99,6 @@ func (e *studio) hit(pt, size image.Point, ctrl bool) {
 		e.pick(b.index, ctrl)
 		e.remember()
 		e.redraw()
-		return
-	}
-	if e.ui.on {
-		if e.ui.entry == nil && e.pickWidget(pt) {
-			e.redraw()
-		}
 		return
 	}
 	pick := e.view.pick(e.nodes, e.viewRect(size), pt)
@@ -168,12 +161,6 @@ func (e *studio) paint(size image.Point) {
 	if e.scene.Document.Dirty() {
 		title = "*  " + title
 	}
-	if e.ui.on {
-		title = filepath.Base(e.ui.ed.Path())
-		if e.ui.ed.Dirty() {
-			title = "*  " + title
-		}
-	}
 	if e.design.on {
 		title = e.designTitle()
 	}
@@ -185,7 +172,7 @@ func (e *studio) paint(size image.Point) {
 		title += fmt.Sprintf("    %d / %d    Ctrl+Tab", slices.Index(e.open, e.scene)+1, len(e.open))
 	}
 	text(image.Rect(150, 12, w-428, 44), title, 15, cyan, ink, false)
-	if e.play == nil && e.ui.play == nil && e.design.live == nil {
+	if e.play == nil && e.design.live == nil {
 		buttonAt(w-416, 12, 80, "Undo", platform.KeyZ, true, white, field)
 		buttonAt(w-330, 12, 80, "Redo", platform.KeyY, true, white, field)
 		buttonAt(w-244, 12, 104, "Save   Ctrl+S", platform.KeyS, true, white, field)
@@ -197,8 +184,6 @@ func (e *studio) paint(size image.Point) {
 	fill(image.Rect(0, 55, w, 57), line)
 	if e.design.on {
 		e.paintDesign(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
-	} else if e.ui.on {
-		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	} else if e.char.on {
 		e.paintCharacter(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	} else {
@@ -209,9 +194,7 @@ func (e *studio) paint(size image.Point) {
 	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       C   Character       Ctrl+Click   Add to selection       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	switch {
 	case e.design.on:
-		hint = "Drag   Move / resize       Arrows   Move or reorder       Esc   Select the container       Del   Delete       Ctrl+D   Duplicate       Ctrl+Wheel   Zoom       F5   Try the screen       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
-	case e.ui.on:
-		hint = "Drag   Move / resize at the corner       Arrows   Move 4       Tab   Next widget       Del   Delete       F5   Play       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
+		hint = "Drag   Move / resize       Arrows   Move or reorder       Esc   Select the container       Del   Delete       Ctrl+Wheel   Zoom       F5   Try the screen       Ctrl+L   Language       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	case e.char.on:
 		hint = "Tab / Up / Down   Slot       [ / ]   Swap part       Del   None       M   Morph       - / +   Value       L   Line       F5   Audition       Space   Pause       C   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	case e.flat:
@@ -307,4 +290,21 @@ func (e *studio) paintScene(p painter, size image.Point) {
 	} else if e.graph != nil {
 		e.paintGraph(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	}
+}
+
+// wrap breaks s into lines of at most n characters at spaces.
+func wrap(s string, n int) []string {
+	var lines []string
+	line := ""
+	for word := range strings.FieldsSeq(s) {
+		if line != "" && len(line)+1+len(word) > n {
+			lines = append(lines, line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += word
+	}
+	return append(lines, line)
 }

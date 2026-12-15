@@ -96,19 +96,8 @@ func TestSaveReportsAChangeOnDisk(t *testing.T) {
 	}
 }
 
-func TestIs(t *testing.T) {
-	root := t.TempDir()
-	for name, text := range map[string]string{"old.screen": " {\"root\": {}}", "new.screen": "// x\nColumn {}", "empty.screen": ""} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, want := range map[string]bool{"old.screen": false, "new.screen": true, "empty.screen": true, "missing.screen": true} {
-		if got, err := Is(root, name); got != want || err != nil {
-			t.Errorf("%s: %v, %v", name, got, err)
-		}
-	}
-	if _, err := Open(nil, root, "../a.screen", screen.Options{}, document.Recovery{}); err == nil {
+func TestOpenStaysInTheProject(t *testing.T) {
+	if _, err := Open(nil, t.TempDir(), "../a.screen", screen.Options{}, document.Recovery{}); err == nil {
 		t.Error("want an error for a path outside the project")
 	}
 }

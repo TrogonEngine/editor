@@ -28,8 +28,6 @@ github.com/trogonengine/characters v0.1.0-alpha.3 h1:t8aNYT5g5+Okyt4fsJcnTpUvbFR
 github.com/trogonengine/characters v0.1.0-alpha.3/go.mod h1:SEDUnVwd2Srd9XzeFz3pvVpiCnIMRUPGSmbveTwCs+Q=
 github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d h1:S6UP+U2F2c1mjwNweJwzWMZX12vn8/2Ogw19BNuZnTQ=
 github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d/go.mod h1:Xgz3teBFtGNYmsa78iYSgMdW5IkV7LLkfNw5L4nKEBY=
-github.com/trogonengine/gameui v0.1.0-alpha.2.0.20261214100600-705941166592 h1:iVA/huIswzs87VC5RNaJTr+UZDre/tpxmWsyrERmNhA=
-github.com/trogonengine/gameui v0.1.0-alpha.2.0.20261214100600-705941166592/go.mod h1:T+OTxokXMzrHoDaIzjBbbjTmR1cmVGYNu+bzwAOY8yc=
 github.com/trogonengine/goffi v0.6.9-0.20261214042732-b20c249ebb35 h1:HPgPIzkX1Zilw0g6K2T79yUCmA/i0o8ubbNZt2ov1jA=
 github.com/trogonengine/goffi v0.6.9-0.20261214042732-b20c249ebb35/go.mod h1:wfoxNsJkU+5RFbV1kNN1kunhc1lFHuJKK3zpgx08/uM=
 github.com/trogonengine/gpu v0.0.0-20261214042956-d54f58316b9b h1:MmKYMUy/b0cve3kKajGb5o7S4MBwWBFCYBbvkKGt1uI=

@@ -12,7 +12,6 @@ require (
 	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239
 	github.com/trogonengine/characters v0.1.0-alpha.3
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
-	github.com/trogonengine/gameui v0.1.0-alpha.2.0.20261214100600-705941166592
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5
 	github.com/trogonengine/text v0.1.0-alpha.4

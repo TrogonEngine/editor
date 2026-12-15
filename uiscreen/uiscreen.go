@@ -4,7 +4,6 @@
 package uiscreen
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -29,17 +28,6 @@ type Session struct {
 // ErrChanged means that somebody else has changed the file since it was
 // opened or saved. Saving again replaces that change.
 var ErrChanged = errors.New("the file has changed on the disk    /    save again to replace it")
-
-// Is reports whether a file is a screen of package ui/screen. Those of
-// package screens are JSON. One that does not exist or is empty is, as a new
-// one will be.
-func Is(root, name string) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(root, name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
-	}
-	return !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")), err
-}
 
 // Open opens a screen file relative to root; one that does not exist is
 // created when it is saved. o may leave out Files, which is the folder of the

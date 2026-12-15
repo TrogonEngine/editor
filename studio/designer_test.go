@@ -110,6 +110,31 @@ func (a layoutAuthor) middle(id string) image.Point {
 	return image.Point{}
 }
 
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(to), 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(to, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func savePNG(t *testing.T, name string, img image.Image) {
+	t.Helper()
+	f, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(png.Encode(f, img), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func nodeID(n *screen.Node) string { return n.Get("id").Text }
 
 func designStudio(t *testing.T, root string, recover bool) (layoutAuthor, *core.App, error) {
@@ -173,13 +198,7 @@ func TestDesignScreen(t *testing.T) {
 	}
 	if name := os.Getenv("STUDIO_PNG"); name != "" {
 		a.click(a.middle("notify"))
-		f, err := os.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := errors.Join(png.Encode(f, a.s.layer), f.Close()); err != nil {
-			t.Fatal(err)
-		}
+		savePNG(t, name, a.s.layer)
 	}
 
 	// A change inside the layer has to reach the window.
@@ -296,5 +315,67 @@ func TestDesignRecovers(t *testing.T) {
 	}
 	if got := a.s.design.s; got.Text() != want || !got.Dirty() {
 		t.Errorf("recovered %s", got.Text())
+	}
+}
+
+// The example's HUD shows in every language of the project, and saving one
+// that does not fit in German says so.
+func TestDesignLanguages(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"en", "de"} {
+		copyFile(t, "../examples/minimal/locale/"+name+".json", filepath.Join(root, "locale", name+".json"))
+	}
+	if err := os.MkdirAll(filepath.Join(root, "ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("../examples/minimal/screens/hud.screen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "ui/settings.screen")
+	if err := os.WriteFile(path, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := designStudio(t, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.key(keyCanvas)
+	if err := a.s.design.s.Err(); err != nil {
+		t.Fatal(err)
+	}
+	a.step(0)
+	if out := os.Getenv("STUDIO_HUD_PNG"); out != "" {
+		savePNG(t, out, a.s.layer)
+	}
+	var names []string
+	for range 4 {
+		a.key(platform.KeyLeftControl, platform.KeyL)
+		names = append(names, a.s.status)
+	}
+	if got := strings.Join(names, " "); !strings.Contains(got, "pseudo") || !strings.Contains(got, "de") || !strings.Contains(got, "en") {
+		t.Errorf("languages: %s", got)
+	}
+
+	a.key(platform.KeyLeftControl, platform.KeyS)
+	if want := "Saved    /    ui/settings.screen"; a.s.status != want {
+		t.Errorf("got %q", a.s.status)
+	}
+	if err := a.s.design.s.Change("", func(f *screen.File) *screen.Node {
+		var use *screen.Node
+		f.Root.Walk(func(n *screen.Node) bool {
+			if nodeID(n) == "use" {
+				use = n
+			}
+			return true
+		})
+		use.Set("width", screen.NumberValue(100))
+		return use
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.key(platform.KeyLeftControl, platform.KeyS)
+	if !strings.HasPrefix(a.s.status, "Saved    /    Button use ") {
+		t.Errorf("got %q", a.s.status)
 	}
 }

@@ -84,10 +84,6 @@ func (e *studio) dragTo(pt, size image.Point) {
 // release ends the drag with one edit, or none if the marker is back where
 // it started.
 func (e *studio) release() {
-	if e.ui.drag != nil {
-		e.releaseWidget()
-		return
-	}
 	d := e.drag
 	if d == nil {
 		return

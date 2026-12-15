@@ -23,7 +23,6 @@ import (
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/document"
-	"github.com/trogonengine/editor/screens"
 	"github.com/trogonengine/editor/uiscreen"
 )
 
@@ -42,6 +41,9 @@ type design struct {
 	held   platform.Key // repeats after a while
 	repeat time.Time
 	edited time.Time // when the last input came, for the journal
+
+	locales []uiscreen.Locale
+	locale  int // the one that shows
 }
 
 // surface is a window of widgets in a part of Studio's window.
@@ -115,17 +117,21 @@ func studioTheme() *material3.Theme {
 	return t
 }
 
-// openDesign opens -screen in the visual editor.
-func (e *studio) openDesign(a *core.App) error {
+// openScreen opens -screen.
+func (e *studio) openScreen(a *core.App) error {
+	if e.screenPath == "" {
+		return nil
+	}
 	options := screen.Options{Files: game.Files(os.DirFS(filepath.Join(e.root, filepath.Dir(e.screenPath))))}
-	locales, err := screens.Locales(os.DirFS(filepath.Join(e.root, screens.LocaleDir)))
-	if err != nil {
+	d := &e.design
+	var err error
+	if d.locales, err = uiscreen.Locales(os.DirFS(filepath.Join(e.root, uiscreen.LocaleDir))); err != nil {
 		return err
 	}
-	if len(locales) > 0 {
-		options.Data.Text = func(key string) (string, bool) { return locales[0].Localize(key), true }
+	if len(d.locales) > 0 {
+		options.Data.Text = func(key string) (string, bool) { return d.locales[d.locale].Text(key) }
 	}
-	e.design.s, err = uiscreen.Open(a, e.root, e.screenPath, options, document.Recovery{Replay: e.recover})
+	d.s, err = uiscreen.Open(a, e.root, e.screenPath, options, document.Recovery{Replay: e.recover})
 	return err
 }
 
@@ -176,12 +182,18 @@ func (e *studio) playDesign() error {
 	return nil
 }
 
-// saveDesign writes the file.
+// saveDesign writes the file and tries it in every language and at every
+// window shape.
 func (e *studio) saveDesign() {
 	d := &e.design
 	e.status = "Saved    /    " + d.s.Path()
 	if err := d.s.Save(); err != nil {
 		e.status = err.Error()
+	} else if all := d.s.Check(d.locales); len(all) > 0 {
+		e.status = "Saved    /    " + all[0]
+		if len(all) > 1 {
+			e.status += fmt.Sprintf("    /    and %d more", len(all)-1)
+		}
 	}
 	e.redraw()
 }
@@ -207,6 +219,14 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 		e.save()
 		e.saveDesign()
 		return true
+	case ctrl && key == platform.KeyL:
+		if len(d.locales) == 0 {
+			err = errors.New("no languages: add " + uiscreen.LocaleDir + "/en.json to the project")
+			break
+		}
+		d.locale = (d.locale + 1) % len(d.locales)
+		d.s.Refresh()
+		e.status = "Language    /    " + d.locales[d.locale].Name
 	case ctrl && key == platform.KeyZ:
 		d.s.Undo()
 	case ctrl && key == platform.KeyY:
