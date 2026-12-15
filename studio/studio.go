@@ -1,0 +1,490 @@
+// Package studio is the Studio window: it opens independent scenes as
+// transform markers, a Game UI screen and a character preset. A program
+// composes its own plugins into it through Config.
+package studio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"log/slog"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/trogonengine/assets"
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/core/contracts/world"
+	store "github.com/trogonengine/core/world"
+	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/extension"
+	"github.com/trogonengine/editor/map2d"
+	"github.com/trogonengine/render"
+	"github.com/trogonengine/render/scenerender"
+	"github.com/trogonengine/render/testscene"
+	"github.com/trogonengine/render/wgpu"
+	"github.com/trogonengine/render/window"
+)
+
+// Config names what Studio opens and the plugins to add to its own.
+type Config struct {
+	Project   string // project directory
+	Scenes    string // scenes relative to Project, separated by commas
+	Screen    string // Game UI screen relative to Project, created if missing; empty for none
+	Character string // character preset relative to Project; empty for none
+	Recover   bool   // reopen the last session and replay unsaved edits
+	// Plugins are composed into the app after Studio's own. One that
+	// registers an extension.Command in Build gets a button under
+	// EXTENSIONS.
+	Plugins []core.Plugin
+}
+
+// Run opens the window and returns when it closes. Call it from the main
+// goroutine after runtime.LockOSThread.
+func Run(ctx context.Context, cfg Config) error {
+	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins}
+	return e.run(ctx)
+}
+
+type studio struct {
+	core.BasePlugin
+	session
+	rooms
+	view                  viewport
+	win                   *window.Plugin
+	root, path            string
+	screenPath            string // the Game UI screen of the screen view
+	ui                    canvas
+	charPath              string // the character preset of the character view
+	char                  characterView
+	recover, upload, ctrl bool
+	status                string
+	events                []core.InputEvent
+	pointerX, pointerY    float32
+	painted               image.Point // size of the last paint, zero when it is out of date
+	layer                 *image.RGBA // the paint, without a gpu
+	gpu                   *gpuUI      // draws the paint in the window's frame, nil for layer
+	buttons               []button
+	drag                  *drag
+	fieldTop              int // first row of the 2D inspector's page
+	ticks                 int // simulation ticks since the last preview step
+	commands              *extension.Registry
+	plugins               []core.Plugin
+	log                   *slog.Logger
+	err                   error
+}
+
+func (e *studio) run(ctx context.Context) error {
+	// Keep swapchain VSync, but avoid gating redraws on a Wayland frame
+	// callback that can remain pending with NVIDIA and virtual KWin.
+	if runtime.GOOS == "linux" && os.Getenv("WAYLAND_DISPLAY") != "" {
+		if _, set := os.LookupEnv("GOGPU_WAYLAND_FRAME_CALLBACK"); !set {
+			if err := os.Setenv("GOGPU_WAYLAND_FRAME_CALLBACK", "0"); err != nil {
+				return err
+			}
+		}
+	}
+	e.log = slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
+	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: e.log, NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload }})
+	src := assets.NewMemSource()
+	for _, b := range testscene.Assets() {
+		if err := src.Put(b); err != nil {
+			return err
+		}
+	}
+	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: e.log, OnPendingChanged: func() { e.upload = true }})
+	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: e.log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: src, Log: e.log}), renderer, e}, e.plugins...)...)
+	// A frame may advance several ticks. Copy the events at each tick
+	// boundary so that a slow frame cannot swallow a click. All editor
+	// work stays outside the simulation, in Update and the next safe point.
+	if err := app.SetTickObserver(func(time.Duration) {
+		e.events = append(e.events, app.Input().Snapshot().Events()...)
+		e.ticks++
+	}); err != nil {
+		return err
+	}
+	return errors.Join(e.win.Drive(ctx, app), e.err)
+}
+
+func (*studio) ID() string { return "editor" }
+func (*studio) Requires() []core.Capability {
+	return []core.Capability{platform.CapWindow, gfx.CapRenderer, world.Capability}
+}
+
+func (e *studio) Init(a *core.App) error {
+	if e.win != nil {
+		var err error
+		if e.gpu, err = newGPU(e.win.Host()); err != nil {
+			e.log.Warn("studio: the GPU cannot draw the UI, painting it with the CPU", "err", err)
+		}
+	}
+	if dev, ok := a.Resource[gfx.Device](); ok {
+		if surface, ok := dev.(gfx.SurfaceDevice); ok {
+			if r, ok := a.MustResource[gfx.Renderer]().(*render.Renderer); ok {
+				if err := r.PrewarmBuiltins(surface.SurfaceFormat()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	err := e.openRooms(a)
+	if errors.Is(err, document.ErrRecovery) {
+		return fmt.Errorf("%w: pass -recover to replay edits", err)
+	}
+	if err != nil {
+		return err
+	}
+	if err := e.openScreen(a); err != nil {
+		if errors.Is(err, document.ErrRecovery) {
+			return fmt.Errorf("%w: pass -recover to replay edits", err)
+		}
+		return err
+	}
+	if err := e.openCharacter(a); err != nil {
+		if errors.Is(err, document.ErrRecovery) {
+			return fmt.Errorf("%w: pass -recover to replay edits", err)
+		}
+		return err
+	}
+	e.commands = extension.Commands(a)
+	if err := e.view.init(a); err != nil {
+		return err
+	}
+	e.view.focus = e.current().pose.Position
+	return e.view.sync(&e.session)
+}
+
+func (e *studio) Build(a *core.App) error {
+	if err := a.AddSystem(core.Update, core.System{Name: "editor.inputs", Run: func(*core.SystemCtx) {
+		events, ticks := e.events, e.ticks
+		e.events, e.ticks = e.events[:0], 0
+		post := func(fn func()) {
+			if err := a.Post(fn); err != nil {
+				e.err = err
+				a.RequestQuit()
+			}
+		}
+		// The running copy steps between frames, where a failure may
+		// destroy it.
+		if ticks > 0 {
+			post(func() { e.advance(ticks) })
+		}
+		moved := false
+		for _, ev := range events {
+			if ev.Kind == core.InputPointer {
+				e.pointerX, e.pointerY = ev.X, ev.Y
+				moved = true
+			}
+			if ev.Kind == core.InputRelease && ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.pointer(x, y); e.release() })
+				moved = false
+			}
+			if ev.Kind == core.InputText {
+				r := rune(ev.X)
+				post(func() { e.typeRune(r) })
+				continue
+			}
+			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
+				e.ctrl = false
+			}
+			if ev.Device == core.DeviceKeyboard && (ev.Code == platform.KeyLeftControl || ev.Code == platform.KeyRightControl) {
+				e.ctrl = ev.Kind == core.InputPress
+				continue
+			}
+			if ev.Kind != core.InputPress || ev.Device != core.DeviceKeyboard && (ev.Device != core.DeviceMouse || ev.Code != platform.MouseLeft) {
+				continue
+			}
+			x, y := e.pointerX, e.pointerY
+			ctrl := e.ctrl
+			post(func() {
+				if ev.Device == core.DeviceMouse {
+					e.click(x, y, ctrl)
+				} else {
+					e.execute(ev.Code, ctrl)
+				}
+			})
+		}
+		if moved {
+			x, y := e.pointerX, e.pointerY
+			post(func() { e.pointer(x, y) })
+		}
+	}}); err != nil {
+		return err
+	}
+	return a.AddSystem(core.Render, core.System{Name: "editor.overlay", After: []string{render.SystemDraw}, WritesRes: core.Types(core.T[gfx.Renderer]()), Run: func(*core.SystemCtx) {
+		w, h := e.win.FramebufferSize()
+		if w < 1 || h < 1 {
+			return
+		}
+		size := logical(w, h, e.win.ScaleFactor())
+		if err := e.present(w, h, size); err != nil {
+			e.err = err
+			a.RequestQuit()
+		}
+	}})
+}
+
+// present draws the UI over the scene in the frame of a w by h window,
+// painting it first if it changed.
+func (e *studio) present(w, h int, size image.Point) error {
+	stale := e.painted != size
+	if stale {
+		e.paint(size)
+	}
+	e.upload = false
+	if e.gpu == nil {
+		return e.win.DrawOverlay(e.layer)
+	}
+	if stale {
+		e.gpu.size = size
+		if err := e.gpu.commit(); err != nil {
+			return err
+		}
+	}
+	points, pixels := e.mapping(w, h, size)
+	e.gpu.scale = float64(pixels.X) / float64(points.X)
+	return e.win.DrawFrame(e.gpu.draw)
+}
+
+// Shutdown runs once the GPU is idle, before its device closes.
+func (e *studio) Shutdown(*core.App) error {
+	if e.gpu != nil {
+		e.gpu.close()
+		e.gpu = nil
+	}
+	return nil
+}
+
+func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.ui.on {
+		e.screenKey(key, ctrl)
+		e.redraw()
+		return
+	}
+	if e.char.on {
+		e.characterKey(key, ctrl)
+		e.redraw()
+		return
+	}
+	id := e.current().id
+	var err error
+	if e.drag != nil {
+		// Any key ends a drag without an edit; Esc does nothing else.
+		e.drag = nil
+		if key == platform.KeyEscape {
+			e.status = "Move cancelled"
+			e.refresh(id)
+			e.redraw()
+			return
+		}
+	}
+	switch {
+	case e.conflict != nil:
+		e.choose(key, ctrl)
+		id = e.current().id
+	case key == keyPlay || key == platform.KeyEscape && e.play != nil:
+		if e.play == nil {
+			e.route = nil
+			err = e.startWalk()
+			if e.walk == nil && e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
+				e.route = map2d.NewRun(map2d.DefaultRoute)
+			}
+		}
+		if err != nil {
+			break
+		}
+		err = e.toggle()
+		e.status = "Stopped    /    Play changes discarded"
+		switch {
+		case e.play != nil:
+			e.status = "Playing a copy    /    Changes are temporary"
+		case e.walk != nil:
+			e.status = "Stopped    /    " + e.walkStatus() + "    /    Play changes discarded"
+		case e.route != nil:
+			e.status = "Stopped    /    Route " + e.route.Result().String() + "    /    Play changes discarded"
+		}
+	case key == keyCanvas:
+		switch {
+		case e.ui.ed == nil:
+			err = errors.New("no screen: pass -screen screens/name.screen")
+		case e.play != nil:
+			err = errors.New("stop Play before opening the screen")
+		default:
+			e.ui.on, e.drag = true, nil
+			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"
+		}
+	case key == keyCharacter:
+		switch {
+		case e.char.ed == nil:
+			err = errors.New("no character: pass -character name.character")
+		case e.play != nil:
+			err = errors.New("stop Play before opening the character")
+		default:
+			e.char.on, e.drag = true, nil
+			e.status = "Character    /    " + e.char.ed.Path() + "    /    [ ] swap part   M / - / + morph   L line   F5 audition"
+		}
+	case key == keyFlat:
+		e.flat, e.drag = !e.flat, nil
+		e.status = "3D view"
+		e.refresh(id) // a layout shows one projection per view
+		if e.flat {
+			e.frameMap(e.layerSize())
+			e.status = "2D view    /    XY plane, Y up    /    Ctrl+N tile   Ctrl+G goal   Ctrl+P player"
+		}
+	case ctrl && e.play != nil:
+		err = errors.New("stop Play before editing the document")
+	case ctrl && key == platform.KeyS:
+		e.save()
+		id = e.current().id
+	case ctrl && key == platform.KeyZ:
+		id, err = e.navigate(false)
+		e.status = "Undo    /    " + e.scene.Path
+	case ctrl && key == platform.KeyY:
+		id, err = e.navigate(true)
+		e.status = "Redo    /    " + e.scene.Path
+	case ctrl && key == platform.KeyTab:
+		id = e.nextRoom()
+	case ctrl && key == keyRegenerate:
+		err = e.regenerateNext()
+	case ctrl && key == keyLockRoom:
+		err = e.lockRoom()
+	case ctrl && key == platform.KeyN && e.flat:
+		id, err = e.addPiece(map2d.Solid)
+		e.status = "Added tile"
+	case ctrl && key == platform.KeyG && e.flat:
+		id, err = e.addPiece(map2d.Goal)
+		e.status = "Added goal"
+	case ctrl && key == platform.KeyP && e.flat:
+		id, err = e.addPiece(map2d.Player)
+		e.status = "Added player"
+	case ctrl && key == platform.KeyN:
+		id, err = e.add()
+		e.status = "Added marker"
+	case ctrl && key == platform.KeyB:
+		id, err = e.bake()
+	case ctrl:
+		return
+	case key == platform.KeyR:
+		err = e.rerun()
+	case key == platform.KeyLeftBracket:
+		e.pickNode(-1)
+	case key == platform.KeyRightBracket:
+		e.pickNode(1)
+	case key == platform.KeyDelete:
+		err = e.releaseEdit()
+	case key == platform.KeyTab && len(e.nodes) > 0:
+		id = e.nodes[(e.selected+1)%len(e.nodes)].id
+	case key == platform.KeyF:
+		e.view.focus = e.current().pose.Position
+	case e.flat && key == platform.KeyPageUp:
+		e.fieldTop -= 6
+	case e.flat && key == platform.KeyPageDown:
+		e.fieldTop += 6
+	case e.flat && (key == platform.KeyUp || key == platform.KeyDown || key == platform.KeyLeft || key == platform.KeyRight):
+		for axis, pair := range flatDirections {
+			if key == pair[0] {
+				err = e.move(axis, -gridStep)
+			}
+			if key == pair[1] {
+				err = e.move(axis, gridStep)
+			}
+		}
+	case key == platform.KeyQ:
+		e.view.yaw -= .25
+	case key == platform.KeyE:
+		e.view.yaw += .25
+	case key == platform.KeyMinus:
+		e.view.distance = min(100, e.view.distance*1.2)
+	case key == platform.KeyEqual:
+		e.view.distance = max(1, e.view.distance/1.2)
+	default:
+		for axis, pair := range directions {
+			if key == pair[0] {
+				err = e.move(axis, -gridStep)
+				break
+			}
+			if key == pair[1] {
+				err = e.move(axis, gridStep)
+				break
+			}
+		}
+	}
+	if err != nil {
+		e.status = err.Error()
+	}
+	e.refresh(id)
+	e.remember()
+	e.redraw()
+}
+
+// extend runs a registered command on the active scene and the selection,
+// and reports its error in the status line like any other command's.
+func (e *studio) extend(c extension.Command) {
+	ids := e.selection()
+	err := errors.New("stop Play before editing the document")
+	if e.play == nil {
+		err = e.commands.Run(c.ID, extension.Context{Document: e.scene.Document, Selection: ids})
+	}
+	e.status = fmt.Sprintf("%s    /    %d selected", c.Label, len(ids))
+	if err != nil {
+		e.status = err.Error()
+	}
+	e.refresh(e.current().id)
+	e.remember()
+	e.redraw()
+}
+
+// advance steps the running copy by the simulation ticks of a frame. A
+// failure ends Play and reports it; the authored scene is as it was.
+func (e *studio) advance(ticks int) {
+	if e.play == nil || ticks == 0 {
+		return
+	}
+	for range ticks {
+		if err := e.play.Step(); err != nil {
+			e.play, e.drag, e.char.aud = nil, nil, nil
+			fmt.Fprintln(os.Stderr, err)
+			cause, _, _ := strings.Cut(err.Error(), "\n")
+			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
+			e.refresh(e.current().id)
+			e.remember()
+			e.redraw()
+			return
+		}
+	}
+	if e.route != nil {
+		e.status = "Playing a copy    /    Route " + e.route.Result().String()
+	}
+	if e.walk != nil {
+		e.status = "Playing a copy    /    " + e.walkStatus()
+	}
+	if e.char.aud != nil {
+		e.status = e.auditionStatus()
+	}
+	if e.script != nil || e.route != nil || e.walk != nil || e.char.aud != nil {
+		e.refresh(e.current().id)
+		e.redraw()
+	}
+}
+
+func (e *studio) remember() {
+	if err := e.checkpoint(); err != nil {
+		e.status = "Session not recorded    /    " + err.Error()
+	}
+}
+
+var directions = [3][2]platform.Key{{platform.KeyLeft, platform.KeyRight}, {platform.KeyPageDown, platform.KeyPageUp}, {platform.KeyUp, platform.KeyDown}}
+
+func (e *studio) redraw() {
+	e.painted = image.Point{}
+	if err := e.view.sync(&e.session); err != nil {
+		e.err = err
+		e.view.w.App().RequestQuit()
+	}
+}

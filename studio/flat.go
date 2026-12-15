@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"errors"
@@ -104,14 +104,22 @@ func (e *studio) paintFlat(fill func(image.Rectangle, uint32), vp image.Rectangl
 	for _, q := range s.Quads(nil) {
 		fill(q.Rect.Intersect(vp), uint32(q.Color.R)<<16|uint32(q.Color.G)<<8|uint32(q.Color.B))
 	}
-	if len(e.nodes) > 0 {
-		r := c.Pixels(s.Sprites[e.selected].Rect)
+	outline := func(i int, col uint32) {
+		r := c.Pixels(s.Sprites[i].Rect)
 		for _, edge := range []image.Rectangle{
 			{Min: r.Min, Max: image.Pt(r.Max.X, r.Min.Y+2)}, {Min: image.Pt(r.Min.X, r.Max.Y-2), Max: r.Max},
 			{Min: r.Min, Max: image.Pt(r.Min.X+2, r.Max.Y)}, {Min: image.Pt(r.Max.X-2, r.Min.Y), Max: r.Max},
 		} {
-			fill(edge.Intersect(vp), cyan)
+			fill(edge.Intersect(vp), col)
 		}
+	}
+	for i, n := range e.nodes {
+		if i != e.selected && e.marked(n.id) {
+			outline(i, 0x2a8f88)
+		}
+	}
+	if len(e.nodes) > 0 {
+		outline(e.selected, cyan)
 	}
 }
 
@@ -134,8 +142,8 @@ func (e *studio) frameMap(size image.Point) {
 // layerSize is the overlay's size, or the default window's before the
 // first paint.
 func (e *studio) layerSize() image.Point {
-	if e.layer != nil {
-		return e.layer.Rect.Size()
+	if e.painted != (image.Point{}) {
+		return e.painted
 	}
 	return image.Pt(1280, 800)
 }
