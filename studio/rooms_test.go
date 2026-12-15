@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -46,9 +46,9 @@ func interruptStudio(t *testing.T, mode string) {
 		must(err)
 		return data
 	}
-	scene, err := os.ReadFile("../../examples/minimal/scenes/marker.scene")
+	scene, err := os.ReadFile("../examples/minimal/scenes/marker.scene")
 	must(err)
-	meta, err := os.ReadFile("../../examples/minimal/scenes/marker.scene.meta")
+	meta, err := os.ReadFile("../examples/minimal/scenes/marker.scene.meta")
 	must(err)
 	must(os.WriteFile(filepath.Join(root, "a.scene"), scene, 0600))
 	must(os.WriteFile(filepath.Join(root, "a.scene.meta"), meta, 0600))

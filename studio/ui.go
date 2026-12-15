@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"fmt"
@@ -13,6 +13,7 @@ import (
 	"github.com/gogpu/ui/primitives"
 	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/editor/extension"
 )
 
 const keyPlay = platform.KeyF1 + 4
@@ -22,9 +23,10 @@ type button struct {
 	key    platform.Key
 	ctrl   bool
 	index  int
-	do     func() // a panel action, when key is 0
-	field  string // the 2D inspector's component/field.lane, for do
-	step   int    // its direction, -1 or 1
+	do     func()             // a panel action, when key is 0
+	field  string             // the 2D inspector's component/field.lane, for do
+	step   int                // its direction, -1 or 1
+	extend *extension.Command // a plugin command, run on the selection
 }
 
 func logical(w, h int, scale float64) image.Point {
@@ -56,9 +58,9 @@ func (e *studio) logicalAt(x, y float32) (pt, size image.Point, ok bool) {
 	return image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, true
 }
 
-func (e *studio) click(x, y float32) {
+func (e *studio) click(x, y float32, ctrl bool) {
 	if pt, size, ok := e.logicalAt(x, y); ok {
-		e.hit(pt, size)
+		e.hit(pt, size, ctrl)
 	}
 }
 
@@ -75,7 +77,9 @@ func (e *studio) pointer(x, y float32) {
 	}
 }
 
-func (e *studio) hit(pt, size image.Point) {
+// hit acts on a click. With ctrl, a hierarchy row or a marker joins or
+// leaves the selection instead of replacing it.
+func (e *studio) hit(pt, size image.Point, ctrl bool) {
 	for _, b := range e.buttons {
 		if !pt.In(b.bounds) {
 			continue
@@ -89,7 +93,11 @@ func (e *studio) hit(pt, size image.Point) {
 			e.redraw()
 			return
 		}
-		e.selected = b.index
+		if b.extend != nil {
+			e.extend(*b.extend)
+			return
+		}
+		e.pick(b.index, ctrl)
 		e.remember()
 		e.redraw()
 		return
@@ -105,8 +113,10 @@ func (e *studio) hit(pt, size image.Point) {
 		pick = e.pickFlat(e.viewRect(size), pt)
 	}
 	if i := pick; i >= 0 {
-		e.selected = i
-		e.grab(pt, size)
+		e.pick(i, ctrl)
+		if !ctrl {
+			e.grab(pt, size)
+		}
 		e.remember()
 		e.redraw()
 	}
@@ -190,7 +200,7 @@ func (e *studio) paint(size image.Point) {
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       C   Character       Ctrl+Z / Ctrl+Y   Undo / Redo"
+	hint := "Drag   Move snapped       Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       V   2D view       U   Screen       C   Character       Ctrl+Click   Add to selection       Ctrl+Z / Ctrl+Y   Undo / Redo"
 	switch {
 	case e.ui.on:
 		hint = "Drag   Move / resize at the corner       Arrows   Move 4       Tab   Next widget       Del   Delete       F5   Play       U   3D view       Ctrl+Z / Ctrl+Y   Undo / Redo"
@@ -212,15 +222,32 @@ func (e *studio) paintScene(p painter, size image.Point) {
 		e.paintFlat(fill, viewport)
 	}
 	heading(6, 77, fmt.Sprintf("HIERARCHY    /    %d", len(e.nodes)))
-	nrows := (h - 249) / 34
+	top := h - 136 // above the buttons under the hierarchy
 	if e.flat && e.play == nil {
-		nrows = (h - 325) / 34 // room for the 2D add buttons
+		top = h - 212 // room for the 2D add buttons
 	}
+	// Plugin commands take their rows from the bottom of the hierarchy.
+	var tools []extension.Command
+	if e.play == nil && e.commands != nil {
+		tools = e.commands.List()
+	}
+	if len(tools) > 0 {
+		top -= 30 + 38*len(tools)
+		heading(6, top, "EXTENSIONS")
+		for i := range tools {
+			buttonAt(13, top+30+38*i, 194, tools[i].Label, 0, false, white, field)
+			e.buttons[len(e.buttons)-1].extend = &tools[i]
+		}
+	}
+	nrows := max(1, (top-113)/34)
 	start := e.selected / nrows * nrows
 	for i := start; i < min(len(e.nodes), start+nrows); i++ {
 		y := 112 + 34*(i-start)
 		r := image.Rect(10, y, 211, y+32)
 		fg, bg := []uint32{white, 0x8fd19e, orange, 0xff6b6b}[e.nodes[i].kind], uint32(rail)
+		if e.marked(e.nodes[i].id) {
+			bg = 0x14393e
+		}
 		if i == e.selected {
 			fg, bg = cyan, 0x14393e
 			fill(image.Rect(7, y, 10, y+32), cyan)

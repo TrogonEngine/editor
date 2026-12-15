@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -72,7 +72,7 @@ func snappedPlay(t *testing.T, exit string) {
 	}
 	s := &studio{root: root, path: "marker.scene"}
 	for _, suffix := range []string{"", ".meta"} {
-		data, err := os.ReadFile(filepath.Join("../../examples/minimal/scenes", s.path+suffix))
+		data, err := os.ReadFile(filepath.Join("../examples/minimal/scenes", s.path+suffix))
 		must(err)
 		must(os.WriteFile(filepath.Join(root, s.path+suffix), data, 0600))
 	}
@@ -107,7 +107,7 @@ func snappedPlay(t *testing.T, exit string) {
 	doc := s.scene.Document
 	picked, revision := snapshot(s), doc.Revision()
 	records, _, _ := doc.JournalStatus()
-	s.hit(screenOf(&s.view, r, vec{1, 0, 0}), size)
+	s.hit(screenOf(&s.view, r, vec{1, 0, 0}), size, false)
 	if s.current().id != marker || s.drag == nil {
 		t.Fatal("did not pick the marker", s.current().name)
 	}
@@ -241,7 +241,7 @@ func TestDragCancel(t *testing.T) {
 	defer func() { _ = a.Shutdown() }()
 	s := &studio{root: t.TempDir(), path: "marker.scene"}
 	for _, suffix := range []string{"", ".meta"} {
-		data, err := os.ReadFile(filepath.Join("../../examples/minimal/scenes", s.path+suffix))
+		data, err := os.ReadFile(filepath.Join("../examples/minimal/scenes", s.path+suffix))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +261,7 @@ func TestDragCancel(t *testing.T) {
 		func() { s.execute(platform.KeyQ, false) },
 		func() { s.dragTo(at, size); s.release() },
 	} {
-		s.hit(at, size)
+		s.hit(at, size, false)
 		s.dragTo(screenOf(&s.view, r, vec{3, 0, 2}), size)
 		if s.drag == nil || s.current().local != (vec{3, 0, 2}) {
 			t.Fatal("drag", s.current().local)

@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -265,7 +265,7 @@ func TestLayoutIn2DAnd3D(t *testing.T) {
 		s.paint(a.size)
 		for _, b := range s.buttons {
 			if b.field == "layout/"+name && b.step == dir {
-				s.hit(b.bounds.Min.Add(image.Pt(3, 3)), a.size)
+				s.hit(b.bounds.Min.Add(image.Pt(3, 3)), a.size, false)
 				s.paint(a.size)
 				return
 			}

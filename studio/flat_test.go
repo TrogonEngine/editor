@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -45,7 +45,7 @@ func (a author) key(key platform.Key, ctrl bool, times int) {
 func (a author) drag(from, to [2]float32) {
 	a.t.Helper()
 	a.s.paint(a.size)
-	a.s.hit(a.at(from[0], from[1]), a.size)
+	a.s.hit(a.at(from[0], from[1]), a.size, false)
 	if a.s.drag == nil {
 		a.t.Fatal("no sprite at", from, a.s.status)
 	}
@@ -74,7 +74,7 @@ func (a author) nudge(field string, dir, times int) {
 				}
 			}
 			if i >= 0 {
-				a.s.hit(a.s.buttons[i].bounds.Min.Add(image.Pt(4, 4)), a.size)
+				a.s.hit(a.s.buttons[i].bounds.Min.Add(image.Pt(4, 4)), a.size, false)
 				break
 			}
 			if page == 8 {
@@ -313,7 +313,7 @@ func TestPlatformExample(t *testing.T) {
 	root := t.TempDir()
 	s := &studio{root: root, path: "platform.scene"}
 	for _, suffix := range []string{"", ".meta"} {
-		data, err := os.ReadFile(filepath.Join("../../examples/minimal/scenes", s.path+suffix))
+		data, err := os.ReadFile(filepath.Join("../examples/minimal/scenes", s.path+suffix))
 		if err != nil {
 			t.Fatal(err)
 		}

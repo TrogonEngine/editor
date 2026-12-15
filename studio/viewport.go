@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"image"
@@ -117,6 +117,9 @@ func (v *viewport) sync(s *session) error {
 		m.Color = [...]mgl32.Vec4{{.44, .55, .68, 1}, {.30, .62, .38, 1}, {.95, .55, .20, 1}, {.85, .25, .25, 1}}[n.kind]
 		if n.tint != 0 {
 			m.Color = mgl32.Vec4{float32(n.tint>>16&255) / 255, float32(n.tint>>8&255) / 255, float32(n.tint&255) / 255, 1}
+		}
+		if s.marked(n.id) {
+			m.Color = mgl32.Vec4{.02, .42, .47, 1}
 		}
 		if i == s.selected {
 			m.Color = mgl32.Vec4{.025, .71, .77, 1}
