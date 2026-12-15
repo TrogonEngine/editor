@@ -3,17 +3,12 @@ package studio
 import (
 	"fmt"
 	"image"
-	"image/color"
-	"image/draw"
 	"math"
 	"path/filepath"
 	"slices"
 
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/editor/extension"
-	"github.com/trogonengine/ui/offscreen"
-	"github.com/trogonengine/ui/primitives"
-	"github.com/trogonengine/ui/widget"
 )
 
 const keyPlay = platform.KeyF1 + 4
@@ -43,19 +38,36 @@ func (e *studio) panel(w, h int) image.Rectangle {
 		return image.Rectangle{}
 	}
 	size := logical(w, h, e.win.ScaleFactor())
-	physical := func(p image.Point) image.Point { return image.Pt((p.X*w+size.X/2)/size.X, (p.Y*h+size.Y/2)/size.Y) }
+	points, pixels := e.mapping(w, h, size)
+	physical := func(p image.Point) image.Point {
+		return image.Pt((p.X*pixels.X+points.X/2)/points.X, (p.Y*pixels.Y+points.Y/2)/points.Y)
+	}
 	r := e.viewRect(size)
 	return image.Rectangle{Min: physical(r.Min), Max: physical(r.Max)}
+}
+
+// mapping returns how many points span how many pixels on each axis of a w
+// by h window that shows size points. The CPU layer is stretched over the
+// window, so its axes differ by the rounding of size. The canvas has one
+// scale: the larger one, which leaves no uncovered edge.
+func (e *studio) mapping(w, h int, size image.Point) (points, pixels image.Point) {
+	switch {
+	case e.gpu == nil:
+		return size, image.Pt(w, h)
+	case w*size.Y >= h*size.X:
+		return image.Pt(size.X, size.X), image.Pt(w, w)
+	}
+	return image.Pt(size.Y, size.Y), image.Pt(h, h)
 }
 
 // logicalAt converts a physical pointer position to the overlay's points.
 func (e *studio) logicalAt(x, y float32) (pt, size image.Point, ok bool) {
 	w, h := e.win.FramebufferSize()
-	if w < 1 || h < 1 || e.layer == nil {
+	if w < 1 || h < 1 || e.painted == (image.Point{}) {
 		return pt, size, false
 	}
-	size = e.layer.Rect.Size()
-	return image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, true
+	points, pixels := e.mapping(w, h, e.painted)
+	return image.Pt(int(x*float32(points.X)/float32(pixels.X)), int(y*float32(points.Y)/float32(pixels.Y))), e.painted, true
 }
 
 func (e *studio) click(x, y float32, ctrl bool) {
@@ -133,23 +145,21 @@ const (
 	orange = 0xff903e
 )
 
+// paint draws the UI for a window of size points: into a new layer, or as
+// the GPU UI's next frame. It also lays out the buttons.
 func (e *studio) paint(size image.Point) {
 	w, h := size.X, size.Y
-	e.layer = image.NewRGBA(image.Rectangle{Max: size})
+	var s surface
+	if e.gpu != nil {
+		e.gpu.ops = e.gpu.ops[:0]
+		s = e.gpu
+	} else {
+		e.layer = image.NewRGBA(image.Rectangle{Max: size})
+		s = raster{e.layer}
+	}
+	e.painted = size
 	e.buttons = e.buttons[:0]
-	fill := func(r image.Rectangle, c uint32) {
-		bg := color.RGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 255}
-		draw.Draw(e.layer, r, image.NewUniform(bg), image.Point{}, draw.Src)
-	}
-	text := func(r image.Rectangle, str string, sz int, fg, bg uint32, bold bool) {
-		label := primitives.Text(str).FontSize(float32(sz)).Color(widget.Hex(fg))
-		if bold {
-			label.Bold()
-		}
-		out := offscreen.NewRenderer(r.Dx(), r.Dy(), offscreen.WithBackground(widget.Hex(bg)))
-		out.Render(primitives.HBox(label).PaddingXY(9, float32(r.Dy()-sz-4)/2))
-		draw.Draw(e.layer, r, out.Image(), image.Point{}, draw.Src)
-	}
+	fill, text := s.fill, s.text
 	buttonAt := func(x, y, width int, label string, key platform.Key, ctrl bool, fg, bg uint32) {
 		r := image.Rect(x, y, x+width, y+32)
 		e.buttons = append(e.buttons, button{bounds: r, key: key, ctrl: ctrl})
@@ -160,8 +170,18 @@ func (e *studio) paint(size image.Point) {
 		text(image.Rect(x, y, x+200, y+26), name, 12, muted, rail, true)
 	}
 
-	fill(e.layer.Rect, ink)
-	draw.Draw(e.layer, e.viewRect(size), image.Transparent, image.Point{}, draw.Src)
+	if e.ui.on || e.char.on || e.flat {
+		fill(image.Rect(0, 0, w, h), ink)
+	} else {
+		// The scene shows through the viewport, so nothing may be drawn
+		// there. The strips overlap at the corners: at a fractional scale
+		// their edges blend.
+		v := e.viewRect(size)
+		fill(image.Rect(0, 0, w, v.Min.Y), ink)
+		fill(image.Rect(0, v.Max.Y, w, h), ink)
+		fill(image.Rect(0, 0, v.Min.X, h), ink)
+		fill(image.Rect(v.Max.X, 0, w, h), ink)
+	}
 	text(image.Rect(17, 10, 144, 46), "T R O G O N", 17, white, ink, true)
 	fill(image.Rect(12, 16, 16, 39), orange)
 	title := filepath.Base(e.scene.Path)
@@ -192,7 +212,7 @@ func (e *studio) paint(size image.Point) {
 	}
 	fill(image.Rect(0, 55, w, 57), line)
 	if e.ui.on {
-		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
+		e.paintScreen(painter{fill: fill, text: text, heading: heading, button: buttonAt, image: s.image}, size)
 	} else if e.char.on {
 		e.paintCharacter(painter{fill: fill, text: text, heading: heading, button: buttonAt}, size)
 	} else {

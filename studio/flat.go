@@ -142,8 +142,8 @@ func (e *studio) frameMap(size image.Point) {
 // layerSize is the overlay's size, or the default window's before the
 // first paint.
 func (e *studio) layerSize() image.Point {
-	if e.layer != nil {
-		return e.layer.Rect.Size()
+	if e.painted != (image.Point{}) {
+		return e.painted
 	}
 	return image.Pt(1280, 800)
 }

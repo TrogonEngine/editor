@@ -125,7 +125,7 @@ func (a screenAuthor) offsets(id string) [4]float64 {
 	return w.Offsets
 }
 
-func copyFile(t *testing.T, from, to string) {
+func copyFile(t testing.TB, from, to string) {
 	t.Helper()
 	data, err := os.ReadFile(from)
 	if err == nil {
@@ -141,7 +141,7 @@ func copyFile(t *testing.T, from, to string) {
 
 // screenStudio opens Studio on a fresh project with the marker scene, the
 // example catalogues and the screen at name, copied from src if given.
-func screenStudio(t *testing.T, root, name, src string, recover bool) (*studio, error) {
+func screenStudio(t testing.TB, root, name, src string, recover bool) (*studio, error) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, "marker.scene")); err != nil {
 		for _, suffix := range []string{"", ".meta"} {

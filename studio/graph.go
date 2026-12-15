@@ -321,6 +321,7 @@ type painter struct {
 	text    func(r image.Rectangle, str string, size int, fg, bg uint32, bold bool)
 	heading func(x, y int, name string)
 	button  func(x, y, width int, label string, key platform.Key, ctrl bool, fg, bg uint32)
+	image   func(r image.Rectangle, img *image.RGBA) // at most once per paint
 }
 
 func (e *studio) paintGraph(p painter, size image.Point) {

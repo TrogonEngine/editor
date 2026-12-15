@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
@@ -590,7 +589,7 @@ func (e *studio) paintScreen(p painter, size image.Point) {
 		c.problem = err.Error()
 		p.text(image.Rect(c.at.Min.X+12, c.at.Min.Y+12, c.at.Max.X-12, c.at.Min.Y+40), "Not laid out    /    "+err.Error(), 12, orange, 0x05080c, true)
 	} else {
-		draw.Draw(e.layer, c.at, img, image.Point{}, draw.Over)
+		p.image(c.at, img)
 		clipped := func(r image.Rectangle, col uint32) { p.fill(r.Intersect(vp), col) }
 		safe := frame.ParentClip(gameui.ID(doc.Root.ID))
 		outline(clipped, c.pixels(safe), 0x14757f, 1)

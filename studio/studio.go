@@ -66,13 +66,16 @@ type studio struct {
 	status                string
 	events                []core.InputEvent
 	pointerX, pointerY    float32
-	layer                 *image.RGBA
+	painted               image.Point // size of the last paint, zero when it is out of date
+	layer                 *image.RGBA // the paint, without a gpu
+	gpu                   *gpuUI      // draws the paint in the window's frame, nil for layer
 	buttons               []button
 	drag                  *drag
 	fieldTop              int // first row of the 2D inspector's page
 	ticks                 int // simulation ticks since the last preview step
 	commands              *extension.Registry
 	plugins               []core.Plugin
+	log                   *slog.Logger
 	err                   error
 }
 
@@ -86,16 +89,16 @@ func (e *studio) run(ctx context.Context) error {
 			}
 		}
 	}
-	log := slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
-	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, NeedsDraw: func() bool { return e.layer == nil || e.upload }})
+	e.log = slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
+	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: e.log, NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload }})
 	src := assets.NewMemSource()
 	for _, b := range testscene.Assets() {
 		if err := src.Put(b); err != nil {
 			return err
 		}
 	}
-	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: log, OnPendingChanged: func() { e.upload = true }})
-	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: src, Log: log}), renderer, e}, e.plugins...)...)
+	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: e.log, OnPendingChanged: func() { e.upload = true }})
+	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: e.log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: src, Log: e.log}), renderer, e}, e.plugins...)...)
 	// A frame may advance several ticks. Copy the events at each tick
 	// boundary so that a slow frame cannot swallow a click. All editor
 	// work stays outside the simulation, in Update and the next safe point.
@@ -114,6 +117,12 @@ func (*studio) Requires() []core.Capability {
 }
 
 func (e *studio) Init(a *core.App) error {
+	if e.win != nil {
+		var err error
+		if e.gpu, err = newGPU(e.win.Host()); err != nil {
+			e.log.Warn("studio: the GPU cannot draw the UI, painting it with the CPU", "err", err)
+		}
+	}
 	if dev, ok := a.Resource[gfx.Device](); ok {
 		if surface, ok := dev.(gfx.SurfaceDevice); ok {
 			if r, ok := a.MustResource[gfx.Renderer]().(*render.Renderer); ok {
@@ -214,15 +223,42 @@ func (e *studio) Build(a *core.App) error {
 			return
 		}
 		size := logical(w, h, e.win.ScaleFactor())
-		if e.layer == nil || e.layer.Rect.Size() != size {
-			e.paint(size)
-		}
-		e.upload = false
-		if err := e.win.DrawOverlay(e.layer); err != nil {
+		if err := e.present(w, h, size); err != nil {
 			e.err = err
 			a.RequestQuit()
 		}
 	}})
+}
+
+// present draws the UI over the scene in the frame of a w by h window,
+// painting it first if it changed.
+func (e *studio) present(w, h int, size image.Point) error {
+	stale := e.painted != size
+	if stale {
+		e.paint(size)
+	}
+	e.upload = false
+	if e.gpu == nil {
+		return e.win.DrawOverlay(e.layer)
+	}
+	if stale {
+		e.gpu.size = size
+		if err := e.gpu.commit(); err != nil {
+			return err
+		}
+	}
+	points, pixels := e.mapping(w, h, size)
+	e.gpu.scale = float64(pixels.X) / float64(points.X)
+	return e.win.DrawFrame(e.gpu.draw)
+}
+
+// Shutdown runs once the GPU is idle, before its device closes.
+func (e *studio) Shutdown(*core.App) error {
+	if e.gpu != nil {
+		e.gpu.close()
+		e.gpu = nil
+	}
+	return nil
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
@@ -446,7 +482,7 @@ func (e *studio) remember() {
 var directions = [3][2]platform.Key{{platform.KeyLeft, platform.KeyRight}, {platform.KeyPageDown, platform.KeyPageUp}, {platform.KeyUp, platform.KeyDown}}
 
 func (e *studio) redraw() {
-	e.layer = nil
+	e.painted = image.Point{}
 	if err := e.view.sync(&e.session); err != nil {
 		e.err = err
 		e.view.w.App().RequestQuit()
