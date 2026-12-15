@@ -10,15 +10,15 @@ require (
 	github.com/gogpu/gputypes v0.9.2
 	github.com/qmuntal/gltf v0.29.0
 	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239
-	github.com/trogonengine/canvas v0.52.10-0.20261215163708-199d1b9a6aa6
+	github.com/trogonengine/canvas v0.1.0-alpha.1.0.20261215163708-199d1b9a6aa6
 	github.com/trogonengine/characters v0.1.0-alpha.3
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
 	github.com/trogonengine/gameui v0.1.0-alpha.2.0.20261214100600-705941166592
 	github.com/trogonengine/gpu v0.0.0-20261215163710-fbc50f2bd0f4
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5.0.20261215163741-0061457d5736
-	github.com/trogonengine/text v0.1.0-alpha.6.0.20261215163525-a81a6d8aebed
-	github.com/trogonengine/ui v0.0.0-20261215163740-5a7931ea8e6c
+	github.com/trogonengine/text v0.1.0-alpha.6.0.20261215172714-1a3092e99650
+	github.com/trogonengine/ui v0.0.0-20261215184754-3e539a9cc346
 	github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d
 	github.com/trogonengine/worlds v0.1.0-alpha.2
 )
