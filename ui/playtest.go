@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/widget"
 	"image"
 )
 

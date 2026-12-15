@@ -7,9 +7,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/gogpu/ui/offscreen"
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/widget"
+	"github.com/trogonengine/ui/offscreen"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
 )
