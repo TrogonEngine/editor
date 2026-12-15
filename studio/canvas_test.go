@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -60,7 +60,7 @@ func (a screenAuthor) click(field string, step, times int) {
 		if i < 0 {
 			a.t.Fatal("no button", field, step, a.s.status)
 		}
-		a.s.hit(a.s.buttons[i].bounds.Min.Add(image.Pt(3, 3)), a.size)
+		a.s.hit(a.s.buttons[i].bounds.Min.Add(image.Pt(3, 3)), a.size, false)
 		a.s.paint(a.size)
 	}
 }
@@ -104,7 +104,7 @@ func (a screenAuthor) drag(id string, dx, dy float64, resize bool) {
 		a.selectWidget(id)
 		from = r.Max.Sub(image.Pt(3, 3))
 	}
-	a.s.hit(from, a.size)
+	a.s.hit(from, a.size, false)
 	if a.s.ui.drag == nil || a.s.ui.drag.id != id || a.s.ui.drag.resize != resize {
 		a.t.Fatal("no drag of", id, a.s.ui.selected)
 	}
@@ -145,10 +145,10 @@ func screenStudio(t *testing.T, root, name, src string, recover bool) (*studio, 
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, "marker.scene")); err != nil {
 		for _, suffix := range []string{"", ".meta"} {
-			copyFile(t, "../../examples/minimal/scenes/marker.scene"+suffix, filepath.Join(root, "marker.scene"+suffix))
+			copyFile(t, "../examples/minimal/scenes/marker.scene"+suffix, filepath.Join(root, "marker.scene"+suffix))
 		}
 		for _, l := range []string{"en.json", "de.json"} {
-			copyFile(t, "../../examples/minimal/locale/"+l, filepath.Join(root, "locale", l))
+			copyFile(t, "../examples/minimal/locale/"+l, filepath.Join(root, "locale", l))
 		}
 	}
 	if src != "" {
@@ -412,7 +412,7 @@ func TestAuthorScreen(t *testing.T) {
 // Play for a component cycle.
 func TestScreenProblems(t *testing.T) {
 	root := t.TempDir()
-	s, err := screenStudio(t, root, "screens/bad.screen", "../../screens/testdata/bad.screen", false)
+	s, err := screenStudio(t, root, "screens/bad.screen", "../screens/testdata/bad.screen", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestScreenProblems(t *testing.T) {
 	}
 	a.key(keyPlay, false, 1)
 
-	c, err := screenStudio(t, root, "screens/cycle.screen", "../../screens/testdata/cycle.screen", false)
+	c, err := screenStudio(t, root, "screens/cycle.screen", "../screens/testdata/cycle.screen", false)
 	if err != nil {
 		t.Fatal(err)
 	}

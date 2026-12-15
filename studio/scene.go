@@ -1,8 +1,9 @@
-package main
+package studio
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"uuid"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -47,6 +48,9 @@ type session struct {
 	play     *project.Preview
 	nodes    []node
 	selected int
+	// group holds a multiple selection in the order it was picked. It is
+	// empty while only the current node is selected.
+	group []uuid.UUID
 	// script is the running copy's behaviour each tick. Studio has no
 	// gameplay of its own, so only tests set it.
 	script project.Step
@@ -113,7 +117,46 @@ func (s *session) refresh(focus uuid.UUID) {
 		}
 	}
 	s.selected = max(0, min(s.selected, len(s.nodes)-1))
+	// An undo, a play copy or a scene switch can remove a grouped entity,
+	// and a command can move the current node out of the group.
+	s.group = slices.DeleteFunc(s.group, func(id uuid.UUID) bool {
+		return !slices.ContainsFunc(s.nodes, func(n node) bool { return n.id == id })
+	})
+	if len(s.group) < 2 || !s.marked(s.current().id) {
+		s.group = nil
+	}
 }
+
+// pick selects node i alone, or with add toggles it in the selection.
+func (s *session) pick(i int, add bool) {
+	id := s.nodes[i].id
+	if !add {
+		s.selected, s.group = i, nil
+		return
+	}
+	ids := s.selection()
+	if at := slices.Index(ids, id); at < 0 {
+		ids = append(ids, id)
+	} else if len(ids) > 1 {
+		ids = slices.Delete(ids, at, at+1)
+		id = ids[len(ids)-1]
+	}
+	s.group = ids
+	s.refresh(id)
+}
+
+// selection lists the selected entities in the order they were picked.
+func (s *session) selection() []uuid.UUID {
+	if len(s.group) > 0 {
+		return slices.Clone(s.group)
+	}
+	if len(s.nodes) == 0 {
+		return nil
+	}
+	return []uuid.UUID{s.current().id}
+}
+
+func (s *session) marked(id uuid.UUID) bool { return slices.Contains(s.group, id) }
 
 func (s *session) current() node {
 	if len(s.nodes) == 0 {

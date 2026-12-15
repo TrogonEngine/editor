@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"image"
@@ -41,7 +41,7 @@ func TestStandaloneEditor(t *testing.T) {
 	defer func() { must(a.Shutdown()) }()
 	s := &studio{root: t.TempDir(), path: "marker.scene"}
 	for _, suffix := range []string{"", ".meta"} {
-		data, err := os.ReadFile(filepath.Join("../../examples/minimal/scenes", s.path+suffix))
+		data, err := os.ReadFile(filepath.Join("../examples/minimal/scenes", s.path+suffix))
 		must(err)
 		must(os.WriteFile(filepath.Join(s.root, s.path+suffix), data, 0600))
 	}
@@ -52,7 +52,7 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("viewport must remain transparent")
 	}
 	marker := s.current().id
-	s.hit(image.Pt(1240, 256), size)
+	s.hit(image.Pt(1240, 256), size, false)
 	if s.current().local[0] != 1.25 || !s.scene.Document.Dirty() {
 		t.Fatal(s.current(), s.status)
 	}
@@ -66,7 +66,7 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("add", s.nodes, s.status)
 	}
 	s.paint(size)
-	s.hit(image.Pt(634, 400), size)
+	s.hit(image.Pt(634, 400), size, false)
 	if s.current().id != marker {
 		t.Fatal("viewport selection")
 	}

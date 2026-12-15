@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ type grove struct {
 // readGrove returns the example graph.
 func readGrove(t *testing.T) *procgraph.File {
 	t.Helper()
-	data, err := os.ReadFile("../../examples/minimal/graphs/grove.procgraph")
+	data, err := os.ReadFile("../examples/minimal/graphs/grove.procgraph")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func newGrove(t *testing.T, f *procgraph.File) (grove, *studio) {
 		t.Fatal(err)
 	}
 	for _, suffix := range []string{"", ".meta"} {
-		data, err := os.ReadFile("../../examples/minimal/scenes/grove.scene" + suffix)
+		data, err := os.ReadFile("../examples/minimal/scenes/grove.scene" + suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,11 +143,11 @@ func TestGraphFirstInvalidEdge(t *testing.T) {
 	if s.viewRect(g.size).Dx() != viewportRect(g.size).Dx()-graphWidth || p.issueAt.Empty() || len(p.rows) != len(f.Nodes) {
 		t.Fatal("graph panel not beside the viewport")
 	}
-	s.hit(center(p.rows["area"]), g.size)
+	s.hit(center(p.rows["area"]), g.size, false)
 	if p.node != "area" {
 		t.Fatal("row click", p.node)
 	}
-	s.hit(center(p.issueAt), g.size)
+	s.hit(center(p.issueAt), g.size, false)
 	if p.node != "trees" || !strings.Contains(s.status, "edge spacing -> trees.clear: pin wants bounds, node gives scalar") {
 		t.Fatal("issue click", p.node, s.status)
 	}
@@ -211,7 +211,7 @@ func TestGraphRerunBranch(t *testing.T) {
 	if p.node != "area" {
 		t.Fatal("[ and ] select graph nodes", p.node)
 	}
-	s.hit(center(p.rows["clearing"]), g.size)
+	s.hit(center(p.rows["clearing"]), g.size, false)
 	s.execute(platform.KeyR, false)
 	r := p.report
 	if r.Node != "clearing" || len(r.Changes) != 1 || r.Changes[0].Output != "forest" || len(r.Changes[0].Cells) != 7 || r.Changes[0].Total != 16 {
@@ -254,7 +254,7 @@ func TestGraphRerunBranch(t *testing.T) {
 	if n, _, _ := doc.JournalStatus(); n != records || sha256.Sum256(snapshotOf(t, s)) != scene || doc.Dirty() {
 		t.Fatal("a re-run edited the scene")
 	}
-	s.hit(center(p.rows["stones"]), g.size)
+	s.hit(center(p.rows["stones"]), g.size, false)
 	s.execute(platform.KeyR, false)
 	if r := p.report; len(r.Changes) != 1 || r.Changes[0].Output != "rocks" || len(r.Changes[0].Cells) != 16 {
 		t.Fatalf("rocks report %+v", r)
@@ -325,7 +325,7 @@ func TestGraphHandEditsSurviveRerun(t *testing.T) {
 	f := readGrove(t)
 	moveClearing(f)
 	g.write(f)
-	s.hit(center(p.rows["clearing"]), g.size)
+	s.hit(center(p.rows["clearing"]), g.size, false)
 	s.execute(platform.KeyR, false)
 	if c := p.report.Changes[0]; !slices.Contains(c.Cells, kept.Cell) || !slices.Contains(c.Cells, lost.Cell) {
 		t.Fatal("the re-run did not reach the edited pines", c)
@@ -359,7 +359,7 @@ func TestGraphHandEditsSurviveRerun(t *testing.T) {
 		t.Fatal("undo release")
 	}
 	g.write(readGrove(t))
-	s.hit(center(p.rows["clearing"]), g.size)
+	s.hit(center(p.rows["clearing"]), g.size, false)
 	s.execute(platform.KeyR, false)
 	if n := at(lost.Key); n.kind != handEdited || n.local != lostAt {
 		t.Fatal("regenerated pine lost its edit", n)

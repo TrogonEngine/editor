@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"bytes"
@@ -75,7 +75,7 @@ func TestDigitalHuman(t *testing.T) {
 		return a
 	}
 	root := t.TempDir()
-	must(os.CopyFS(root, os.DirFS("../../character/testdata")))
+	must(os.CopyFS(root, os.DirFS("../character/testdata")))
 	parts := filepath.Join(root, "parts")
 	sources := digests(t, parts)
 	s := &studio{root: root, path: "level.scene", charPath: "guide.character"}
@@ -93,7 +93,7 @@ func TestDigitalHuman(t *testing.T) {
 		s.paint(a.size)
 		for _, b := range s.buttons {
 			if b.field == field && b.step == step {
-				s.hit(b.bounds.Min.Add(image.Pt(3, 3)), a.size)
+				s.hit(b.bounds.Min.Add(image.Pt(3, 3)), a.size, false)
 				s.paint(a.size)
 				return
 			}
