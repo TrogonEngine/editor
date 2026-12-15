@@ -84,7 +84,7 @@ func find[T widget.Widget](a layoutAuthor) (all []T) {
 			walk(c)
 		}
 	}
-	walk(a.s.design.shown().app.Window().Root())
+	walk(a.s.design.shown().App.Window().Root())
 	return all
 }
 

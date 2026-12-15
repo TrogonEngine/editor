@@ -7,18 +7,17 @@ import (
 	"image/draw"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
-	"github.com/gogpu/gg"
 	"github.com/gogpu/gpucontext"
 	"github.com/gogpu/ui/app"
 	"github.com/gogpu/ui/event"
 	"github.com/gogpu/ui/geometry"
+	"github.com/gogpu/ui/offscreen"
 	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/render"
 	"github.com/gogpu/ui/screen"
 	"github.com/gogpu/ui/screen/designer"
+	"github.com/gogpu/ui/screen/game"
 	"github.com/gogpu/ui/theme/material3"
 	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core"
@@ -45,48 +44,28 @@ type design struct {
 	edited time.Time // when the last input came, for the journal
 }
 
-// surface is a tree of widgets in a part of Studio's window.
+// surface is a window of widgets in a part of Studio's window.
 type surface struct {
-	app   *app.App
-	size  image.Point     // what the widgets have for a window
-	at    image.Rectangle // where that is in Studio, in its points
-	dirty atomic.Bool
+	*offscreen.Window
+	at image.Rectangle // where it is in Studio, in its points
 }
-
-// Size, ScaleFactor and RequestRedraw make a surface the window of its app.
-func (s *surface) Size() (width, height int) { return s.size.X, s.size.Y }
-
-// ScaleFactor is how much of its size a surface has in Studio.
-func (s *surface) ScaleFactor() float64 {
-	if s.size.X == 0 || s.at.Empty() {
-		return 1
-	}
-	return float64(s.at.Dx()) / float64(s.size.X)
-}
-
-// RequestRedraw may come from any goroutine.
-func (s *surface) RequestRedraw() { s.dirty.Store(true) }
 
 func newSurface(root widget.Widget, pp gpucontext.PlatformProvider, look *material3.Theme) *surface {
-	s := &surface{}
-	s.app = app.New(app.WithWindowProvider(s), app.WithPlatformProvider(pp), app.WithTheme(look.AsTheme()))
-	s.app.SetRoot(root)
-	s.dirty.Store(true)
+	s := &surface{Window: offscreen.NewWindow(root, app.WithPlatformProvider(pp), app.WithTheme(look.AsTheme()))}
+	s.Background = s.App.Window().ThemeBackground()
 	return s
+}
+
+// place puts a window of the given size into a part of Studio.
+func (s *surface) place(size image.Point, at image.Rectangle) {
+	s.at = at
+	s.Resize(size.X, size.Y, float64(at.Dx())/float64(max(1, size.X)))
 }
 
 // draw paints the widgets into Studio's layer.
 func (s *surface) draw(layer *image.RGBA) {
-	s.dirty.Store(false)
-	w := s.app.Window()
-	w.Frame()
-	dc := gg.NewContext(s.size.X, s.size.Y, gg.WithDeviceScale(s.ScaleFactor()))
-	canvas := render.NewCanvas(dc, s.size.X, s.size.Y)
-	canvas.Clear(w.ThemeBackground())
-	w.DrawTo(canvas)
-	_ = dc.FlushGPU() // without a GPU there is nothing to wait for
-	draw.Draw(layer, s.at, dc.Image(), image.Point{}, draw.Src)
-	_ = dc.Close()
+	img, _ := s.Draw()
+	draw.Draw(layer, s.at, img, image.Point{}, draw.Src)
 }
 
 // point converts a point of Studio to one of the widgets.
@@ -138,7 +117,7 @@ func studioTheme() *material3.Theme {
 
 // openDesign opens -screen in the visual editor.
 func (e *studio) openDesign(a *core.App) error {
-	options := screen.Options{Files: os.DirFS(filepath.Join(e.root, filepath.Dir(e.screenPath)))}
+	options := screen.Options{Files: game.Files(os.DirFS(filepath.Join(e.root, filepath.Dir(e.screenPath))))}
 	locales, err := screens.Locales(os.DirFS(filepath.Join(e.root, screens.LocaleDir)))
 	if err != nil {
 		return err
@@ -176,7 +155,7 @@ func (e *studio) openDesigner() {
 func (e *studio) playDesign() error {
 	d := &e.design
 	if d.live != nil {
-		d.live.app.Window().Close()
+		d.live.Close()
 		d.live = nil
 		d.editor.RequestRedraw()
 		e.status = "Stopped"
@@ -214,7 +193,7 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 	switch {
 	case key == keyPlay, key == platform.KeyEscape && d.live != nil:
 		err = e.playDesign()
-	case key == keyCanvas && !ctrl && !d.shown().app.Window().TextInputFocused():
+	case key == keyCanvas && !ctrl && !d.shown().App.Window().TextInputFocused():
 		if d.live != nil {
 			err = errors.New("stop Play before leaving the screen")
 			break
@@ -256,7 +235,7 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 	d.edited = time.Now()
 	p := s.point(pt)
 	mouse := func(kind event.MouseEventType, button event.Button, buttons event.ButtonState) {
-		s.app.HandleEvent(event.NewMouseEvent(kind, button, buttons, p, p, d.mods))
+		s.HandleEvent(event.NewMouseEvent(kind, button, buttons, p, p, d.mods))
 	}
 	switch {
 	case ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0:
@@ -270,9 +249,9 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 	case ev.Kind == core.InputPointer:
 		mouse(event.MouseMove, event.ButtonNone, 0)
 	case ev.Kind == core.InputScroll && pt.In(s.at):
-		s.app.HandleEvent(event.NewWheelEvent(geometry.Pt(ev.X, ev.Y), p, p, d.mods))
+		s.HandleEvent(event.NewWheelEvent(geometry.Pt(ev.X, ev.Y), p, p, d.mods))
 	case ev.Kind == core.InputText:
-		s.app.HandleEvent(event.NewKeyEvent(event.KeyPress, event.KeyUnknown, rune(ev.X), event.ModNone))
+		s.HandleEvent(event.NewKeyEvent(event.KeyPress, event.KeyUnknown, rune(ev.X), event.ModNone))
 	case ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft && ev.Kind == core.InputPress:
 		if !pt.In(s.at) {
 			e.hit(pt, e.layer.Rect.Size(), d.mods.IsCtrl()) // Studio's own buttons
@@ -302,7 +281,7 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 
 func (d *design) press(kind event.KeyEventType, key platform.Key) {
 	if k := designKeys[key]; k != event.KeyUnknown {
-		d.shown().app.HandleEvent(event.NewKeyEvent(kind, k, 0, d.mods))
+		d.shown().HandleEvent(event.NewKeyEvent(kind, k, 0, d.mods))
 	}
 }
 
@@ -330,7 +309,7 @@ func (e *studio) stepDesign(now time.Time) {
 	if title := e.designTitle(); e.layer != nil && title != e.titled {
 		e.layer = nil // a change that is not saved has a star
 	}
-	if s := d.shown(); e.layer != nil && s.dirty.Load() {
+	if s := d.shown(); e.layer != nil && s.Changed() {
 		s.draw(e.layer)
 		e.changed, e.upload = e.changed.Union(s.at), true
 	}
@@ -350,14 +329,15 @@ func (e *studio) paintDesign(p painter, size image.Point) {
 	area := image.Rect(0, 57, size.X, size.Y-56)
 	p.fill(area, 0x05080c)
 	s := d.shown()
-	s.size, s.at = area.Size(), area
+	window, at := area.Size(), area
 	if d.live != nil {
 		want := d.s.Size()
 		k := min(1, float32(area.Dx())/want.Width, float32(area.Dy())/want.Height)
-		s.size = image.Pt(int(want.Width), int(want.Height))
+		window = image.Pt(int(want.Width), int(want.Height))
 		fit := image.Pt(int(want.Width*k), int(want.Height*k))
-		s.at = image.Rectangle{Max: fit}.Add(area.Min).Add(area.Size().Sub(fit).Div(2))
+		at = image.Rectangle{Max: fit}.Add(area.Min).Add(area.Size().Sub(fit).Div(2))
 	}
+	s.place(window, at)
 	s.draw(e.layer)
 }
 

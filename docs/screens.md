@@ -30,7 +30,7 @@ Open it with `-project . -screen ui/settings.screen`. A file that does not exist
 
 The line below the canvas says what is wrong: a mistake in the file, or a widget that does not fit at the chosen window size. Comments and the order of properties stay as you wrote them.
 
-Texts with a `textKey` come from the project's `locale/en.json`. Forms are other `.screen` files in the same folder, and their changes show at once.
+Texts with a `textKey` come from the project's `locale/en.json`. Forms are other `.screen` files in the same folder, and their changes show at once. The forms for games of `ui/screen/game`, such as `Meter` and `PauseMenu`, are there too; a program that uses them opens its files through `game.Files`.
 
 Edits go to the project journal (`.engine/journal`) after a moment without input. `-recover` brings back those that a crash left unsaved. If somebody else has changed the file, the first Ctrl+S says so and the second one replaces it.
 
