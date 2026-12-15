@@ -14,8 +14,8 @@ require (
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5
-	github.com/trogonengine/text v0.1.0-alpha.4
-	github.com/trogonengine/ui/style v0.0.0-20261213022205-2279a747a28d
+	github.com/trogonengine/text v0.1.0-alpha.6.0.20261215154057-15018c807606
+	github.com/trogonengine/ui/style v0.0.0-20261215154051-31ca177ec6d0
 	github.com/trogonengine/worlds v0.1.0-alpha.2
 )
 
@@ -41,6 +41,6 @@ replace (
 	github.com/go-webgpu/goffi v0.6.8 => github.com/trogonengine/goffi v0.6.9-0.20261214042732-b20c249ebb35
 	github.com/gogpu/gogpu v0.56.0 => github.com/trogonengine/platform v0.56.1-0.20261214043541-d0c41e9de3cd
 	github.com/gogpu/naga v0.22.8 => github.com/trogonengine/shader v0.22.9-0.20261214023147-7d50e350bfcd
-	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7 => github.com/trogonengine/ui v0.0.0-20261213023417-4880990b6629
+	github.com/gogpu/ui v0.1.56-0.20261211114805-680fdff770e7 => github.com/trogonengine/ui v0.0.0-20261215154051-31ca177ec6d0
 	github.com/gogpu/wgpu v0.35.6 => github.com/trogonengine/gpu v0.0.0-20261214042956-d54f58316b9b
 )
