@@ -46,7 +46,8 @@ type Config struct {
 	// UpdateReady optionally receives the version prepared for the next launch.
 	// The standalone command owns the update. Embedders can leave this nil.
 	UpdateReady    <-chan string
-	RestartIdle    time.Duration // zero keeps upgrades for the next normal launch
+	Settings       *Settings
+	ApplySettings  func(Settings) (Feeds, error)
 	PrepareRestart PrepareRestart
 	Resume         *Resume // restore view state alongside journal recovery
 	Live           <-chan LiveChange
@@ -56,7 +57,14 @@ type Config struct {
 // goroutine after runtime.LockOSThread.
 func Run(ctx context.Context, cfg Config) error {
 	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins, updateReady: cfg.UpdateReady}
-	e.restart, e.idle, e.resume, e.live = cfg.PrepareRestart, cfg.RestartIdle, cfg.Resume, cfg.Live
+	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
+	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
+	if e.prefs != nil {
+		if err := e.prefs.validate(); err != nil {
+			return err
+		}
+		e.setIdle()
+	}
 	if e.resume != nil {
 		e.recover = true
 	}
@@ -80,6 +88,7 @@ type studio struct {
 	quietSince            time.Time
 	resume                *Resume
 	liveState
+	preferences
 	updateReady        <-chan string
 	updateVersion      string
 	status             string
@@ -252,7 +261,7 @@ func (e *studio) Build(a *core.App) error {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
 			}
-			if e.design.on {
+			if e.design.on && !e.panelOpen {
 				x, y := e.pointerX, e.pointerY
 				post(func() { e.designInput(ev, x, y) })
 				moved = false
@@ -291,10 +300,12 @@ func (e *studio) Build(a *core.App) error {
 			post(func() { e.pointer(x, y) })
 		}
 		// Decide only after processing the entire frame, including its last input.
-		if e.restart != nil {
+		if e.restart != nil || e.prefs != nil {
 			hadInput := len(events) > 0
 			post(func() {
-				if e.tryRestart(time.Now(), hadInput) {
+				now := time.Now()
+				e.autoSave(now, hadInput)
+				if e.tryRestart(now, hadInput) {
 					a.RequestQuit()
 				}
 			})
@@ -354,6 +365,13 @@ func (e *studio) Shutdown(*core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if ctrl && key == platform.KeyComma || e.panelOpen && key == platform.KeyEscape {
+		e.toggleSettings()
+		return
+	}
+	if e.panelOpen {
+		return
+	}
 	if e.design.on {
 		e.designKey(key, ctrl)
 		return
@@ -481,16 +499,16 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case e.flat && (key == platform.KeyUp || key == platform.KeyDown || key == platform.KeyLeft || key == platform.KeyRight):
 		for axis, pair := range flatDirections {
 			if key == pair[0] {
-				err = e.move(axis, -gridStep)
+				err = e.move(axis, -e.stepSize())
 			}
 			if key == pair[1] {
-				err = e.move(axis, gridStep)
+				err = e.move(axis, e.stepSize())
 			}
 		}
 	case key == platform.KeyQ:
-		e.view.yaw -= .25
+		e.view.yaw -= .25 * float32(e.options().OrbitPercent) / 100
 	case key == platform.KeyE:
-		e.view.yaw += .25
+		e.view.yaw += .25 * float32(e.options().OrbitPercent) / 100
 	case key == platform.KeyMinus:
 		e.view.distance = min(100, e.view.distance*1.2)
 	case key == platform.KeyEqual:
@@ -498,11 +516,11 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	default:
 		for axis, pair := range directions {
 			if key == pair[0] {
-				err = e.move(axis, -gridStep)
+				err = e.move(axis, -e.stepSize())
 				break
 			}
 			if key == pair[1] {
-				err = e.move(axis, gridStep)
+				err = e.move(axis, e.stepSize())
 				break
 			}
 		}

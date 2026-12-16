@@ -159,7 +159,7 @@ func (e *studio) openDesigner() {
 	if d.editor == nil {
 		t := studioTheme()
 		w := designer.New(d.s.Editor, designer.Style{Look: screen.MaterialLook(t)}, nil)
-		w.Canvas().OnSave = func() { e.saveDesign() }
+		w.Canvas().OnSave = func() { e.save(); e.redraw() }
 		w.Watch(500 * time.Millisecond)
 		d.editor = newSurface(w, host{e: e}, t)
 	}
@@ -191,20 +191,16 @@ func (e *studio) playDesign() error {
 	return nil
 }
 
-// saveDesign writes the file and tries it in every language and at every
-// window shape.
-func (e *studio) saveDesign() {
+// checkDesign tries the saved file in every language and at every window shape.
+func (e *studio) checkDesign() {
 	d := &e.design
 	e.status = "Saved    /    " + d.s.Path()
-	if err := d.s.Save(); err != nil {
-		e.fail(err)
-	} else if all := d.s.Check(d.locales); len(all) > 0 {
+	if all := d.s.Check(d.locales); len(all) > 0 {
 		e.status = "Saved    /    " + all[0]
 		if len(all) > 1 {
 			e.status += fmt.Sprintf("    /    and %d more", len(all)-1)
 		}
 	}
-	e.redraw()
 }
 
 // designKey runs Studio's own keys and reports whether key is one.
@@ -212,6 +208,9 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 	d := &e.design
 	var err error
 	switch {
+	case ctrl && key == platform.KeyComma:
+		e.toggleSettings()
+		return true
 	case key == keyPlay, key == platform.KeyEscape && d.live != nil:
 		err = e.playDesign()
 	case key == keyCanvas && !ctrl && !d.shown().App.Window().TextInputFocused():
@@ -226,7 +225,7 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 		return false
 	case ctrl && key == platform.KeyS:
 		e.save()
-		e.saveDesign()
+		e.redraw()
 		return true
 	case ctrl && key == platform.KeyL:
 		if len(d.locales) == 0 {
@@ -259,6 +258,9 @@ func (e *studio) designInput(ev core.InputEvent, x, y float32) {
 }
 
 func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
+	if e.panelOpen || !e.design.on {
+		return
+	}
 	d := &e.design
 	s := d.shown()
 	d.edited = time.Now()
@@ -325,7 +327,7 @@ const journalAfter = 300 * time.Millisecond
 // and draws what has changed.
 func (e *studio) stepDesign(now time.Time) {
 	d := &e.design
-	if !d.on {
+	if !d.on || e.panelOpen {
 		return
 	}
 	if d.held != 0 && now.After(d.repeat) {

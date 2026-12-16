@@ -16,6 +16,7 @@ import (
 )
 
 const resumeArg = "--studio-handoff"
+const fallbackArg = "--studio-handoff-original"
 const failedToOpen = 75
 
 var errOpening = errors.New("could not reopen Studio session")
@@ -80,8 +81,8 @@ func (h *handoff) finish(shutdown error) error {
 		return errors.Join(lookup, send, err)
 	}
 	fmt.Fprintln(os.Stderr, "Recovering with the original Studio build:", errors.Join(send, err))
-	args := append([]string{resumeArg}, os.Args[1:]...)
-	cmd := exec.Command(self, append(args, "-auto-update=false")...)
+	args := append([]string{fallbackArg}, os.Args[1:]...)
+	cmd := exec.Command(self, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(h.data), os.Stdout, os.Stderr
 	return cmd.Run()
 }

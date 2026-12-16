@@ -7,9 +7,6 @@ import (
 	"uuid"
 )
 
-// gridStep is the snap interval of a drag, and the step of a key move.
-const gridStep = .25
-
 // A drag moves the picked marker across its horizontal plane, or in the
 // 2D view across the XY plane, snapped to the grid. Until release it
 // shows only in the hierarchy, inspector and viewport. Release commits
@@ -23,8 +20,12 @@ type drag struct {
 	to     vec // snapped local position
 }
 
-func snap(v float32) float32 {
-	return float32(math.Round(float64(v/gridStep))) * gridStep
+func (e *studio) snap(v float32) float32 {
+	if !e.options().GridSnap {
+		return v
+	}
+	step := e.stepSize()
+	return float32(math.Round(float64(v/step))) * step
 }
 
 // grab starts a drag of the selected marker from pt in the viewport.
@@ -58,10 +59,10 @@ func (e *studio) dragTo(pt, size image.Point) {
 	to := d.from.Add(at.Sub(d.anchor))
 	plane := ""
 	if e.flat {
-		to[0], to[1], to[2] = snap(to[0]), snap(to[1]), d.from[2]
+		to[0], to[1], to[2] = e.snap(to[0]), e.snap(to[1]), d.from[2]
 		plane = fmt.Sprintf("X %.2f   Y %.2f", to[0], to[1])
 	} else {
-		to[0], to[1], to[2] = snap(to[0]), d.from[1], snap(to[2])
+		to[0], to[1], to[2] = e.snap(to[0]), d.from[1], e.snap(to[2])
 		plane = fmt.Sprintf("X %.2f   Z %.2f", to[0], to[2])
 	}
 	if to == d.to {
@@ -77,7 +78,11 @@ func (e *studio) dragTo(pt, size image.Point) {
 			n.pose.Position = pose
 		}
 	}
-	e.status = fmt.Sprintf("Moving    /    %s    /    Snap %.2f m    /    Esc cancels", plane, gridStep)
+	note := "Free move"
+	if e.options().GridSnap {
+		note = fmt.Sprintf("Snap %.2f m", e.stepSize())
+	}
+	e.status = fmt.Sprintf("Moving    /    %s    /    %s    /    Esc cancels", plane, note)
 	e.redraw()
 }
 

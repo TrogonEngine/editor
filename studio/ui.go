@@ -106,6 +106,16 @@ func (e *studio) hover(pt image.Point) {
 // hit acts on a click. With ctrl, a hierarchy row or a marker joins or
 // leaves the selection instead of replacing it.
 func (e *studio) hit(pt, size image.Point, ctrl bool) {
+	if e.panelOpen {
+		for _, b := range e.buttons {
+			if pt.In(b.bounds) && b.do != nil {
+				b.do()
+				e.painted = image.Point{}
+				break
+			}
+		}
+		return
+	}
 	for _, b := range e.buttons {
 		if !pt.In(b.bounds) {
 			continue
@@ -167,6 +177,10 @@ func (e *studio) paintAt(size, out image.Point) {
 	e.buttons = e.buttons[:0]
 	e.labels.begin()
 	p := painter{e: e, dst: e.target(), size: size, out: out}
+	if e.panelOpen {
+		e.paintSettings(p)
+		return
+	}
 	view := e.viewRect(size)
 	if e.design.on || e.char.on || e.flat {
 		p.fill(image.Rectangle{Max: size}, theme.Edge)
@@ -203,9 +217,10 @@ func (e *studio) title() (name string, dirty bool) {
 	return filepath.Base(e.scene.Path), e.scene.Document.Dirty()
 }
 
-// unsaved reports edits in any open scene; Ctrl+S saves them all.
+// unsaved reports edits in any open view; Ctrl+S saves them all.
 func (e *studio) unsaved() bool {
-	return slices.ContainsFunc(e.open, func(s *project.Scene) bool { return s.Document.Dirty() })
+	return e.design.s != nil && e.design.s.Edited() || e.char.ed != nil && e.char.ed.Dirty() ||
+		slices.ContainsFunc(e.open, func(s *project.Scene) bool { return s.Document.Dirty() })
 }
 
 // views are the four ways to look at a project, with the key that toggles
@@ -278,6 +293,15 @@ func (e *studio) paintTop(p painter) {
 
 	name, dirty := e.title()
 	x, x1 := 50, group.Min.X-12
+	if e.apply != nil && e.play == nil && e.design.live == nil {
+		r := image.Rect(x1-32, mid-16, x1, mid+16)
+		if p.over(r) {
+			p.box(r, 6, theme.Raised, theme.Bevel)
+		}
+		p.icon("settings", x1-16, mid, 18, theme.Soft)
+		p.register(r, button{field: "settings", do: e.toggleSettings})
+		x1 = r.Min.X - 8
+	}
 	if n := len(e.open); n > 1 && !e.design.on && !e.char.on {
 		note := fmt.Sprintf("%d of %d", slices.Index(e.open, e.scene)+1, n)
 		nw := p.width(note, theme.Small, false)
@@ -399,6 +423,9 @@ func (e *studio) paintFoot(p painter) {
 		}
 	}
 	room := edge - x - 24
+	if !e.options().ShortcutHints {
+		return
+	}
 	for _, k := range e.hints() {
 		need := max(18, p.width(k[0], theme.Caption, false)+10) + 6 + p.width(k[1], theme.Small, false) + 16
 		if need > room {
@@ -595,7 +622,7 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 		frame(dock.Max.Y - ctlH - pad)
 		return
 	}
-	y = p.section(dock, y, "Position", fmt.Sprintf("Local, %.2f m steps", gridStep))
+	y = p.section(dock, y, "Position", fmt.Sprintf("Local, %.2f m steps", e.stepSize()))
 	for axis, c := range []uint32{theme.AxisX, theme.AxisY, theme.AxisZ} {
 		pair := [2]button{press(directions[axis][0], false), press(directions[axis][1], false)}
 		p.stepper(image.Rect(x0, y, x1, y+ctlH), "XYZ"[axis:axis+1], fmt.Sprintf("%.2f", n.local[axis]), c, &pair)

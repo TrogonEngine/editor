@@ -101,3 +101,70 @@ func TestOpenStaysInTheProject(t *testing.T) {
 		t.Error("want an error for a path outside the project")
 	}
 }
+
+func TestAutomaticSaveConflict(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.screen")
+	if err := os.WriteFile(path, []byte("Column {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(start(t), root, "a.screen", screen.Options{}, document.Recovery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set(t, s, 3)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("Row {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(start(t), root, "a.screen", screen.Options{}, document.Recovery{Replay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range 4 {
+		if i == 2 {
+			if err := s.Save(); !errors.Is(err, ErrChanged) {
+				t.Fatal("expected manual warning", err)
+			}
+		}
+		if err := s.SaveAutomatic(); !errors.Is(err, document.ErrExternal) {
+			t.Fatal(i, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != "Row {}\n" || !s.Dirty() {
+			t.Fatal(err, string(data))
+		}
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUntouchedScreenTemplate(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(start(t), root, "new.screen", screen.Options{}, document.Recovery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if s.Edited() {
+		t.Fatal("untouched template")
+	}
+	if err := s.FlushJournal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAutomatic(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "new.screen")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created untouched file", err)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "new.screen")); err != nil {
+		t.Fatal(err)
+	}
+}

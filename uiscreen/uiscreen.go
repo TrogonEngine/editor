@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/editor/document"
@@ -21,8 +22,9 @@ type Session struct {
 
 	root, name string
 	journal    *document.TextJournal
-	recorded   string // the text the journal has
-	warned     string // a change on the disk that Save has reported
+	recorded   string  // the text the journal has
+	template   string  // generated preview of an empty screen
+	warned     *string // a change on the disk that Save has reported
 }
 
 // ErrChanged means that somebody else has changed the file since it was
@@ -56,17 +58,31 @@ func Open(app *core.App, root, name string, o screen.Options, recovery document.
 		o.Files = os.DirFS(filepath.Dir(filepath.Join(root, name)))
 	}
 	ed := designer.NewEditor(filepath.Base(name), text, o)
-	ed.Saved(disk)
-	return &Session{Editor: ed, root: root, name: name, journal: j, recorded: text}, nil
+	base, err := j.BaseText()
+	if err != nil {
+		return nil, errors.Join(err, j.Document().Close())
+	}
+	ed.Saved(base)
+	s := &Session{Editor: ed, root: root, name: name, journal: j, recorded: text}
+	if strings.TrimSpace(text) == "" && !j.Document().Dirty() {
+		s.template = ed.Text()
+	}
+	return s, nil
 }
 
 // Path returns the project-relative path.
 func (s *Session) Path() string { return s.name }
 
+// Edited excludes the untouched template generated for a missing screen.
+// Previewing a project must never cause autosave to add a new screen.
+func (s *Session) Edited() bool {
+	return s.Dirty() && (s.template == "" || s.Text() != s.template || s.journal.Document().Dirty())
+}
+
 // Record writes the changes since the last call to the journal, as one step.
 // Call it when a change is complete, not for every move of a drag.
 func (s *Session) Record() error {
-	if s.Text() == s.recorded {
+	if s.Text() == s.recorded || s.template != "" && !s.Edited() {
 		return nil
 	}
 	if err := s.journal.Edit("Edit "+filepath.Base(s.name), s.Text()); err != nil {
@@ -77,44 +93,64 @@ func (s *Session) Record() error {
 }
 
 // Save writes the file. See [ErrChanged].
-func (s *Session) Save() error {
-	path := filepath.Join(s.root, s.name)
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+func (s *Session) Save() error { return s.save(true) }
+
+// SaveAutomatic never acknowledges a warning or uses a previous confirmation.
+func (s *Session) SaveAutomatic() error {
+	if !s.Edited() {
+		return nil
+	}
+	if err := s.Err(); err != nil {
 		return err
 	}
-	if disk := string(data); disk != s.SavedText() && disk != s.Text() && disk != s.warned {
-		s.warned = disk
-		return ErrChanged
+	return s.save(false)
+}
+
+func (s *Session) save(manual bool) error {
+	path := filepath.Join(s.root, s.name)
+	data, err := os.ReadFile(path)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return err
+	}
+	disk, text := string(data), s.Text()
+	if disk != s.SavedText() && disk != text {
+		if !manual {
+			return document.ErrExternal
+		}
+		if s.warned == nil || *s.warned != disk {
+			s.warned = &disk
+			return ErrChanged
+		}
+	}
+	if manual {
+		s.template = ""
 	}
 	if err := s.Record(); err != nil {
 		return err
 	}
-	text := s.Text()
-	if err := s.journal.Save(text, func() error { return publish(path, text) }); err != nil {
+	if err := s.journal.Save(text, func() error {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		return core.WriteFileAtomicChecked(path, []byte(text), func() error {
+			now, err := os.ReadFile(path)
+			if missing && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if missing || string(now) != disk {
+				return document.ErrExternal
+			}
+			return nil
+		})
+	}); err != nil {
 		return err
 	}
-	s.warned = ""
+	s.warned, s.template = nil, ""
 	s.Saved(text)
-	return nil
-}
-
-// publish writes beside the file and renames it into place.
-func publish(path, text string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp.*")
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(text)
-	if err = errors.Join(err, f.Chmod(0o644), f.Sync(), f.Close()); err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		return errors.Join(err, os.Remove(f.Name()))
-	}
 	return nil
 }
 

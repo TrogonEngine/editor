@@ -80,9 +80,6 @@ func (e *studio) characterKey(key platform.Key, ctrl bool) {
 		err = e.auditionKey(key)
 	case ctrl && key == platform.KeyS:
 		e.save()
-		if err = c.ed.Save(); err == nil && e.conflict == nil {
-			e.status = "Saved    /    " + c.ed.Path()
-		}
 	case ctrl && key == platform.KeyZ:
 		err, e.status = c.ed.Undo(), "Undo    /    "+c.ed.Path()
 		c.problem = ""

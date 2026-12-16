@@ -114,7 +114,7 @@ func snappedPlay(t *testing.T, exit string) {
 	for _, p := range []vec{{1.4, 0, .2}, {2.6, 0, -.7}, {1.9, 0, .4}, {2.1, 0, .6}} {
 		s.dragTo(screenOf(&s.view, r, p), size)
 		at := s.current().local
-		if at[0] != snap(at[0]) || at[2] != snap(at[2]) || at == (vec{1, 0, 0}) {
+		if at[0] != s.snap(at[0]) || at[2] != s.snap(at[2]) || at == (vec{1, 0, 0}) {
 			t.Fatal("drag not snapped", p, at)
 		}
 		if !bytes.Equal(snapshot(s), picked) || doc.Revision() != revision {

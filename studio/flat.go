@@ -172,7 +172,7 @@ func (e *studio) addPiece(role map2d.Role) (uuid.UUID, error) {
 		}
 		occupied[mgl32.Vec2{n.pose.Position[0], n.pose.Position[1]}] = true
 	}
-	p := vec{snap(e.view.focus[0]), snap(e.view.focus[1]), 0}
+	p := vec{e.snap(e.view.focus[0]), e.snap(e.view.focus[1]), 0}
 	for occupied[mgl32.Vec2{p[0], p[1]}] {
 		p[0]++
 	}
@@ -268,12 +268,12 @@ func (r fieldRow) value() string {
 }
 
 // step is a row's -/+ increment: the grid for lengths.
-func step(f inspector.Field) float64 {
+func (e *studio) step(f inspector.Field) float64 {
 	switch {
 	case f.Schema.Kind == core.KindInt || f.Schema.Kind == core.KindUint:
 		return 1
 	case f.Schema.Unit == "m":
-		return gridStep
+		return float64(e.stepSize())
 	}
 	return .05
 }
@@ -300,7 +300,7 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 	case f.Schema.Kind == core.KindBool:
 		v, err = f.Replace(old, fmt.Sprint(dir > 0))
 	default:
-		v, err = f.Offset(old, float64(dir)*step(f))
+		v, err = f.Offset(old, float64(dir)*e.step(f))
 	}
 	if err != nil || v == old {
 		return err

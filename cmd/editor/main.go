@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"runtime"
 	"runtime/debug"
-	"sync"
 	"time"
 
 	"github.com/trogonengine/editor/internal/studioupdate"
@@ -38,7 +37,16 @@ func run() error {
 		version = info.Main.Version
 		installed = info.Main.Sum != ""
 	}
-	auto := flag.Bool("auto-update", installed, "prepare Studio releases in the background and use them on next launch")
+	path, pathErr := studio.SettingsPath()
+	prefs, readErr := studio.ReadSettings(path)
+	if err := errors.Join(pathErr, readErr); err != nil {
+		fmt.Fprintln(os.Stderr, "Studio settings:", err)
+	}
+	fallback := len(os.Args) > 1 && os.Args[1] == fallbackArg
+	if fallback {
+		os.Args[1] = resumeArg
+		installed = false
+	}
 	check := flag.Bool("check-update", false, "check for a newer Studio release and exit")
 	update := flag.Bool("update", false, "prepare the latest compatible Studio release and exit")
 	showVersion := flag.Bool("version", false, "print the Studio version and exit")
@@ -46,9 +54,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cfg := studio.Config{Resume: resume}
-	hot := flag.Bool("live-reload", true, "reload Studio themes and scripted extensions while open")
-	flag.DurationVar(&cfg.RestartIdle, "update-idle", time.Minute, "switch to a prepared Studio build after this much idle time (0 waits for next launch)")
+	cfg := studio.Config{Resume: resume, Settings: &prefs}
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
 	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "screen file relative to project, such as ui/settings.screen, created when saved; empty for none")
@@ -59,7 +65,7 @@ func run() error {
 		return fmt.Errorf("choose -check-update or -update")
 	}
 	cache, cacheErr := studioupdate.Cache()
-	if *auto && cacheErr == nil && resume == nil {
+	if installed && prefs.AutoUpdate && cacheErr == nil && resume == nil {
 		// Forward every argument, including the project and recovery flags.
 		// Only a failure to start is safe to retry in the original editor.
 		path, err := studioupdate.Ready(cache, version)
@@ -88,26 +94,16 @@ func run() error {
 		}
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	var workers sync.WaitGroup
-	var live chan studio.LiveChange
-	if *hot {
-		live = make(chan studio.LiveChange, 2)
-		cfg.Live = live
-		workers.Go(func() { watch(ctx, cfg.Project, live, time.Second) })
-	}
+	bg := services{path: path, project: cfg.Project, cache: cache, version: version, installed: installed && cacheErr == nil}
+	feeds := bg.configure(prefs)
+	cfg.UpdateReady, cfg.Live, cfg.ApplySettings = feeds.Ready, feeds.Live, bg.save
 	h := handoff{cache: cache, current: version}
-	if *auto && cacheErr == nil && semver.IsValid(version) {
-		ready := make(chan string, 1)
-		cfg.UpdateReady = ready
-		workers.Go(func() { updates(ctx, cache, version, ready, live) })
-		if cfg.RestartIdle > 0 {
-			cfg.PrepareRestart = h.prepare
-		}
+	if bg.installed {
+		cfg.PrepareRestart = h.prepare
 	}
 	err = studio.Run(context.Background(), cfg)
-	cancel()
-	workers.Wait()
+	bg.stop()
+	bg.workers.Wait()
 	if err != nil && resume != nil && !resume.Opened {
 		err = errors.Join(errOpening, err)
 	}

@@ -1,8 +1,7 @@
 package character
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -236,21 +235,19 @@ func (e *Editor) Save() error {
 	if err != nil {
 		return err
 	}
-	return e.journal.Save(data, func() error { return e.publish(data) })
-}
-
-func (e *Editor) publish(data []byte) error {
-	path := filepath.Join(e.root, e.name)
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp."+hex.EncodeToString(b[:]))
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return errors.Join(err, os.Remove(tmp))
-	}
-	return nil
+	return e.journal.Save(data, func() error {
+		path := filepath.Join(e.root, e.name)
+		return core.WriteFileAtomicChecked(path, data, func() error {
+			disk, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(disk, e.journal.Base()) && !bytes.Equal(disk, data) {
+				return document.ErrExternal
+			}
+			return nil
+		})
+	})
 }
 
 // Close closes the journal. Unsaved edits stay in it for recovery.

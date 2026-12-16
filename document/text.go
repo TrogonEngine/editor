@@ -36,8 +36,18 @@ func (t *TextJournal) Text() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return unwrapText(data)
+}
+
+// BaseText is the last saved screen, even when recovery found a newer
+// version on disk. It is the reference for detecting an external edit.
+func (t *TextJournal) BaseText() (string, error) {
+	return unwrapText(t.Base())
+}
+
+func unwrapText(data []byte) (string, error) {
 	var r textRecord
-	err = json.Unmarshal(data, &r)
+	err := json.Unmarshal(data, &r)
 	return r.Text, err
 }
 
