@@ -303,6 +303,7 @@ func TestGraphHandEditsSurviveRerun(t *testing.T) {
 	records, _, _ := doc.JournalStatus()
 	selectKey(t, s, kept.Key)
 	s.execute(platform.KeyRight, false)
+	const gridStep = .25
 	keptAt := vec(kept.Position).Add(vec{gridStep, 0, 0})
 	if n := at(kept.Key); n.kind != handEdited || n.local != keptAt || !doc.Dirty() {
 		t.Fatal("hand edit", n, s.status)

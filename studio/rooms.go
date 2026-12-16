@@ -39,9 +39,8 @@ func (e *studio) docs() []*document.Document {
 	return docs
 }
 
-// openRooms opens the scenes of -scene. With -recover, it reopens those of
-// the last session instead, with its scene in front and its selections,
-// and asks for a choice where a scene changed on disk under unsaved edits.
+// Automatic restore respects an explicitly different scene list. Only
+// -recover and an update handoff can override it with the saved list.
 func (e *studio) openRooms(a *core.App) error {
 	root, err := filepath.Abs(e.root)
 	if err != nil {
@@ -51,13 +50,15 @@ func (e *studio) openRooms(a *core.App) error {
 	names := strings.Split(e.path, ",")
 	state := project.Session{SchemaVersion: 1, Open: names, Active: names[0]}
 	restored := false
-	if e.recover {
+	if e.recover || e.prefs != nil && e.prefs.RestoreSession {
 		s, err := project.ReadSession(e.root, e.key())
-		if err == nil {
+		if err == nil && (e.recover || strings.Join(s.Open, ",") == e.path) {
 			state, restored = s, true
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		// A first-time edit can have a journal even without session metadata.
+		e.recover = true
 	}
 	e.open, err = project.OpenSession(a, e.root, state, document.Recovery{Replay: e.recover})
 	if err != nil {
@@ -131,20 +132,53 @@ func (e *studio) navigate(redo bool) (uuid.UUID, error) {
 	return e.current().id, nil
 }
 
-// save writes every dirty scene at once, or asks for the choices a
-// conflict with the disk needs. Nothing is written until all are made.
+// save asks for explicit choices when scene edits conflict.
 func (e *studio) save() {
-	err := document.SaveResolved(e.docs(), e.decisions)
+	err := e.saveAll(false)
 	if c, ok := errors.AsType[*document.Conflict](err); ok {
+		e.design.on, e.char.on = false, false
 		e.ask(c)
 		return
 	}
 	if err != nil {
 		e.fail(err)
-		return
+	}
+}
+
+// saveAll includes inactive views. Only an explicit save can confirm a disk
+// conflict or write a separate look draft.
+func (e *studio) saveAll(automatic bool) error {
+	if err := document.SaveResolved(e.docs(), e.decisions); err != nil {
+		return err
 	}
 	e.conflict, e.decisions = nil, nil
+	if c := e.char.ed; c != nil && c.Dirty() {
+		if err := c.Save(); err != nil {
+			return fmt.Errorf("%s: %w", c.Path(), err)
+		}
+	}
+	if s := e.design.s; s != nil && (s.Edited() || !automatic && e.design.on) {
+		save := s.SaveAutomatic
+		if !automatic {
+			if err := s.WriteLook(); err != nil {
+				return err
+			}
+			save = s.Save
+		}
+		if err := save(); err != nil {
+			return fmt.Errorf("%s: %w", s.Path(), err)
+		}
+	}
+	if e.unsaved() {
+		return errors.New("finish the open draft before saving")
+	}
 	e.status = "Saved    /    " + e.path
+	if !automatic && e.design.on {
+		e.checkDesign()
+	} else if e.char.on {
+		e.status = "Saved    /    " + e.char.ed.Path()
+	}
+	return nil
 }
 
 func (e *studio) ask(c *document.Conflict) {
@@ -217,14 +251,13 @@ func (e *studio) choose(key platform.Key, ctrl bool) {
 }
 
 // checkpoint records the open scenes, the one in front and the selections
-// for -recover. Journals are written per edit before this runs. An
-// untouched launch leaves an older session in place. Play records
+// for -recover. Journals are written per edit before this runs. Play records
 // nothing: its selection and changes belong to the running copy.
 func (e *studio) checkpoint() error {
 	if e.play != nil {
 		return nil
 	}
-	dirty := e.checkpointed
+	dirty := e.checkpointed || e.prefs != nil && e.prefs.RestoreSession
 	for _, s := range e.open {
 		dirty = dirty || s.Document.Dirty()
 	}

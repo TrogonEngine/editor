@@ -72,8 +72,8 @@ func readLive(root *os.Root) ([]byte, error) {
 	return b, err
 }
 
-func updates(ctx context.Context, cache, current string, ready chan<- string, live chan<- studio.LiveChange) {
-	timer := time.NewTicker(time.Hour)
+func updates(ctx context.Context, cache, current string, ready chan<- string, live chan<- studio.LiveChange, interval time.Duration) {
+	timer := time.NewTicker(interval)
 	defer timer.Stop()
 	for {
 		tag, err := prepare(ctx, cache, current, true)

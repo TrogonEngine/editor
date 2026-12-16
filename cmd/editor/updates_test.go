@@ -50,3 +50,38 @@ func TestWatchStudioSettings(t *testing.T) {
 		t.Fatal("watcher did not stop")
 	}
 }
+
+func TestServicesApplyOnlySavedPreferences(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	s := services{path: path, project: dir}
+	opts := studio.DefaultSettings()
+	opts.AutoUpdate = false
+	first := s.configure(opts)
+	defer func() { s.stop(); s.workers.Wait() }()
+	if first.Live == nil || first.Ready != nil {
+		t.Fatal("unexpected services")
+	}
+	opts.CheckMinutes = 120
+	second, err := s.save(opts)
+	if err != nil || first.Live == second.Live {
+		t.Fatal("timer did not replace channels", err)
+	}
+	opts.MoveCM = 5
+	third, err := s.save(opts)
+	if err != nil || third != second {
+		t.Fatal("unrelated edit restarted services", err)
+	}
+	opts.LiveReload = false
+	s.path = dir
+	if feeds, err := s.save(opts); err == nil || feeds != third || s.feeds != third {
+		t.Fatal("failed write changed active services")
+	}
+	s.path = path
+	if feeds, err := s.save(opts); err != nil || feeds != (studio.Feeds{}) {
+		t.Fatal("services still active", err)
+	}
+	if saved, err := studio.ReadSettings(path); err != nil || saved != opts {
+		t.Fatal(saved, err)
+	}
+}

@@ -83,7 +83,7 @@ func (e *studio) restore(r *Resume) {
 // Do not switch while a running copy, gesture or merge owns input. A look
 // draft is a separate file outside the screen's normal recovery journal.
 func (e *studio) busy() bool {
-	if e.play != nil || e.char.aud != nil || e.design.live != nil || e.drag != nil ||
+	if e.panelOpen || e.play != nil || e.char.aud != nil || e.design.live != nil || e.drag != nil ||
 		e.design.button || e.design.held != 0 || e.ctrl || e.conflict != nil || len(e.decisions) > 0 || e.err != nil {
 		return true
 	}
@@ -105,12 +105,19 @@ func (e *studio) tryRestart(now time.Time, input bool) bool {
 	if now.Sub(e.quietSince) < e.idle {
 		return false
 	}
-	state, err := e.snapshot()
+	var state Resume
+	err := e.saveAll(true)
+	if err == nil {
+		state, err = e.snapshot()
+	}
 	if err == nil {
 		err = e.restart(e.updateVersion, state)
+		// A bad build must never trigger a launch loop.
+		e.restart = nil
+	} else {
+		// Give the user a fresh idle interval to resolve a save error.
+		e.quietSince = now
 	}
-	// Avoid an automatic restart loop on an unwritable project or bad build.
-	e.restart = nil
 	if err != nil {
 		e.fail(fmt.Errorf("Studio update deferred: %w", err))
 		e.painted = image.Point{}

@@ -91,7 +91,7 @@ func TestHandoffReplaysEdits(t *testing.T) {
 	s := openForUpdate(t, root, &state)
 	if !state.Opened || s.scene.Path != "scenes/platform.scene" || len(s.open) != 2 ||
 		!s.design.on || !s.flat || s.view.yaw != 1.25 || s.view.distance != 11 || s.view.focus != (vec{5, 4, 1}) ||
-		!slices.Equal(s.selection(), wanted) || !s.marked(second) || s.design.s.Text() != text || !s.design.s.Dirty() {
+		!slices.Equal(s.selection(), wanted) || !s.marked(second) || s.design.s.Text() != text || s.design.s.Dirty() || s.unsaved() {
 		t.Fatal("session lost state", s.status, s.scene.Path, s.selection(), wanted, s.design.s.Dirty())
 	}
 	s.design.on = false
@@ -106,8 +106,8 @@ func TestHandoffReplaysEdits(t *testing.T) {
 	for _, name := range []string{"scenes/marker.scene", "scenes/platform.scene", "screens/hud.screen"} {
 		got, err := os.ReadFile(filepath.Join(root, name))
 		want, _ := os.ReadFile(filepath.Join("../examples/minimal", name))
-		if err != nil || !bytes.Equal(got, want) {
-			t.Fatal("wrote project file", name, err)
+		if err != nil || bytes.Equal(got, want) || strings.HasSuffix(name, ".screen") && string(got) != text {
+			t.Fatal("did not save project file", name, err)
 		}
 	}
 }

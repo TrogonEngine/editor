@@ -15,25 +15,38 @@ editor -project /path/to/project -scene scenes/marker.scene
 
 The executable goes into `GOBIN`, normally `$(go env GOPATH)/bin`. Keep Go on your PATH. From the repository root you can run `editor` without arguments to open the minimal project.
 
-On launch and every hour while open, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
+By default, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background at launch and every hour. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
 
 Studio builds the published tag using the Go module proxy and checksum database. It verifies the executable and stages it under `Trogon/Studio` in your user cache.
 
 - **Live changes** apply in the same window when only [the Studio theme and scripted extensions](studio/live.json) and release metadata change. Project assets already reload as you edit them.
-- **Compiled changes** switch to a new process after one minute without input. The status bar announces the pending update. Studio waits through Play, auditions, drags, unresolved conflicts and unsaved look drafts. It flushes recovery journals and records your session before handing over the project. The new window restores open scenes, selections, camera and active view. Unsaved edits remain unsaved.
+- **Compiled changes** switch to a new process after one minute without input. The status bar announces the pending update. Studio waits through Play, auditions, drags, unresolved conflicts and unsaved look drafts. Before restarting, Studio saves edited scenes, the screen and the character preset, flushes the journals and records the session. The new window restores your open scenes, selections, camera and active view.
 
-If a checkpoint fails, the current editor stays open. If the new build cannot open the session, Studio tries the original build once with automatic updates off. Closing the window during a build cancels it.
+If saving, recording the session or starting the update fails, the current editor stays open. If the new build cannot open the session, Studio tries the original build once with automatic updates off. Closing the window during a build cancels it.
 
 | Command | Result |
 | --- | --- |
 | `editor -version` | Show which build would start, including an update ready to use. |
 | `editor -check-update` | Check published releases without installing anything. |
 | `editor -update` | Prepare an update now and exit. |
-| `editor -update-idle=0` | Defer compiled changes until the next time you open Studio. |
-| `editor -live-reload=false` | Ignore the project override and use full updates for all releases. |
-| `editor -auto-update=false` | Run the original installation without checking for or loading updates. |
 
-A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it. If you need to return to the original installation, start with `-auto-update=false`. Your project and its recovery journals stay in place.
+A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it.
+
+## Settings
+
+Click the gear next to the view switch or press **Ctrl+,**. Changes take effect immediately and persist for your user across projects. Press **Esc** or click **Done** to return to the editor. **Reset all settings** restores the defaults on all three pages.
+
+| Page | Defaults | What you can change |
+| --- | --- | --- |
+| **Saving & recovery** | Autosave every 5 minutes and restore the last session | Turn either off or set the save interval from 15 seconds to 30 minutes. |
+| **Studio updates** | Check hourly, restart after 1 idle minute and reload live changes | Set checks from 15 minutes to 24 hours and idle time from 15 seconds to 30 minutes. Each feature has its own switch. |
+| **Editing** | Snap to a 25 cm grid, orbit at 100% and show shortcut hints | Toggle snapping and hints. Set the move step from 1 to 100 cm and orbit speed from 25% to 200%. |
+
+**Ctrl+S** saves edits across all open views. Autosave starts its timer with the first unsaved change and waits for a pause in input. It skips Play, auditions, gestures, open settings, unresolved conflicts and unfinished look drafts. Use Ctrl+S to save a look draft. If a screen or preset changes on disk, Studio keeps your edits open and leaves the other version alone. Only a second manual save can confirm replacing a changed screen.
+
+**Studio always saves before an automatic restart**, even with autosave off. Turn off **Restart when idle** to keep working until the next launch. Turn off **Automatic updates** to stop background checks and launch the original installation without loading staged builds. Turn off **Live reload** to ignore project theme and tool overrides and use full updates for releases.
+
+These switches and timers are available only in Settings. Studio stores them in `Trogon/Studio/settings.json` under the operating system's user configuration directory. If a change cannot be saved, the previous preferences stay active.
 
 ### Try live reload
 
@@ -88,12 +101,13 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | --- | --- |
 | Click, Tab | Select a marker |
 | Ctrl+click | Add a marker to the selection, or remove it |
-| Drag | Move on a 0.25 m grid. Release is one undo step and Esc cancels. |
+| Drag | Move freely or snap to the configured grid. Release is one undo step and Esc cancels. |
 | Arrows, Page Up/Down | Move by one step |
 | Q/E, +/− | Orbit and zoom |
 | Ctrl+N | Add a marker |
 | Ctrl+Z, Ctrl+Y | Undo and redo, across scenes |
-| Ctrl+S | Save all |
+| Ctrl+S | Save all open scenes, screens and character edits |
+| Ctrl+, | Open Settings |
 | Ctrl+Tab | Switch scenes |
 | F5 | Play or stop |
 | V, U, C | 2D, screen and character views |
@@ -104,7 +118,7 @@ F5 plays a copy of the scene. Moves during Play change only the copy, and Ctrl c
 
 ## Recover
 
-After a crash, `-recover` reopens the same scenes, selections and undo history. When a scene also changed on disk, each field in conflict waits for 1 (keep mine) or 2 (keep disk) before you can save.
+By default, reopening the same scene list restores the active scene, selections and journaled edits. An explicit change to `-scene` takes precedence. Use `-recover` to request the saved session even if automatic restore is off. When a scene also changed on disk, each field in conflict waits for 1 (keep mine) or 2 (keep disk) before you can save.
 
 ## Models from Blender
 
