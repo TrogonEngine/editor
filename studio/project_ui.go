@@ -116,7 +116,7 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 	d, c := e.draft, row.control
 	r := image.Rect(edge-268, cy-18, edge, cy+18)
 	end := p.text(image.Rect(left, cy-23, r.Min.X-12, cy), row.label, theme.Body, theme.Bright, true)
-	if d.values.Studio[row.id] != nil {
+	if d.values.Studio[row.id] != nil || c.overridden {
 		b := image.Rect(end+8, cy-25, end+36, cy+1)
 		if p.over(b) {
 			p.box(b, 4, theme.Raised, theme.Raised)
@@ -162,6 +162,10 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 		fg = theme.Soft
 	}
 	mid := image.Rect(r.Min.X+32, r.Min.Y, edge-32, r.Max.Y)
+	if row.disabled {
+		p.put(r, value, theme.Small, theme.Quiet, true, alignMid)
+		return
+	}
 	if len(c.choices) > 1 {
 		if p.over(mid) {
 			p.box(mid.Inset(2), 4, theme.Raised, theme.Raised)
@@ -201,6 +205,9 @@ func (e *studio) projectFooter(p painter, x, left, edge, bottom int) {
 	}
 	if message == "" {
 		message = d.target() + "   /   " + project.SettingsFile
+		if missing := d.absentModules(d.values.Modules, d.values.Platforms[d.platform]); len(missing) > 0 {
+			message = d.target() + " · Unavailable modules: " + strings.Join(missing, ", ")
+		}
 	}
 	p.paragraph(left, edge-208, bottom-52, message, fg, 2)
 	p.button(rect(edge-194, 90), action{label: "Cancel"}, button{field: "project/cancel", do: e.toggleSettings})

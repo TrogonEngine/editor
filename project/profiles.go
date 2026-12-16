@@ -10,11 +10,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/trogonengine/editor/project/module"
 )
 
 // Profile captures the working setup. Project identity stays shared, and
 // neither the catalog nor personal Studio preferences can be nested here.
 type Profile struct {
+	Modules   module.Values              `json:"modules,omitempty"`
 	GameScene string                     `json:"game_scene,omitempty"`
 	Window    Window                     `json:"window"`
 	Rendering Rendering                  `json:"rendering"`
@@ -59,7 +62,7 @@ func CheckProfileName(name string) error {
 // Snapshot returns an independent copy, including the screen option, scene
 // list and JSON values backing Studio overrides.
 func (s Settings) Snapshot() Profile {
-	p := Profile{GameScene: s.GameScene, Window: s.Window, Rendering: s.Rendering, Startup: s.Startup, Preview: s.Preview, Studio: maps.Clone(s.Studio)}
+	p := Profile{Modules: s.Modules.Clone(), GameScene: s.GameScene, Window: s.Window, Rendering: s.Rendering, Startup: s.Startup, Preview: s.Preview, Studio: maps.Clone(s.Studio)}
 	p.Startup.Scenes = slices.Clone(p.Startup.Scenes)
 	if p.Startup.Screen != nil {
 		v := *p.Startup.Screen
@@ -73,11 +76,12 @@ func (s Settings) Snapshot() Profile {
 
 // WithProfile overlays one snapshot without changing the project identity.
 func (s Settings) WithProfile(p Profile) Settings {
+	s.Modules = p.Modules
 	s.GameScene, s.Window, s.Rendering = p.GameScene, p.Window, p.Rendering
 	s.Startup, s.Preview, s.Studio = p.Startup, p.Preview, p.Studio
 	s.Profiles = maps.Clone(s.Profiles)
 	copy := s.Snapshot()
-	s.Startup, s.Studio = copy.Startup, copy.Studio
+	s.Startup, s.Studio, s.Modules = copy.Startup, copy.Studio, copy.Modules
 	return s
 }
 
@@ -109,6 +113,7 @@ func ReadProfile(dir, name string) (*FileSettings, error) {
 	}
 	f.profile, f.base = name, f.Values.Snapshot()
 	f.Values = f.Values.WithProfile(p)
+	f.Values.baseModules, f.Values.profileName = f.base.Modules, name
 	delete(f.Values.Profiles, name)
 	return f, nil
 }

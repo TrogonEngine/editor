@@ -13,7 +13,13 @@ import (
 )
 
 func (e *studio) toggleSettings() {
-	if e.apply == nil || e.play != nil || e.design.live != nil || e.drag != nil || e.design.button {
+	if e.apply != nil || e.draft != nil {
+		e.togglePanel()
+	}
+}
+
+func (e *studio) togglePanel() {
+	if e.play != nil || e.design.live != nil || e.drag != nil || e.design.button {
 		return
 	}
 	if e.draft != nil {
@@ -132,10 +138,20 @@ func (e *studio) paintSettings(p painter) {
 	}
 	p.icon(icon, x+31, y+mid, 20, theme.Jade)
 	p.text(image.Rect(x+52, y, split-8, y+2*mid), heading, 17, theme.Bright, true)
+	firstModule := slices.IndexFunc(pages, isModule)
 	for i, page := range pages {
+		if firstModule >= 0 && i > firstModule {
+			break
+		}
+		if i == firstModule {
+			page.title, page.icon = "Modules", "settings"
+		}
 		top, h := y+70+i*40, 36
 		if e.draft != nil {
 			h = 29
+			if firstModule >= 0 {
+				h = 26
+			}
 			top = y + 62 + i*h
 			if i >= 4 {
 				top += 20
@@ -149,7 +165,7 @@ func (e *studio) paintSettings(p painter) {
 			}
 		}
 		r := image.Rect(x+12, top, split-12, top+h)
-		on := e.page == i && e.query == "" && (e.draft == nil || e.draft.mode == "")
+		on := (e.page == i || i == firstModule && e.page >= i) && e.query == "" && (e.draft == nil || e.draft.mode == "")
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
 			p.box(r, 6, theme.Selected, theme.Selected)
@@ -175,6 +191,9 @@ func (e *studio) paintSettings(p painter) {
 	}
 	page := pages[e.page]
 	title, rows := page.title, page.rows
+	if isModule(page) {
+		title = "Module settings"
+	}
 	if e.query != "" || e.picking() {
 		var matches []setting
 		if e.picking() {
@@ -248,8 +267,15 @@ func (e *studio) paintSettings(p painter) {
 		p.button(image.Rect(edge-92, y+75, edge, y+103), action{label: "Back"}, button{field: "project/back", do: e.closePicker})
 	} else if e.query != "" {
 		notice = "Choose a section or press Esc to clear the search."
+		if e.draft != nil && e.draft.platform != "" {
+			notice = "Module target · " + targetLabel(e.draft.platform)
+		}
 	} else {
-		if e.draft != nil {
+		if isModule(page) {
+			e.moduleBar(p, pages, left, y+75)
+			notice = ""
+			p.text(image.Rect(left+370, y+70, edge-130, y+108), rows[0].control.activation, theme.Caption, theme.Quiet, false)
+		} else if e.draft != nil {
 			switch page.icon {
 			case "flag":
 				notice = "Shared project information. Apply to save your changes."

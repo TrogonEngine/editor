@@ -18,6 +18,7 @@ import (
 
 	"github.com/trogonengine/assets/bake/vfs"
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/editor/project/module"
 )
 
 const SettingsFile = "trogon.project.json"
@@ -25,6 +26,10 @@ const SettingsFile = "trogon.project.json"
 // Settings are shared with the project. Studio interprets only an allowlist
 // of editor overrides. A game can use the player defaults via project/launch.
 type Settings struct {
+	Modules       module.Values            `json:"modules,omitempty"`
+	Platforms     map[string]module.Values `json:"platforms,omitempty"`
+	baseModules   module.Values
+	profileName   string
 	SchemaVersion int                        `json:"schema_version"`
 	Name          string                     `json:"name,omitempty"`
 	Company       string                     `json:"company,omitempty"`
@@ -138,10 +143,16 @@ func ReadSettings(dir string) (*FileSettings, error) {
 	return &FileSettings{root: root, original: data, Values: s}, nil
 }
 
+var targetOS = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
 var appID = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)+$`)
 
 // Validate checks runtime bounds without requiring source files on disk.
 func (s Settings) Validate() error {
+	for name := range s.Platforms {
+		if !targetOS.MatchString(name) {
+			return fmt.Errorf("invalid platform name %q", name)
+		}
+	}
 	if s.SchemaVersion != 1 {
 		return errors.New("expected schema_version 1")
 	}

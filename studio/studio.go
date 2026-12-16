@@ -26,6 +26,7 @@ import (
 	"github.com/trogonengine/editor/extension"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/module"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/wgpu"
@@ -42,7 +43,7 @@ type Config struct {
 	Recover   bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
-	// Extensions.
+	// Extensions. Use extension.Settings to add project settings pages.
 	Plugins []core.Plugin
 	// UpdateReady optionally receives the version prepared for the next launch.
 	// The standalone command owns the update. Embedders can leave this nil.
@@ -122,6 +123,7 @@ type studio struct {
 	fieldTop           int    // first row of the 2D inspector's page
 	ticks              int    // simulation ticks since the last preview step
 	commands           *extension.Registry
+	modules            []module.Page
 	library            *library // the project's assets; nil in tests
 	plugins            []core.Plugin
 	log                *slog.Logger
@@ -234,6 +236,7 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	e.commands = extension.Commands(a)
+	e.modules = extension.Settings(a).List()
 	if err := e.view.init(a); err != nil {
 		return err
 	}
@@ -263,6 +266,9 @@ func (e *studio) Init(a *core.App) error {
 }
 
 func (e *studio) Build(a *core.App) error {
+	if err := registerRenderer(a); err != nil {
+		return err
+	}
 	if err := a.AddSystem(core.Update, core.System{Name: "editor.inputs", Run: func(*core.SystemCtx) {
 		events, ticks := e.events, e.ticks
 		e.events, e.ticks = e.events[:0], 0

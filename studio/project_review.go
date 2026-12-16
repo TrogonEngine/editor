@@ -71,6 +71,9 @@ func (e *studio) projectChanges() []projectChange {
 		target = &after
 	}
 	for i, section := range target.sections(e) {
+		if isModule(section) {
+			continue
+		}
 		for j, row := range section.rows {
 			old, cur := original[i].rows[j].control, row.control
 			from, to := old.display(), cur.display()
@@ -79,6 +82,7 @@ func (e *studio) projectChanges() []projectChange {
 			}
 		}
 	}
+	changes = append(changes, d.moduleChanges(before.values, after.values)...)
 	if d.mode == "compare" {
 		return changes
 	}

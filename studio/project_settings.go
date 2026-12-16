@@ -14,6 +14,7 @@ import (
 
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/module"
 	"github.com/trogonengine/editor/uiscreen"
 )
 
@@ -68,7 +69,9 @@ func (e *studio) configureProject(s project.Settings) error {
 }
 
 type projectDraft struct {
-	profile string
+	modules  []module.Page
+	platform string
+	profile  string
 	profilePanel
 	file      *project.FileSettings
 	values    project.Settings
@@ -88,14 +91,14 @@ func (e *studio) openProjectPanel() {
 		return
 	}
 	if !e.panelOpen {
-		e.toggleSettings()
+		e.togglePanel()
 	}
 	if !e.panelOpen {
 		return
 	}
 	e.page, e.resultPage, e.query, e.searching = 0, 0, "", false
 	e.painted = image.Point{}
-	d := &projectDraft{values: project.DefaultSettings(), profile: e.profileName}
+	d := &projectDraft{values: project.DefaultSettings(), profile: e.profileName, modules: e.modules}
 	e.draft = d
 	if e.shared != nil {
 		d.profile = e.shared.ProfileName()
@@ -108,11 +111,15 @@ func (d *projectDraft) reload(root string) {
 	if err == nil {
 		_, err = resolveStudio(DefaultSettings(), f.Values)
 	}
+	if err == nil {
+		err = f.Values.CheckModules(d.modules)
+	}
 	if err != nil {
 		d.failed, d.message = true, "Cannot load settings. "+err.Error()
 		return
 	}
 	d.file, d.values = f, f.Values
+	d.values.CloneModules()
 	d.values.Studio = maps.Clone(f.Values.Studio)
 	d.values.Profiles = maps.Clone(f.Values.Profiles)
 	d.profilePanel = profilePanel{}
@@ -152,6 +159,9 @@ func (e *studio) applyProject() {
 		err = errors.New("unknown screen locale")
 	}
 	if err == nil {
+		err = s.CheckModules(d.modules)
+	}
+	if err == nil {
 		err = d.file.Save(s)
 	}
 	if err != nil {
@@ -187,12 +197,14 @@ func (e *studio) applyProject() {
 // A project control writes into the draft. Arrow buttons move through
 // choices, while a text input points directly to its draft field.
 type projectControl struct {
-	text    *string
-	number  *int
-	choices []string
-	index   int
-	set     func(int)
-	reset   func()
+	overridden bool
+	activation string
+	text       *string
+	number     *int
+	choices    []string
+	index      int
+	set        func(int)
+	reset      func()
 }
 
 func projectText(id, label, help string, field *string) setting {
@@ -369,5 +381,5 @@ func (d *projectDraft) sections(e *studio) []settingsSection {
 		}
 		sections = append(sections, sec)
 	}
-	return sections
+	return append(sections, d.moduleSections()...)
 }
