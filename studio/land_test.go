@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"uuid"
@@ -75,7 +76,13 @@ func TestTerrain(t *testing.T) {
 		t.Error("the viewport kept the ground after undo")
 	}
 	s.execute(platform.KeyY, true)
-	s.pick(len(s.nodes)-1, false)
+	// The store orders entities by UUID. The restored terrain can appear
+	// on either side of the marker, regardless of creation order.
+	index := slices.IndexFunc(s.nodes, func(n node) bool { return n.id == id })
+	if index < 0 || s.nodes[index].land == nil {
+		t.Fatal("redo did not restore the terrain", id)
+	}
+	s.pick(index, false)
 	s.paint(testSize)
 	for _, b := range s.buttons {
 		if b.field == "add/terrain" {
