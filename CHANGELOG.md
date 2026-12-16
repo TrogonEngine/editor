@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.0-alpha.7 - 2026-12-16
+
+### Added
+
+- feat(studio): add persistent settings and save all views before updates ([#35](https://github.com/TrogonEngine/editor/pull/35))
+- feat(studio): hot reload tools and resume sessions automatically after updates ([#33](https://github.com/TrogonEngine/editor/pull/33))
+
+### Changed
+
+- test(studio): select the restored terrain by its stable ID ([#36](https://github.com/TrogonEngine/editor/pull/36))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.6...v0.1.0-alpha.7)
+
 ## v0.1.0-alpha.6 - 2026-12-16
 
 ### Added
