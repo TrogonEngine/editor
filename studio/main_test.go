@@ -117,3 +117,17 @@ func TestNearestBox(t *testing.T) {
 		t.Fatal("background selected a marker")
 	}
 }
+
+func TestUpdateNotice(t *testing.T) {
+	ready := make(chan string, 1)
+	s := studio{updateReady: ready, painted: image.Pt(960, 600), status: "Unsaved edit"}
+	s.pollUpdate()
+	if s.painted.X != 960 || s.updateReady == nil {
+		t.Fatal("redrew before the update arrived")
+	}
+	ready <- "v0.1.0-alpha.10"
+	s.pollUpdate()
+	if s.updateVersion != "v0.1.0-alpha.10" || s.updateReady != nil || s.painted != (image.Point{}) || s.status != "Unsaved edit" {
+		t.Fatal("update must only invalidate the overlay and leave the edit alone")
+	}
+}

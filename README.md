@@ -4,7 +4,33 @@ The scene editor: 3D and 2D scenes, screens and characters, with undo across sce
 
 [Documentation](https://trogonengine.github.io/docs/editor/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
 
-## Run it
+## Install Studio with automatic updates
+
+Install the standalone editor once with Go 1.27 or later. The first command builds the current main revision. Give the installed command the path to your project.
+
+```sh
+CGO_ENABLED=0 go install github.com/trogonengine/editor/cmd/editor@main
+editor -project /path/to/project -scene scenes/marker.scene
+```
+
+The executable goes into `GOBIN`, normally `$(go env GOPATH)/bin`. Keep Go on your PATH. From the repository root you can run `editor` without arguments to open the minimal project.
+
+On launch, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
+
+When a release is available, Studio builds that exact tag using the public Go module proxy and checksum database. It verifies the executable and stages it under `Trogon/Studio` in your user cache. When the status bar says **Reopen for Studio** followed by a version, save your work and reopen normally. No session is restarted for you. Closing before the build finishes cancels it. Studio tries again on a later launch.
+
+| Command | Result |
+| --- | --- |
+| `editor -version` | Show which build would start, including an update ready to use. |
+| `editor -check-update` | Check published releases without installing anything. |
+| `editor -update` | Prepare an update now and exit. |
+| `editor -auto-update=false` | Run the original installation without checking for or loading updates. |
+
+A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it. If you need to return to the original installation, start with `-auto-update=false`. Your project and its recovery journals stay in place.
+
+## Run from source
+
+Local development builds and programs embedding `studio.Run` do not update automatically.
 
 ```sh
 git clone https://github.com/TrogonEngine/editor.git
