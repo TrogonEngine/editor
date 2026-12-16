@@ -139,6 +139,7 @@ func TestModelsFromTheAssetsFolder(t *testing.T) {
 		t.Fatalf("placed %+v", n)
 	}
 	at := slices.IndexFunc(s.nodes, func(n node) bool { return n.name == "Cube" })
+	marker := slices.IndexFunc(s.nodes, func(n node) bool { return n.name == "Marker" })
 	n := s.nodes[at]
 	if n.pose.Position != (vec{4, 1, 2}) || n.mesh.Mesh == (uuid.UUID{}) {
 		t.Fatalf("placed %+v", n)
@@ -146,12 +147,12 @@ func TestModelsFromTheAssetsFolder(t *testing.T) {
 	// The viewport shows the mesh itself once it is loaded.
 	box := uuid.UUID(testscene.MeshGUID(testscene.ShapeCube))
 	until(t, s, a, "mesh in the view", func() bool { return s.mesh(at).Mesh == n.mesh.Mesh })
-	if s.mesh(0).Mesh != box {
+	if s.mesh(marker).Mesh != box {
 		t.Error("the marker lost its box")
 	}
 	s.view.focus, s.view.distance = n.pose.Position, 12
 	s.redraw()
-	s.pick(0, false)
+	s.pick(marker, false)
 	s.hit(center(viewportRect(testSize)), testSize, false)
 	if s.current().id != n.id {
 		t.Error("a click on the mesh does not select it")
@@ -188,15 +189,14 @@ func TestModelEntities(t *testing.T) {
 		{Name: "wheel", Parent: 0, Scale: unit, Rotation: [4]float32{0, 0, 0, 1}, Translation: [3]float32{1, 0, 0}, Mesh: mesh},
 	}}
 	s, _ := libraryStudio(t, nil)
-	before := len(s.nodes)
 	if err := s.addModel(s.scene, "car", m, vec{0, 5, 0}); err != nil {
 		t.Fatal(err)
 	}
 	names := map[string]node{}
-	for _, n := range s.nodes[before:] {
+	for _, n := range s.nodes { // in the order of their random IDs
 		names[n.name] = n
 	}
-	if len(names) != 3 || s.current().name != "car" || names["wheel"].pose.Position != (vec{1, 5, 0}) || names["wheel"].mesh.Mesh != uuid.UUID(mesh) {
+	if len(names) != 4 || s.current().name != "car" || names["wheel"].pose.Position != (vec{1, 5, 0}) || names["wheel"].mesh.Mesh != uuid.UUID(mesh) {
 		t.Fatalf("placed %+v", names)
 	}
 	if !names["car"].holds || !names["body"].holds || names["wheel"].holds {
