@@ -13,6 +13,7 @@ import (
 	"github.com/trogonengine/editor/layout"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/worlds/terrain"
 )
 
 // Only values cross from a document or play world to the window. A store
@@ -29,7 +30,8 @@ type node struct {
 	piece *layout.Piece // what it is in the scene's layout, if anything
 	tint  uint32        // a layout piece's colour; 0 for the default
 	mesh  gfx.MeshInstance
-	holds bool // it has no mesh, but an entity under it has
+	holds bool             // it has no mesh, but an entity under it has
+	land  *terrain.Terrain // the generated ground it stands for
 }
 
 // kind tells scene entities from the graph preview's instances.
@@ -108,7 +110,7 @@ func (s *session) refresh(focus uuid.UUID) {
 		global, _ := world.WorldTransform(st, e)
 		box, role := map2d.Bounds(st, e)
 		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role,
-			piece: piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e)})
+			piece: piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e), land: landOf(st, e)})
 		if s.nodes[len(s.nodes)-1].mesh.Mesh == (uuid.UUID{}) {
 			continue
 		}
@@ -212,6 +214,9 @@ func (s *session) move(axis int, delta float32) error {
 		return errors.New("select a marker first")
 	}
 	n := s.current()
+	if n.land != nil {
+		return errLandMove
+	}
 	n.local[axis] += delta
 	return s.place(n.id, n.local)
 }
@@ -244,14 +249,16 @@ func (s *session) find(id uuid.UUID) (node, bool) {
 	return node{}, false
 }
 
-func (s *session) add() (uuid.UUID, error) {
+// add spawns a marker at the first free place along X, put on the ground by
+// rest.
+func (s *session) add(rest func(mgl32.Vec3) mgl32.Vec3) (uuid.UUID, error) {
 	occupied := make(map[mgl32.Vec3]bool, len(s.nodes))
 	for _, n := range s.nodes {
 		occupied[n.pose.Position] = true
 	}
-	var p mgl32.Vec3
+	p := rest(mgl32.Vec3{})
 	for i := 1; occupied[p]; i++ {
-		p[0] = float32(i) * 1.5
+		p = rest(mgl32.Vec3{float32(i) * 1.5})
 	}
 	name := fmt.Sprintf("Marker %d", len(s.nodes)+1)
 	return s.scene.Document.Spawn("Add marker", []world.SceneComponent{

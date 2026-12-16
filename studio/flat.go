@@ -20,6 +20,7 @@ import (
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/render/scene2d"
 	theme "github.com/trogonengine/ui/style/studio"
+	"github.com/trogonengine/worlds/terrain"
 )
 
 // The 2D view shows the scene's XY plane from the side, through a
@@ -218,6 +219,11 @@ func (e *studio) rows() []fieldRow {
 	var out []fieldRow
 	last := core.ComponentID(0)
 	for _, f := range inspector.Common(st, []uuid.UUID{e.current().id}) {
+		// The 3D view has steppers for a terrain only. Its layer is flags,
+		// which a step up or down means nothing to.
+		if !e.flat && (f.Component != terrain.TerrainComponentID || f.Schema.Flags != "") {
+			continue
+		}
 		switch f.Schema.Kind {
 		case core.KindQuat, core.KindText, core.KindUUID, core.KindArray:
 			continue
@@ -285,11 +291,15 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 	ct, _ := st.Types().ByID(f.Component)
 	c := st.Get(obj, f.Component)
 	old, _ := ct.GetField(c, f.Schema.ID)
-	var v core.Value
-	var err error
-	if f.Schema.Kind == core.KindBool {
+	v, own, err := old, false, error(nil)
+	if t, ok := c.(*terrain.Terrain); ok {
+		v, own, err = landStep(t, f, old, dir)
+	}
+	switch {
+	case own:
+	case f.Schema.Kind == core.KindBool:
 		v, err = f.Replace(old, fmt.Sprint(dir > 0))
-	} else {
+	default:
 		v, err = f.Offset(old, float64(dir)*step(f))
 	}
 	if err != nil || v == old {

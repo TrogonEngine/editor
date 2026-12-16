@@ -450,6 +450,9 @@ func (e *studio) paintScene(p painter) {
 	var adds []command
 	if e.play == nil {
 		adds = []command{{action{icon: "add", label: "Marker", key: "Ctrl+N"}, press(platform.KeyN, true)}}
+		if !e.flat && e.canAddLand() {
+			adds = append(adds, command{action{icon: "grid", label: "Terrain"}, button{field: "add/terrain", do: e.addLand}})
+		}
 		if e.flat {
 			adds = []command{
 				{action{icon: "tile", label: "Tile", key: "Ctrl+N"}, press(platform.KeyN, true)},
@@ -567,7 +570,16 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 	frame := func(y int) {
 		p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "selection", label: "Frame in view", key: "F"}, press(platform.KeyF, false))
 	}
-	if e.flat && n.key == "" {
+	if n.land != nil && !e.flat {
+		if m, ok := e.view.terrain(); ok {
+			if err := m.Err(); err != nil {
+				p.icon("warning", x0+7, y+9, 14, theme.Danger)
+				p.paragraph(x0+22, x1, y, landProblem(err), theme.Danger, 4)
+				y += 76
+			}
+		}
+	}
+	if (e.flat || n.land != nil) && n.key == "" {
 		e.paintFields(p, dock, y, dock.Max.Y-ctlH-2*pad)
 		frame(dock.Max.Y - ctlH - pad)
 		return

@@ -29,6 +29,7 @@ import (
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/wgpu"
 	"github.com/trogonengine/render/window"
+	"github.com/trogonengine/worlds/terrain"
 )
 
 // Config names what Studio opens and the plugins to add to its own.
@@ -76,8 +77,10 @@ type studio struct {
 	labels                labels
 	buttons               []button
 	drag                  *drag
-	fieldTop              int // first row of the 2D inspector's page
-	ticks                 int // simulation ticks since the last preview step
+	land                  *terrain.Plugin
+	landDrawn             uint64 // land's uploads when the window last drew
+	fieldTop              int    // first row of the 2D inspector's page
+	ticks                 int    // simulation ticks since the last preview step
 	commands              *extension.Registry
 	library               *library // the project's assets; nil in tests
 	plugins               []core.Plugin
@@ -102,6 +105,11 @@ func (e *studio) run(ctx context.Context) error {
 		return err
 	}
 	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: e.log, OnPendingChanged: func() { e.upload = true }})
+	if land, own := landPlugin(e.plugins, e.log); own {
+		e.land, e.plugins = land, append(e.plugins, land)
+	} else {
+		e.land = land
+	}
 	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: e.log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: e.library, Watch: e.library.baker != nil, Log: e.log}), renderer, e}, e.plugins...)...)
 	// A frame may advance several ticks. Copy the events at each tick
 	// boundary so that a slow frame cannot swallow a click. All editor
@@ -120,7 +128,7 @@ func (e *studio) run(ctx context.Context) error {
 func (e *studio) windowConfig(log *slog.Logger) window.Config {
 	return window.Config{
 		Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, TextInput: true,
-		NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload },
+		NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn },
 	}
 }
 
@@ -271,7 +279,7 @@ func (e *studio) present(out image.Point) error {
 	if e.painted != out {
 		e.paintAt(logical(out.X, out.Y, e.win.ScaleFactor()), out)
 	}
-	e.upload = false
+	e.upload, e.landDrawn = false, e.land.Uploads()
 	part := e.changed
 	e.changed = image.Rectangle{}
 	if e.gpu == nil {
@@ -393,7 +401,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		id, err = e.addPiece(map2d.Player)
 		e.status = "Added player"
 	case ctrl && key == platform.KeyN:
-		id, err = e.add()
+		id, err = e.add(func(p vec) vec { return e.view.above(p, .5) })
 		e.status = "Added marker"
 	case ctrl && key == platform.KeyB:
 		id, err = e.bake()
@@ -409,6 +417,8 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		err = e.releaseEdit()
 	case key == platform.KeyTab && len(e.nodes) > 0:
 		id = e.nodes[(e.selected+1)%len(e.nodes)].id
+	case key == platform.KeyF && e.current().land != nil && !e.flat:
+		e.view.frameLand()
 	case key == platform.KeyF:
 		e.view.focus = e.current().pose.Position
 	case e.flat && key == platform.KeyPageUp:
