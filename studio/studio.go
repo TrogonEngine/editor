@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/trogonengine/assets"
+	"github.com/trogonengine/assets/link"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/platform"
@@ -26,7 +27,6 @@ import (
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
-	"github.com/trogonengine/render/testscene"
 	"github.com/trogonengine/render/wgpu"
 	"github.com/trogonengine/render/window"
 )
@@ -79,6 +79,7 @@ type studio struct {
 	fieldTop              int // first row of the 2D inspector's page
 	ticks                 int // simulation ticks since the last preview step
 	commands              *extension.Registry
+	library               *library // the project's assets; nil in tests
 	plugins               []core.Plugin
 	log                   *slog.Logger
 	err                   error
@@ -96,14 +97,12 @@ func (e *studio) run(ctx context.Context) error {
 	}
 	e.log = slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
 	e.win = window.New(e.windowConfig(e.log))
-	src := assets.NewMemSource()
-	for _, b := range testscene.Assets() {
-		if err := src.Put(b); err != nil {
-			return err
-		}
+	var err error
+	if e.library, err = openLibrary(e.root, link.Tools(), e.log); err != nil {
+		return err
 	}
 	renderer := scenerender.New(scenerender.Config{World: "viewport", Surface: true, Panel: e.panel, Log: e.log, OnPendingChanged: func() { e.upload = true }})
-	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: e.log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: src, Log: e.log}), renderer, e}, e.plugins...)...)
+	app := core.NewApp(append([]core.Plugin{e.win, wgpu.NewPlugin(wgpu.Config{}), render.NewPlugin(render.Config{Logger: e.log}), store.New(), map2d.Plugin{}, assets.NewPlugin(assets.Config{Source: e.library, Watch: e.library.baker != nil, Log: e.log}), renderer, e}, e.plugins...)...)
 	// A frame may advance several ticks. Copy the events at each tick
 	// boundary so that a slow frame cannot swallow a click. All editor
 	// work stays outside the simulation, in Update and the next safe point.
@@ -111,9 +110,9 @@ func (e *studio) run(ctx context.Context) error {
 		e.events = append(e.events, app.Input().Snapshot().Events()...)
 		e.ticks++
 	}); err != nil {
-		return err
+		return errors.Join(err, e.library.close())
 	}
-	return errors.Join(e.win.Drive(ctx, app), e.err)
+	return errors.Join(e.win.Drive(ctx, app), e.err, e.library.close())
 }
 
 // windowConfig describes Studio's window. The fields of the screen view need
@@ -182,7 +181,10 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	e.view.focus = e.current().pose.Position
-	return e.view.sync(&e.session)
+	if err := e.view.sync(&e.session); err != nil {
+		return err
+	}
+	return e.openAssets(a)
 }
 
 func (e *studio) Build(a *core.App) error {
@@ -201,6 +203,9 @@ func (e *studio) Build(a *core.App) error {
 			post(func() { e.advance(ticks) })
 		}
 		post(func() { e.stepDesign(time.Now()) })
+		if e.view.meshes.poll() {
+			post(e.redraw)
+		}
 		moved := false
 		for _, ev := range events {
 			if ev.Kind == core.InputPointer {

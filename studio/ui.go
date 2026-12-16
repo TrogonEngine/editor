@@ -458,6 +458,21 @@ func (e *studio) paintScene(p painter) {
 			}
 		}
 	}
+	// The models of the assets folder, a page at a time.
+	var models []command
+	if l := e.library; l != nil && e.play == nil && !e.flat && len(l.models) > 0 {
+		end := min(len(l.models), l.page+modelRows)
+		for _, m := range l.models[l.page:end] {
+			models = append(models, command{action{icon: "cube", label: modelName(m)}, button{field: "model/" + m, do: func() { e.placeModel(m) }}})
+		}
+		if len(l.models) > modelRows {
+			models = append(models, command{action{icon: "down", label: fmt.Sprintf("%d to %d of %d", l.page+1, end, len(l.models))}, button{field: "models/next", do: func() {
+				if l.page = end; end == len(l.models) {
+					l.page = 0
+				}
+			}}})
+		}
+	}
 	var tools []extension.Command
 	if e.play == nil && e.commands != nil {
 		tools = e.commands.List()
@@ -473,6 +488,9 @@ func (e *studio) paintScene(p painter) {
 	listTop := p.panel(dock, "Hierarchy", fmt.Sprint(len(e.nodes))) + 6
 	for i, y := 0, group("Extensions", len(tools)); i < len(tools); i++ {
 		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), action{icon: "settings", label: tools[i].Label}, button{extend: &tools[i]})
+	}
+	for i, y := 0, group("Models", len(models)); i < len(models); i++ {
+		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), models[i].action, models[i].button)
 	}
 	for i, y := 0, group("Add", len(adds)); i < len(adds); i++ {
 		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), adds[i].action, adds[i].button)

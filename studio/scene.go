@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/layout"
 	"github.com/trogonengine/editor/map2d"
@@ -27,6 +28,8 @@ type node struct {
 	role  map2d.Role    // what it is in a 2D map
 	piece *layout.Piece // what it is in the scene's layout, if anything
 	tint  uint32        // a layout piece's colour; 0 for the default
+	mesh  gfx.MeshInstance
+	holds bool // it has no mesh, but an entity under it has
 }
 
 // kind tells scene entities from the graph preview's instances.
@@ -83,6 +86,7 @@ func (s *session) refresh(focus uuid.UUID) {
 	st := s.store()
 	st.Propagate()
 	s.nodes = s.nodes[:0]
+	holds := map[uuid.UUID]bool{}
 	for i := range st.Len() {
 		e := st.At(i)
 		tr, ok := st.Get(e, world.TransformComponentID).(*world.Transform)
@@ -104,7 +108,24 @@ func (s *session) refresh(focus uuid.UUID) {
 		global, _ := world.WorldTransform(st, e)
 		box, role := map2d.Bounds(st, e)
 		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role,
-			piece: piece, tint: s.layout.tint(piece)})
+			piece: piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e)})
+		if s.nodes[len(s.nodes)-1].mesh.Mesh == (uuid.UUID{}) {
+			continue
+		}
+		for range st.Len() { // not more, should the parents form a loop
+			p, ok := st.Get(e, world.ParentComponentID).(*world.Parent)
+			if !ok || holds[p.Entity] {
+				break
+			}
+			holds[p.Entity] = true
+			if e, ok = st.Lookup(p.Entity); !ok {
+				break
+			}
+		}
+	}
+	for i := range s.nodes {
+		n := &s.nodes[i]
+		n.holds = holds[n.id] && n.mesh.Mesh == (uuid.UUID{})
 	}
 	if s.play == nil && s.graph != nil {
 		s.graph.compose(s.scene.Document)
