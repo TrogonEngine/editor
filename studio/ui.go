@@ -389,6 +389,9 @@ func (e *studio) paintFoot(p painter) {
 	edge := w - pad
 	if e.updateVersion != "" {
 		note := "Reopen for Studio " + e.updateVersion
+		if e.restart != nil && e.idle > 0 {
+			note = "Studio " + e.updateVersion + " updates when idle"
+		}
 		left := edge - p.width(note, theme.Small, false)
 		if left >= x+24 {
 			p.text(image.Rect(left, y, w, h), note, theme.Small, theme.Orange, false)

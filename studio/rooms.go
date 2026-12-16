@@ -231,6 +231,10 @@ func (e *studio) checkpoint() error {
 	if !dirty {
 		return nil
 	}
+	return e.writeSession()
+}
+
+func (e *studio) writeSession() error {
 	if len(e.nodes) > 0 {
 		e.picked[e.scene.Path] = e.current().id
 	}

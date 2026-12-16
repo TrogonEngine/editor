@@ -120,3 +120,11 @@ func publish(path, text string) error {
 
 // Close closes the journal. Unsaved edits stay in it for recovery.
 func (s *Session) Close() error { return s.journal.Document().Close() }
+
+// FlushJournal records pending text for a restart without publishing the file.
+func (s *Session) FlushJournal() error {
+	if err := s.Record(); err != nil {
+		return err
+	}
+	return s.journal.Document().RetryJournal()
+}

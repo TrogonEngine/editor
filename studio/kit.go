@@ -47,7 +47,7 @@ func rgba(c uint32) color.RGBA {
 	return color.RGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 255}
 }
 
-func (p painter) fill(r image.Rectangle, c uint32) { p.dst.fill(p.px(r), c) }
+func (p painter) fill(r image.Rectangle, c uint32) { p.dst.fill(p.px(r), p.tint(c)) }
 
 // hline and vline are hairlines: one overlay pixel at least.
 func (p painter) hline(x0, x1, y int, c uint32) { p.fill(image.Rect(x0, y, x1, y+1), c) }
@@ -55,6 +55,8 @@ func (p painter) vline(x, y0, y1 int, c uint32) { p.fill(image.Rect(x, y0, x+1, 
 
 // styled draws a box in a style given in logical pixels.
 func (p painter) styled(r image.Rectangle, s style.Style) {
+	s.Fill.Top, s.Fill.Bottom = p.tintColor(s.Fill.Top), p.tintColor(s.Fill.Bottom)
+	s.Border.Color, s.Border.Low = p.tintColor(s.Border.Color), p.tintColor(s.Border.Low)
 	p.dst.box(p.px(r), s.Scale(p.scale()))
 }
 
@@ -68,7 +70,7 @@ func (p painter) box(r image.Rectangle, radius int, fill, border uint32) {
 }
 
 func (p painter) icon(name string, x, y, size int, c uint32) {
-	p.dst.icon(name, toPixels(image.Pt(x, y), p.size, p.out), max(1, int(math.Round(float64(size)*p.scale()))), c)
+	p.dst.icon(name, toPixels(image.Pt(x, y), p.size, p.out), max(1, int(math.Round(float64(size)*p.scale()))), p.tint(c))
 }
 
 // Labels are shaped once and kept while consecutive frames show them.
@@ -196,7 +198,7 @@ func (p painter) put(r image.Rectangle, s string, size int, c uint32, bold bool,
 	}
 	// Inter's capitals are 0.727 em high.
 	base := float64(b.Min.Y) + (float64(b.Dy())+.727*px)/2
-	p.dst.text(image.Pt(x, int(math.Round(base))), labelKey{s, px, c, bold})
+	p.dst.text(image.Pt(x, int(math.Round(base))), labelKey{s, px, p.tint(c), bold})
 	return r.Min.X + int(math.Ceil((float64(x-b.Min.X)+w)/k))
 }
 
