@@ -62,7 +62,7 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 		return true
 	}
 	if d.input == nil {
-		return false
+		return e.profileKey(key, ctrl)
 	}
 	e.painted = image.Point{}
 	v := []rune(*d.input)
@@ -71,10 +71,14 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 		*d.input = d.original
 		d.input = nil
 	case key == platform.KeyEnter:
+		capture := d.input == &d.name
 		d.input = nil
+		if capture {
+			e.profileAction("capture")
+		}
 	case key == platform.KeyTab || ctrl && key == platform.KeyF:
 		d.input = nil
-		return false
+		return e.profileKey(key, ctrl)
 	case ctrl && key == platform.KeyA:
 		d.selectAll = true
 	case ctrl && key == platform.KeyV && e.win != nil:
@@ -139,6 +143,9 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 			}
 		} else if value == "" {
 			value, fg = "Optional", theme.Quiet
+			if row.id == "profile-name" {
+				value = "e.g. Lighting review"
+			}
 		}
 		p.box(r, 6, bg, line)
 		p.text(r.Inset(10), value, theme.Small, fg, false)
@@ -193,7 +200,7 @@ func (e *studio) projectFooter(p painter, x, left, edge, bottom int) {
 		fg = theme.Danger
 	}
 	if message == "" {
-		message = "Shared file   /   " + project.SettingsFile
+		message = d.target() + "   /   " + project.SettingsFile
 	}
 	p.paragraph(left, edge-208, bottom-52, message, fg, 2)
 	p.button(rect(edge-194, 90), action{label: "Cancel"}, button{field: "project/cancel", do: e.toggleSettings})

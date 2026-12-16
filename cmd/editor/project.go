@@ -18,7 +18,7 @@ import (
 func configureProject(cfg *studio.Config, flags *flag.FlagSet) []error {
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-	f, err := project.ReadSettings(cfg.Project)
+	f, err := project.ReadProfile(cfg.Project, cfg.Profile)
 	var warnings []error
 	if err != nil {
 		warnings = append(warnings, err)
@@ -59,10 +59,17 @@ func configureProject(cfg *studio.Config, flags *flag.FlagSet) []error {
 	return warnings
 }
 
-func loadProject(cfg *studio.Config) {
+func loadProject(cfg *studio.Config) error {
 	for _, err := range configureProject(cfg, flag.CommandLine) {
+		// Never open the wrong project setup after a typo. During an update
+		// the previous session's open files take precedence even if a profile
+		// was removed on disk.
+		if cfg.Profile != "" && cfg.ProjectSettings == nil && cfg.Resume == nil {
+			return err
+		}
 		fmt.Fprintln(os.Stderr, project.SettingsFile, err)
 	}
+	return nil
 }
 
 func firstScene(root string) string {

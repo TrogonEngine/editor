@@ -56,6 +56,7 @@ func run() error {
 	}
 	cfg := studio.Config{Resume: resume, Settings: &prefs}
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
+	flag.StringVar(&cfg.Profile, "profile", "", "named project configuration to open and edit")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
 	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "screen file relative to project, such as ui/settings.screen, created when saved; empty for none")
 	flag.StringVar(&cfg.Character, "character", "", "character preset relative to project, such as guide.character; empty for none")
@@ -94,7 +95,9 @@ func run() error {
 		}
 		return err
 	}
-	loadProject(&cfg)
+	if err := loadProject(&cfg); err != nil {
+		return err
+	}
 	bg := services{path: path, project: cfg.Project, cache: cache, version: version, installed: installed && cacheErr == nil}
 	feeds := bg.configure(prefs)
 	cfg.UpdateReady, cfg.Live, cfg.ApplySettings = feeds.Ready, feeds.Live, bg.save

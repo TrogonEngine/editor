@@ -48,6 +48,7 @@ type Config struct {
 	// The standalone command owns the update. Embedders can leave this nil.
 	UpdateReady     <-chan string
 	Settings        *Settings
+	Profile         string                // named setup requested by the standalone host
 	ProjectSettings *project.FileSettings // shared settings read by the standalone host
 	ApplySettings   func(Settings) (Feeds, error)
 	PrepareRestart  PrepareRestart
@@ -62,7 +63,11 @@ func Run(ctx context.Context, cfg Config) error {
 	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
 	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
 	e.shared = cfg.ProjectSettings
+	e.profileName = cfg.Profile
 	if e.shared != nil {
+		if err := e.shared.Values.Validate(); err != nil {
+			return err
+		}
 		if err := e.configureProject(e.shared.Values); err != nil {
 			fmt.Fprintln(os.Stderr, project.SettingsFile, err)
 		}
@@ -235,6 +240,11 @@ func (e *studio) Init(a *core.App) error {
 	e.view.focus = e.current().pose.Position
 	e.view.distance = float32(e.options().CameraDistance)
 	e.view.configure(e.options())
+	if e.shared != nil {
+		if err := e.view.preview(e.shared.Values.Preview, true); err != nil {
+			return err
+		}
+	}
 	e.startView()
 	e.restore(e.resume)
 	if e.live != nil {

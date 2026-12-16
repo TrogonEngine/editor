@@ -165,6 +165,7 @@ type Feeds struct {
 }
 
 type preferences struct {
+	profileName        string
 	shared             *project.FileSettings
 	scoped             *Settings
 	draft              *projectDraft
