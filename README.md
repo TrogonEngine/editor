@@ -1,29 +1,102 @@
 # Trogon Studio
 
-Edit scenes in Studio with `CGO_ENABLED=0 go run ./cmd/editor`. For custom scenes, pass `-project /path/to/project -scene scenes/a.scene,scenes/b.scene`. After a crash, `-recover` reopens the same scenes, selections and undo history. A scene that also changed on disk waits for 1 (keep mine) or 2 (keep disk) per field before saving.
+The scene editor: 3D and 2D scenes, screens and characters, with undo across scenes, recovery after a crash and Play on a copy.
 
-- The switch at the top moves between the 3D, 2D, Screen and Character views. The status bar lists the keys of the view in front.
-- Click or Tab selects a marker. Q/E orbit and +/− zoom.
-- Drag a marker to move it on a 0.25 m grid; release is one undo step and Esc cancels. Arrows and Page Up/Down move it by one step. Ctrl+N adds one.
-- Ctrl+click adds a marker to the selection or removes it.
-- Ctrl+Tab switches scenes. Ctrl+Z/Y undo and redo across them. Ctrl+S saves all.
-- A scene can attach a [procedural graph](procgraph) (try `-scene scenes/grove.scene`). The graph panel beside the viewport lists its nodes and the first invalid edge, with both node IDs and pin types; click the edge to select the node that takes it. `[`/`]` or a click picks a node, and R re-reads the graph file and regenerates only the outputs downstream of it, cell by cell. Re-runs never edit the scene.
-- Generated instances move like markers. A moved one keeps its position across re-runs and, if the graph stops generating it, stays as an orphan until Del releases the edit. Ctrl+B bakes the preview into the scene as one undo step; Play refuses it.
-- V toggles a 2D view of the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields, and F5 plays a fixed route with the same result after save, reload and undo/redo. See [2D maps](docs/2d.md), including the missing 2D physics primitives.
-- Ctrl+R adds a [layout](docs/layout.md) from worlds, or regenerates it with the next seed, as one undo step. The 3D view shows its 3D projection and V its 2D map. F5 walks the solver's route through the projection in front. Both projections record the same rooms, keys and objective. Ctrl+L locks the selected room, and regeneration then keeps its entities exactly as they are.
-- U opens the [screen view](docs/screens.md): the visual editor for a `.screen` file (`-screen`, default `screens/hud.screen`), the layout of any program or game. Add widgets from the palette, drag them to move, reorder or resize, and set their properties in the inspector. Changes show at once, also those that a text editor makes to the file. F5 tries the screen with working controls.
-- C opens the [character view](docs/characters.md) of `-character`, a `.character` preset of glTF parts by stable part ID (try `-project character/testdata -scene level.scene -character guide.character`). `[`/`]` swap the selected slot's part as one undo step; a part with another bind pose or without its attachment is refused with the characters module's diagnostic. M and −/+ set morph values, and F5 auditions a dialogue line with speech, face, gaze and body on a copy. Source files are never written.
-- F5 toggles Play on a copy of the scene. Moves during Play change only the copy, and Ctrl commands are refused until Stop. Stop, or a failure in the copy, discards it and leaves the scene, its journal and the `-recover` session as they were.
-- Commands that plugins register with `extension.Commands` appear under Extensions and run on the document and the selection. A program adds its plugins with `studio.Run`; see the [plugin tool example](examples/distribute).
+[Guide](https://trogonengine.github.io/guide/#editor) · [All modules](https://trogonengine.github.io/#modules) · [Changelog](CHANGELOG.md)
 
-[Headless example](examples/minimal) · [Plugin tool example](examples/distribute) · [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor)
+## Run it
 
-Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test -short ./...`
+```sh
+git clone https://github.com/TrogonEngine/editor.git
+cd editor
+CGO_ENABLED=0 go run ./cmd/editor
+```
 
-[Trogon SDK](https://github.com/TrogonEngine/trogon) · No project-wide license selected.
+It opens the [minimal project](examples/minimal). Needs Go 1.27 or later and a desktop. For your own project:
 
-## Releases
+```sh
+CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scene,scenes/b.scene
+```
 
-This module has its own [version](VERSION). A release tag must match that file. The [SDK](https://github.com/TrogonEngine/trogon) tests compatible updates before adopting them.
+| Flag | What it does |
+| --- | --- |
+| `-project` | Project directory |
+| `-scene` | Scenes to open, relative to the project, separated by commas |
+| `-screen` | [Screen file](docs/screens.md) to open, created when saved. The default is `screens/hud.screen`. |
+| `-character` | [Character preset](docs/characters.md) to open |
+| `-recover` | Reopens the last session and replays unsaved edits |
 
-[Changelog](CHANGELOG.md) · [Release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md)
+## Keys
+
+The switch at the top moves between the 3D, 2D, Screen and Character views. The status bar lists the keys of the view in front.
+
+| Key | What it does |
+| --- | --- |
+| Click, Tab | Select a marker |
+| Ctrl+click | Add a marker to the selection, or remove it |
+| Drag | Move on a 0.25 m grid. Release is one undo step and Esc cancels. |
+| Arrows, Page Up/Down | Move by one step |
+| Q/E, +/− | Orbit and zoom |
+| Ctrl+N | Add a marker |
+| Ctrl+Z, Ctrl+Y | Undo and redo, across scenes |
+| Ctrl+S | Save all |
+| Ctrl+Tab | Switch scenes |
+| F5 | Play or stop |
+| V, U, C | 2D, screen and character views |
+
+## Play
+
+F5 plays a copy of the scene. Moves during Play change only the copy, and Ctrl commands are refused until you stop. Stopping, or a failure in the copy, discards it. The scene, its journal and the `-recover` session stay as they were.
+
+## Recover
+
+After a crash, `-recover` reopens the same scenes, selections and undo history. When a scene also changed on disk, each field in conflict waits for 1 (keep mine) or 2 (keep disk) before you can save.
+
+## 2D maps
+
+V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields. F5 plays a fixed route, with the same result after save, reload and undo or redo. See [2D maps](docs/2d.md) for what is missing.
+
+## Screens
+
+U opens the [visual editor](docs/screens.md) for a `.screen` file, the layout of any program or game. Add widgets from the palette, drag them to move, reorder or resize, and set their properties in the inspector. Changes show at once, also those that a text editor makes to the file. F5 tries the screen with working controls.
+
+## Characters
+
+C opens the [character view](docs/characters.md): a `.character` preset of glTF parts (try `-project character/testdata -scene level.scene -character guide.character`).
+
+- `[` and `]` swap the part in the selected slot as one undo step. A part with another bind pose, or without its attachment, is refused with the reason.
+- M and −/+ set morph values.
+- F5 auditions a dialogue line on a copy, with speech, face, gaze and body.
+
+Source files are never written.
+
+## Generated content
+
+A scene can attach a [procedural graph](procgraph) (try `-scene scenes/grove.scene`). The panel beside the viewport lists its nodes and the first invalid edge, with both node IDs and pin types.
+
+- `[`, `]` or a click picks a node. A click on the invalid edge selects the node that takes it.
+- R reads the graph file again and regenerates only what depends on the change. It never edits the scene.
+- Generated instances move like markers. A moved one keeps its place. If the graph stops generating it, it stays as an orphan until Del releases the edit.
+- Ctrl+B bakes the preview into the scene as one undo step. Play refuses it.
+
+Ctrl+R adds an [interior layout](docs/layout.md), or regenerates it with the next seed, as one undo step. The 3D view and the 2D map show the same rooms, keys and objective. F5 walks the solver's route. Ctrl+L locks the selected room, and regeneration then keeps its entities as they are.
+
+## Extend it
+
+Plugins add commands with `extension.Commands`. They appear under Extensions and run on the document and the selection. Start your own editor with `studio.Run`.
+
+- [Plugin tool example](examples/distribute)
+- [Headless example](examples/minimal): edit, undo, play and save without a window
+- [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor): an editor that knows the rules of its game
+
+## Test
+
+```sh
+GOWORK=off CGO_ENABLED=0 go test -short ./...
+```
+
+## Releases and license
+
+Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+
+No license has been chosen for this module yet.
