@@ -104,6 +104,9 @@ func (e *studio) hover(pt image.Point) {
 // leaves the selection instead of replacing it.
 func (e *studio) hit(pt, size image.Point, ctrl bool) {
 	if e.panelOpen {
+		if e.draft != nil {
+			e.draft.input = nil
+		}
 		for _, b := range e.buttons {
 			if pt.In(b.bounds) && b.do != nil {
 				b.do()
@@ -310,6 +313,13 @@ func (e *studio) paintTop(p painter) {
 		}
 		p.icon("settings", x1-16, mid, 18, theme.Soft)
 		p.register(r, button{field: "settings", do: e.toggleSettings})
+		x1 = r.Min.X - 8
+		r = image.Rect(x1-32, mid-16, x1, mid+16)
+		if p.over(r) {
+			p.box(r, 6, theme.Raised, theme.Bevel)
+		}
+		p.icon("assets", x1-16, mid, 18, theme.Soft)
+		p.register(r, button{field: "project", do: e.openProjectPanel})
 		x1 = r.Min.X - 8
 	}
 	if n := len(e.open); n > 1 && !e.design.on && !e.char.on {

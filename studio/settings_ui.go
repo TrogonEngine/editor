@@ -16,6 +16,10 @@ func (e *studio) toggleSettings() {
 	if e.apply == nil || e.play != nil || e.design.live != nil || e.drag != nil || e.design.button {
 		return
 	}
+	if e.draft != nil {
+		e.draft = nil
+		e.page = 0
+	}
 	e.panelOpen = !e.panelOpen
 	e.searching, e.query, e.resultPage = false, "", 0
 	e.ctrl, e.design.mods, e.design.held = false, 0, 0
@@ -39,6 +43,11 @@ func durationLabel(seconds int) string {
 const settingsRows = 5
 
 func (e *studio) searchText(r rune) {
+	if d := e.draft; d != nil && d.input != nil && unicode.IsPrint(r) {
+		d.insert(string(r))
+		e.painted = image.Point{}
+		return
+	}
 	if !e.panelOpen || !e.searching || !unicode.IsPrint(r) || len([]rune(e.query)) >= 32 {
 		return
 	}
@@ -48,6 +57,9 @@ func (e *studio) searchText(r rune) {
 }
 
 func (e *studio) settingsKey(key platform.Key, ctrl bool) {
+	if e.projectKey(key, ctrl) {
+		return
+	}
 	switch {
 	case key == platform.KeyEscape:
 		if e.query == "" && !e.searching {
@@ -61,9 +73,9 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		r := []rune(e.query)
 		e.query = string(r[:len(r)-1])
 		e.resultPage = 0
-	case e.query != "" && key == platform.KeyRight:
+	case (e.query != "" || e.picking()) && key == platform.KeyRight:
 		e.resultPage++
-	case e.query != "" && key == platform.KeyLeft:
+	case (e.query != "" || e.picking()) && key == platform.KeyLeft:
 		e.resultPage = max(0, e.resultPage-1)
 	case key == platform.KeyEnter:
 		e.searching = false
@@ -74,6 +86,10 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		}
 		s := e.options()
 		n := len(s.sections())
+		if e.draft != nil {
+			n = len(e.draft.sections(e))
+			e.draft.picker = nil
+		}
 		e.page = (e.page + dir + n) % n
 		e.query, e.searching, e.resultPage = "", false, 0
 	default:
@@ -96,8 +112,13 @@ func matchingSettings(sections []settingsSection, q string) []setting {
 }
 
 func (e *studio) paintSettings(p painter) {
-	opts := e.options()
+	opts := e.personal()
 	pages := opts.sections()
+	heading, icon := "Studio settings", "settings"
+	if e.draft != nil {
+		pages = e.draft.sections(e)
+		heading, icon = "Project settings", "assets"
+	}
 	p.fill(image.Rectangle{Max: p.size}, theme.Edge)
 	const width, height = 872, 548
 	x, y := (p.size.X-width)/2, (p.size.Y-height)/2
@@ -105,10 +126,23 @@ func (e *studio) paintSettings(p painter) {
 	left, edge := split+26, right-26
 	p.box(image.Rect(x, y, right, bottom), 12, theme.Rail, theme.Bevel)
 	p.vline(split, y+1, bottom-1, theme.Seam)
-	p.icon("settings", x+31, y+34, 20, theme.Jade)
-	p.text(image.Rect(x+52, y, split-8, y+68), "Studio settings", 17, theme.Bright, true)
+	p.icon(icon, x+31, y+34, 20, theme.Jade)
+	p.text(image.Rect(x+52, y, split-8, y+68), heading, 17, theme.Bright, true)
 	for i, page := range pages {
 		top := y + 70 + i*40
+		if e.draft != nil {
+			top = y + 80 + i*36
+			if i >= 4 {
+				top += 24
+			}
+			if i == 0 || i == 4 {
+				group := "PROJECT"
+				if i == 4 {
+					group = "STUDIO OVERRIDES"
+				}
+				p.text(image.Rect(x+26, top-23, split-10, top-1), group, theme.Caption, theme.Quiet, true)
+			}
+		}
 		r := image.Rect(x+12, top, split-12, top+36)
 		on := e.page == i && e.query == ""
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
@@ -121,17 +155,28 @@ func (e *studio) paintSettings(p painter) {
 		p.icon(page.icon, r.Min.X+20, top+18, 16, tint)
 		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+36), page.title, theme.Body, fg, on)
 		p.register(r, button{field: "settings/" + page.icon, do: func() {
+			if e.draft != nil {
+				e.draft.picker = nil
+			}
 			e.page, e.query, e.resultPage, e.searching = i, "", 0, false
 		}})
 	}
 	page := pages[e.page]
 	title, rows := page.title, page.rows
-	if e.query != "" {
-		matches := matchingSettings(pages, e.query)
+	if e.query != "" || e.picking() {
+		var matches []setting
+		if e.picking() {
+			matches = e.draft.pickRows(e.query)
+		} else {
+			matches = matchingSettings(pages, e.query)
+		}
 		e.resultPage = min(e.resultPage, max(0, (len(matches)-1)/settingsRows))
 		from := e.resultPage * settingsRows
 		rows = matches[from:min(from+settingsRows, len(matches))]
 		title = fmt.Sprintf("Search results (%d)", len(matches))
+		if e.picking() {
+			title = e.draft.picker.label
+		}
 		if len(matches) > settingsRows {
 			p.put(image.Rect(left+199, y+14, left+260, y+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
 			for i, label := range []string{"‹", "›"} {
@@ -144,7 +189,16 @@ func (e *studio) paintSettings(p painter) {
 			}
 		}
 	} else {
-		p.button(image.Rect(edge-128, y+75, edge, y+103), action{label: "Reset section"}, button{field: "settings/section-reset", do: func() { opts.resetSection(e.page); e.change(opts) }})
+		p.button(image.Rect(edge-128, y+75, edge, y+103), action{label: "Reset section"}, button{field: "settings/section-reset", do: func() {
+			if e.draft != nil {
+				for _, row := range rows {
+					row.control.reset()
+				}
+				return
+			}
+			opts.resetSection(e.page)
+			e.change(opts)
+		}})
 	}
 	p.text(image.Rect(left, y, left+167, y+68), title, 17, theme.Bright, true)
 	search := image.Rect(edge-292, y+16, edge-40, y+52)
@@ -177,18 +231,37 @@ func (e *studio) paintSettings(p painter) {
 	p.icon("close", edge-9, y+34, 16, theme.Soft)
 	p.register(close, button{field: "settings/close", do: e.toggleSettings})
 	notice := "Applies to Studio across all your projects."
-	if e.query != "" {
+	if e.picking() {
+		notice = "Type to filter, then select a value. Esc goes back."
+		p.button(image.Rect(edge-92, y+75, edge, y+103), action{label: "Back"}, button{field: "project/back", do: e.closePicker})
+	} else if e.query != "" {
 		notice = "Choose a section or press Esc to clear the search."
 	} else {
-		switch page.icon {
-		case "screen":
-			notice = "These defaults apply the next time Studio opens."
-		case "meter":
-			notice = "Only shadow changes apply immediately. Reopen for the rest."
-		case "button":
-			notice = "Assigned function keys are skipped automatically."
-		case "save", "refresh":
-			notice = "Studio always saves before an automatic restart."
+		if e.draft != nil {
+			switch page.icon {
+			case "flag":
+				notice = "Shared project information. Apply to save your changes."
+			case "assets":
+				notice = "Studio defaults apply on next open. Explicit flags win."
+			case "play":
+				notice = "Player defaults for games that read project settings."
+			case "shaded-cube":
+				notice = ""
+				e.paintQuality(p, left, y+75)
+			default:
+				notice = "Inherit follows your personal Studio settings."
+			}
+		} else {
+			switch page.icon {
+			case "screen":
+				notice = "These defaults apply the next time Studio opens."
+			case "meter":
+				notice = "Only shadow changes apply immediately. Reopen for the rest."
+			case "button":
+				notice = "Assigned function keys are skipped automatically."
+			case "save", "refresh":
+				notice = "Studio always saves before an automatic restart."
+			}
 		}
 	}
 	p.text(image.Rect(left, y+70, edge-136, y+108), notice, theme.Small, theme.Quiet, false)
@@ -198,13 +271,27 @@ func (e *studio) paintSettings(p painter) {
 		if i > 0 {
 			p.hline(left, edge, cy-36, theme.Seam)
 		}
-		e.paintSetting(p, &opts, row, left, edge, cy)
+		if e.picking() {
+			e.paintChoice(p, row, left, edge, cy)
+		} else if e.draft != nil {
+			e.paintProjectControl(p, row, left, edge, cy)
+		} else {
+			e.paintSetting(p, &opts, row, left, edge, cy)
+		}
 	}
 	if len(rows) == 0 {
-		p.put(image.Rect(left, y+240, edge, y+290), "No settings found", theme.Title, theme.Soft, true, alignMid)
+		p.put(image.Rect(left, y+240, edge, y+290), "No matches found", theme.Title, theme.Soft, true, alignMid)
 		p.put(image.Rect(left, y+282, edge, y+318), "Try a shorter search or choose a section.", theme.Body, theme.Quiet, false, alignMid)
 	}
 	p.hline(x+1, right-1, bottom-70, theme.Seam)
+	if e.picking() {
+		p.text(image.Rect(left, bottom-70, edge, bottom), "Choose a value to return to the project draft.", theme.Small, theme.Quiet, false)
+		return
+	}
+	if e.draft != nil {
+		e.projectFooter(p, x, left, edge, bottom)
+		return
+	}
 	p.button(image.Rect(x+24, bottom-52, split-24, bottom-20), action{label: "Reset all settings"}, button{field: "settings/reset", do: func() { e.change(DefaultSettings()) }})
 	message, tint := e.prefsMessage, uint32(theme.Jade)
 	if e.prefsFailed {
@@ -212,7 +299,8 @@ func (e *studio) paintSettings(p painter) {
 	} else if message == "" {
 		message, tint = "Changes are saved automatically for this user.", theme.Quiet
 	}
-	p.text(image.Rect(left, bottom-70, edge-102, bottom), message, theme.Small, tint, false)
+	p.paragraph(left, edge-288, bottom-52, message, tint, 2)
+	p.button(image.Rect(edge-272, bottom-52, edge-100, bottom-20), action{label: "Project settings", icon: "assets"}, button{field: "settings/project", do: e.openProjectPanel})
 	p.button(image.Rect(edge-88, bottom-52, edge, bottom-20), action{label: "Done", primary: true}, button{field: "settings/done", do: e.toggleSettings})
 }
 
@@ -221,7 +309,10 @@ func (e *studio) paintSetting(p painter, opts *Settings, row setting, left, edge
 	if row.disabled {
 		c = theme.Quiet
 	}
-	p.text(image.Rect(left, cy-23, edge-176, cy), row.label, theme.Body, c, true)
+	end := p.text(image.Rect(left, cy-23, edge-176, cy), row.label, theme.Body, c, true)
+	if e.scoped != nil && e.shared.Values.Studio[row.id] != nil {
+		p.text(image.Rect(end+12, cy-23, edge-176, cy), "Project override", theme.Caption, theme.Jade, true)
+	}
 	p.text(image.Rect(left, cy, edge-176, cy+23), row.help, theme.Small, theme.Quiet, false)
 	if row.flag != nil {
 		r := image.Rect(left, cy-25, edge, cy+25)

@@ -82,6 +82,22 @@ The file overrides the built-in settings. Delete it to restore them. Invalid cha
 
 Up to four live tools can each run 32 steps. A step moves the selection in local XYZ coordinates or snaps it to a positive grid spacing. Scripts run only on a click. Native Go plugins and general-purpose code require a compiled update.
 
+## Project settings
+
+Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 49 project controls. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
+
+| Section | What it controls |
+| --- | --- |
+| General | Project name, company, version and application ID |
+| Maps & startup | Game map and the separate scenes, screen, character and preview language that Studio opens |
+| Player window | Player width, height, resizing, vertical sync and frame limit |
+| Rendering | Low, Medium and High presets plus anti-aliasing, resolution scale, shadow size, sun cascades and video memory budget |
+| Studio overrides | 30 controls across Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
+
+**Apply** or **Ctrl+S** saves the draft to `trogon.project.json` in the project root. Commit this file to share defaults with your team. **Cancel** discards the draft. **Reload from disk** replaces the draft with the latest saved values. Studio checks for changes on disk before replacing the file. Automatic restarts wait for the panel to close.
+
+Studio keeps the current scene open after Apply. New startup files take effect on the next normal launch. Game hosts can opt into the player defaults with `project/launch`. Studio Play still uses a copy of the active scene. See [Project settings and game integration](docs/project-settings.md) for an example, override rules and recovery steps.
+
 ## Run from source
 
 Local development builds and programs embedding `studio.Run` do not update automatically.
@@ -101,8 +117,8 @@ CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scen
 | Flag | What it does |
 | --- | --- |
 | `-project` | Project directory |
-| `-scene` | Scenes to open, relative to the project, separated by commas |
-| `-screen` | [Screen file](docs/screens.md) to open, created when saved. The default is `screens/hud.screen`. |
+| `-scene` | Scenes to open, relative to the project, separated by commas. Overrides Studio maps for this launch. |
+| `-screen` | [Screen file](docs/screens.md) to open, created when saved. An empty value disables it. Without a project override the default is `screens/hud.screen`. |
 | `-character` | [Character preset](docs/characters.md) to open |
 | `-recover` | Reopens the last session and replays unsaved edits |
 
@@ -120,7 +136,8 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | Ctrl+N | Add a marker |
 | Ctrl+Z, Ctrl+Y | Undo and redo, across scenes |
 | Ctrl+S | Save all open scenes, screens and character edits |
-| Ctrl+, | Open Settings |
+| Ctrl+, | Open personal Studio settings |
+| Ctrl+. | Open Project settings |
 | Ctrl+Tab | Switch scenes |
 | F5 | Play or stop |
 | V, U, C | 2D, screen and character views |

@@ -13,6 +13,7 @@ import (
 // tabs and selections, and the journals own every unsaved edit.
 type Resume struct {
 	Opened                              bool `json:"-"` // set after successfully opening the project
+	Scenes, Screen, CharacterPath       string
 	Focus                               vec
 	Distance, Yaw                       float32
 	Group                               []uuid.UUID
@@ -32,7 +33,7 @@ func (e *studio) snapshot() (Resume, error) {
 			return Resume{}, err
 		}
 	}
-	r := Resume{Focus: e.view.focus, Distance: e.view.distance, Yaw: e.view.yaw,
+	r := Resume{Scenes: e.path, Screen: e.screenPath, CharacterPath: e.charPath, Focus: e.view.focus, Distance: e.view.distance, Yaw: e.view.yaw,
 		Group: e.group, Flat: e.flat, Designer: e.design.on, Character: e.char.on,
 		Slot: e.char.slot, Morph: e.char.morph, Line: e.char.line, Locale: e.design.locale, FieldTop: e.fieldTop}
 	if s := e.design.s; s != nil {

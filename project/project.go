@@ -57,7 +57,26 @@ func Open(app *core.App, root, name string, recovery document.Recovery) (*Scene,
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("expected a regular scene file at %q", name)
 	}
-	data, err := tree.ReadFile(name + bake.MetaExt)
+	meta, err := sceneMeta(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := document.OpenWithRecovery(app, root, name, recovery)
+	if err != nil {
+		return nil, err
+	}
+	return &Scene{Root: root, Path: name, GUID: meta.GUID, Document: doc}, nil
+}
+
+func sceneMeta(dir *os.Root, name string) (*bake.Meta, error) {
+	info, err := dir.Lstat(name + bake.MetaExt)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("expected a regular .meta for %q", name)
+	}
+	data, err := vfs.New(dir.FS()).ReadFile(name + bake.MetaExt)
 	if err != nil {
 		return nil, err
 	}
@@ -68,11 +87,7 @@ func Open(app *core.App, root, name string, recovery document.Recovery) (*Scene,
 	if meta.Importer != "" && meta.Importer != "scene" && meta.Importer != "world.scene" {
 		return nil, fmt.Errorf("%s.meta: unexpected importer %q", name, meta.Importer)
 	}
-	doc, err := document.OpenWithRecovery(app, root, name, recovery)
-	if err != nil {
-		return nil, err
-	}
-	return &Scene{Root: root, Path: name, GUID: meta.GUID, Document: doc}, nil
+	return meta, nil
 }
 
 // Play forks the current edit world, including unsaved changes, through the
