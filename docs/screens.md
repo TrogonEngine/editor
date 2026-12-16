@@ -35,4 +35,4 @@ Texts with a `textKey` come from the project's `locale` folder. Besides its lang
 
 Edits go to the project journal (`.engine/journal`) after a moment without input. `-recover` brings back those that a crash left unsaved. If somebody else has changed the file, the first Ctrl+S says so and the second one replaces it.
 
-`examples/minimal/screens/hud.screen` is a game's HUD with a health meter and an inventory. Package [uiscreen](../uiscreen) opens, checks and journals a screen without a window.
+`examples/minimal/screens/hud.screen` is a game's HUD with a health meter and an inventory. Package [uiscreen](../uiscreen) opens, checks and journals a screen without a window. Its `Picture` draws a file into an image, at the layout a game window of that size has; agent hosts use it for `viewport.capture` with a `screen`.
