@@ -25,6 +25,7 @@ import (
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/extension"
 	"github.com/trogonengine/editor/map2d"
+	"github.com/trogonengine/editor/project"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/wgpu"
@@ -45,12 +46,13 @@ type Config struct {
 	Plugins []core.Plugin
 	// UpdateReady optionally receives the version prepared for the next launch.
 	// The standalone command owns the update. Embedders can leave this nil.
-	UpdateReady    <-chan string
-	Settings       *Settings
-	ApplySettings  func(Settings) (Feeds, error)
-	PrepareRestart PrepareRestart
-	Resume         *Resume // restore view state alongside journal recovery
-	Live           <-chan LiveChange
+	UpdateReady     <-chan string
+	Settings        *Settings
+	ProjectSettings *project.FileSettings // shared settings read by the standalone host
+	ApplySettings   func(Settings) (Feeds, error)
+	PrepareRestart  PrepareRestart
+	Resume          *Resume // restore view state alongside journal recovery
+	Live            <-chan LiveChange
 }
 
 // Run opens the window and returns when it closes. Call it from the main
@@ -59,6 +61,12 @@ func Run(ctx context.Context, cfg Config) error {
 	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins, updateReady: cfg.UpdateReady}
 	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
 	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
+	e.shared = cfg.ProjectSettings
+	if e.shared != nil {
+		if err := e.configureProject(e.shared.Values); err != nil {
+			fmt.Fprintln(os.Stderr, project.SettingsFile, err)
+		}
+	}
 	if e.prefs != nil {
 		if err := e.prefs.validate(); err != nil {
 			return err
@@ -403,6 +411,10 @@ func (e *studio) Shutdown(*core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if ctrl && key == platform.KeyPeriod {
+		e.openProjectPanel()
+		return
+	}
 	if ctrl && key == platform.KeyComma {
 		e.toggleSettings()
 		return

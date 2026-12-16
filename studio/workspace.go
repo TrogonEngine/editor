@@ -27,7 +27,9 @@ func (e *studio) gridSize() float32 {
 func (e *studio) windowTitle() string {
 	title := "Trogon Studio"
 	if e.options().TitleProject {
-		if root, err := filepath.Abs(e.root); err == nil {
+		if e.shared != nil && e.shared.Values.Name != "" {
+			title += "   /   " + e.shared.Values.Name
+		} else if root, err := filepath.Abs(e.root); err == nil {
 			title += "   /   " + filepath.Base(root)
 		}
 	}

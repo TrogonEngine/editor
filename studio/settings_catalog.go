@@ -14,6 +14,7 @@ type setting struct {
 	choices         []int
 	format          func(int) string
 	disabled        bool
+	control         *projectControl
 }
 
 type settingsSection struct {

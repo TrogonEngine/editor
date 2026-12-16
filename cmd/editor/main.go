@@ -94,6 +94,7 @@ func run() error {
 		}
 		return err
 	}
+	loadProject(&cfg)
 	bg := services{path: path, project: cfg.Project, cache: cache, version: version, installed: installed && cacheErr == nil}
 	feeds := bg.configure(prefs)
 	cfg.UpdateReady, cfg.Live, cfg.ApplySettings = feeds.Ready, feeds.Live, bg.save

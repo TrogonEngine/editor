@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/editor/project"
 )
 
 // Settings belong to the user, never to the project being opened.
@@ -164,6 +165,9 @@ type Feeds struct {
 }
 
 type preferences struct {
+	shared             *project.FileSettings
+	scoped             *Settings
+	draft              *projectDraft
 	prefs              *Settings
 	apply              func(Settings) (Feeds, error)
 	panelOpen          bool
@@ -177,6 +181,13 @@ type preferences struct {
 }
 
 func (e *studio) options() Settings {
+	if e.scoped != nil {
+		return *e.scoped
+	}
+	return e.personal()
+}
+
+func (e *studio) personal() Settings {
 	if e.prefs == nil {
 		return DefaultSettings()
 	}
@@ -198,7 +209,7 @@ func (e *studio) change(s Settings) {
 	if e.apply == nil {
 		return
 	}
-	old := e.options()
+	old := e.personal()
 	var feeds Feeds
 	err := s.validate()
 	if err == nil {
@@ -217,7 +228,10 @@ func (e *studio) change(s Settings) {
 		e.prefsMessage = "Saved. This change takes effect next time Studio opens."
 	}
 	e.prefs = &s
-	e.view.configure(s)
+	if e.shared != nil {
+		_ = e.configureProject(e.shared.Values)
+	}
+	e.view.configure(e.options())
 	if e.view.w != nil {
 		e.redraw()
 	}

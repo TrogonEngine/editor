@@ -137,6 +137,13 @@ func (e *studio) openScreen(a *core.App) error {
 	if d.locales, err = uiscreen.Locales(os.DirFS(filepath.Join(e.root, uiscreen.LocaleDir))); err != nil {
 		return err
 	}
+	if e.shared != nil {
+		for i, l := range d.locales {
+			if l.Name == e.shared.Values.Startup.Locale {
+				d.locale = i
+			}
+		}
+	}
 	if len(d.locales) > 0 {
 		options.Data.Text = func(key string) (string, bool) { return d.locales[d.locale].Text(key) }
 	}
@@ -208,6 +215,9 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 	d := &e.design
 	var err error
 	switch {
+	case ctrl && key == platform.KeyPeriod:
+		e.openProjectPanel()
+		return true
 	case ctrl && key == platform.KeyComma:
 		e.toggleSettings()
 		return true
