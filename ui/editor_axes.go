@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"image/draw"
 	"math"
 	"slices"
 
@@ -13,14 +12,25 @@ import (
 // Outlined strokes remain readable against bright and dark geometry.
 func (d chrome) axisLine(from, to image.Point, radius int, tint uint32) {
 	dx, dy := to.X-from.X, to.Y-from.Y
-	steps := max(1, absInt(dx), absInt(dy))
-	if steps > 256 {
+	if max(absInt(dx), absInt(dy)) > 256 {
 		return
 	}
-	line := solid(tint)
-	for k := 0; k <= steps; k++ {
-		x, y := from.X+dx*k/steps, from.Y+dy*k/steps
-		draw.Draw(d.RGBA, image.Rect(x-radius, y-radius, x+1+radius, y+1+radius), line, image.Point{}, draw.Src)
+	half := float64(radius) + .5
+	length := float64(dx*dx + dy*dy)
+	box := image.Rectangle{Min: from, Max: to}.Canon()
+	box.Max = box.Max.Add(image.Pt(1, 1))
+	box = box.Inset(-radius - 1).Intersect(d.Rect)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			px, py := float64(x-from.X), float64(y-from.Y)
+			t := 0.0
+			if length > 0 {
+				t = max(0, min(1, (px*float64(dx)+py*float64(dy))/length))
+			}
+			if a := half + .5 - math.Hypot(px-t*float64(dx), py-t*float64(dy)); a > 0 {
+				d.blend(image.Pt(x, y), tint, uint8(255*min(1, a)))
+			}
+		}
 	}
 }
 func absInt(i int) int {

@@ -37,6 +37,7 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 	}
 	label := func(s string) widget.Widget { return primitives.Text(s).FontSize(13).Color(muted).Bold() }
 	// Draw the viewport layer first so axes clip behind the dock.
+	d.halos(p)
 	for _, m := range p.Markers {
 		bg, fg := panel, accent
 		if m.Selected {
@@ -53,7 +54,9 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 		}
 	}
 	d.gizmo(p)
+	d.haloTags(p)
 	controls := p.Controls()
+	d.agentBar(p, controls)
 	l, r, b := p.Dock.Sizes(p.Width, p.Height)
 	d.top(p, controls)
 	d.tree(p, controls)

@@ -16,7 +16,8 @@ import (
 
 // Batch describes one keyed undo step, either field commands with optional
 // preconditions, or a list of new entities given by their components.
-// SessionID attributes field edits. A reconnect may change it.
+// SessionID attributes field edits. A reconnect may change it. An empty
+// IdempotencyKey makes a step that no retry can find.
 type Batch struct {
 	AgentID, IdempotencyKey string
 	SessionID               uint32
@@ -73,7 +74,11 @@ func (k requestKey) valid() bool {
 // revision with an I/O error means the edit took effect in memory. Retry
 // the same request to flush it without applying the edit twice.
 func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
-	key := requestKey{b.AgentID, b.IdempotencyKey}
+	key, ttl := requestKey{b.AgentID, b.IdempotencyKey}, 24*time.Hour
+	if key.Key == "" {
+		// The receipt still attributes the step, but holds no live key.
+		key.Key, ttl = uuid.NewV4().String(), 0
+	}
 	if !key.valid() || len(b.Label) > 200 || !utf8.ValidString(b.Label) || (b.Durability != "" && b.Durability != "synced") {
 		return BatchResult{}, core.Codef(core.CodeInvalid, "invalid agent, key, label or durability")
 	}
@@ -101,7 +106,7 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 	if err := j.requestSpace(now.UnixMilli()); err != nil {
 		return BatchResult{}, err
 	}
-	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(24 * time.Hour).UnixMilli(), Session: b.SessionID, Approved: b.Approved}
+	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(ttl).UnixMilli(), Session: b.SessionID, Approved: b.Approved}
 	if len(b.Spawns) != 0 {
 		err = d.spawnBatch(b, req)
 	} else {

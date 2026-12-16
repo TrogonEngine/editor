@@ -408,9 +408,9 @@ func (d chrome) viewBars(p ui.Editor, c ui.EditorControls) {
 
 // center draws a label centred on mid, clipped to the span [lo, hi).
 func (d chrome) center(mid, lo, hi, y int, txt string, sz int, fg, bg uint32, bold bool) {
-	w := textWidth(txt, sz, bold) + 8
+	w := textWidth(txt, sz, bold)
 	x := max(lo, mid-w/2)
-	d.label(x, y, min(w+6, hi-x), txt, sz, fg, bg, bold)
+	d.label(x, y, min(w+2, hi-x), txt, sz, fg, bg, bold)
 }
 
 func (d chrome) headingBar(x, w int) {
@@ -763,7 +763,7 @@ func (d chrome) inspector(p ui.Editor, c ui.EditorControls) {
 	d.line(x, y, r, bevel)
 	y += 12
 	if p.Lab != nil && p.Lab.Mission != nil {
-		d.section(x+12, y, r-24, "Agent guardrails")
+		d.section(x+12, y, r-24, "Proposal guardrails")
 		y += 33
 		scope := "Selection only"
 		if p.Lab.Mission.Attach {
@@ -832,7 +832,15 @@ func (d chrome) transformRow(p ui.Editor, index, row, r int) {
 		d.mount(cell, coal, border, border)
 		fg := [3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}[col]
 		d.label(cell.Min.X+6, y+8, 10, string("XYZ"[col]), 11, fg, coal, true)
-		d.label(cell.Min.X+17, y+7, cell.Dx()-19, value, 12, typeBright, coal, false)
+		room := cell.Dx() - 19
+		if !focus {
+			// A digit less tells more than an ellipsis.
+			for textWidth(value, 12, false) > room && strings.Contains(value, ".") {
+				value = strings.TrimSuffix(value, "°")
+				value = strings.TrimSuffix(value[:len(value)-1], ".")
+			}
+		}
+		d.label(cell.Min.X+17, y+7, room, value, 12, typeBright, coal, false)
 	}
 }
 
@@ -843,19 +851,27 @@ func (d chrome) outline(b image.Rectangle, c uint32) {
 	d.fill(image.Rect(b.Max.X-1, b.Min.Y+1, b.Max.X, b.Max.Y-1), c)
 }
 
-// Paint only the visible rings of the offset shadow. Do not blur or
-// read back the 3D texture under a menu.
+// shadow falls around b, a little below it, following rounded corners.
+// Do not blur or read back the 3D texture under a menu.
 func (d chrome) shadow(b image.Rectangle) {
-	for i := 1; i <= 18; i++ {
-		r := b.Inset(-i).Add(image.Pt(0, 5))
-		c := image.NewUniform(color.NRGBA{A: uint8((19 - i) * (19 - i) * 110 / 324)})
-		for _, strip := range []image.Rectangle{
-			image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+1),
-			image.Rect(r.Min.X, r.Max.Y-1, r.Max.X, r.Max.Y),
-			image.Rect(r.Min.X, r.Min.Y+1, r.Min.X+1, r.Max.Y-1),
-			image.Rect(r.Max.X-1, r.Min.Y+1, r.Max.X, r.Max.Y-1),
-		} {
-			draw.Draw(d.RGBA, strip, c, image.Point{}, draw.Over)
+	const reach, drop, corner = 20, 5, 10
+	at := b.Add(image.Pt(0, drop))
+	core := at.Inset(corner)
+	if b.Empty() || core.Empty() {
+		return
+	}
+	for y := max(at.Min.Y-reach, d.Rect.Min.Y); y < min(at.Max.Y+reach, d.Rect.Max.Y); y++ {
+		dy := float64(max(core.Min.Y-y, 0, y-core.Max.Y+1))
+		for x := max(at.Min.X-reach, d.Rect.Min.X); x < min(at.Max.X+reach, d.Rect.Max.X); x++ {
+			// What stands on the shadow hides it, but for its corners.
+			if x == b.Min.X+corner && y >= b.Min.Y && y < b.Max.Y {
+				x = b.Max.X - corner
+			}
+			dx := float64(max(core.Min.X-x, 0, x-core.Max.X+1))
+			fall := 1 - max(0, math.Sqrt(dx*dx+dy*dy)-corner)/reach
+			if fall > 0 {
+				d.blend(image.Pt(x, y), 0, uint8(110*fall*fall))
+			}
 		}
 	}
 }
