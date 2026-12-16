@@ -153,8 +153,10 @@ func (e *studio) run(ctx context.Context) error {
 // windowConfig describes Studio's window. The fields of the screen view need
 // the text that is typed, not only the keys.
 func (e *studio) windowConfig(log *slog.Logger) window.Config {
+	opts := e.options()
 	return window.Config{
-		Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, TextInput: true,
+		Title: e.windowTitle(), Width: opts.WindowWidth, Height: opts.WindowHeight, Logger: log, TextInput: true,
+		NoVSync: !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
 		NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn },
 	}
 }
@@ -164,9 +166,16 @@ func (*studio) Requires() []core.Capability {
 	return []core.Capability{platform.CapWindow, gfx.CapRenderer, world.Capability}
 }
 
-// smooth turns on the best edge filter the device has: four samples a pixel,
-// or FXAA in software. Grid lines and box edges shimmer without one.
-func smooth(r *render.Renderer) error {
+// The default requests four samples a pixel, with automatic fallback.
+func smooth(r *render.Renderer, mode int) error {
+	switch mode {
+	case 1:
+		return r.SetAntiAliasing(render.AAAuto)
+	case 2:
+		return r.SetAntiAliasing(render.AAFXAA)
+	case 3:
+		return r.SetAntiAliasing(render.AAOff)
+	}
 	if r.SetAntiAliasing(render.AAMSAA4x) == nil {
 		return nil
 	}
@@ -183,7 +192,7 @@ func (e *studio) Init(a *core.App) error {
 	if dev, ok := a.Resource[gfx.Device](); ok {
 		if surface, ok := dev.(gfx.SurfaceDevice); ok {
 			if r, ok := a.MustResource[gfx.Renderer]().(*render.Renderer); ok {
-				if err := smooth(r); err != nil {
+				if err := smooth(r, e.options().AntiAliasing); err != nil {
 					return err
 				}
 				if err := r.PrewarmBuiltins(surface.SurfaceFormat()); err != nil {
@@ -216,6 +225,9 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	e.view.focus = e.current().pose.Position
+	e.view.distance = float32(e.options().CameraDistance)
+	e.view.configure(e.options())
+	e.startView()
 	e.restore(e.resume)
 	if e.live != nil {
 		e.initLive()
@@ -261,10 +273,36 @@ func (e *studio) Build(a *core.App) error {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
 			}
+			if ev.Device == core.DeviceKeyboard && ev.Code >= platform.KeyF1 && ev.Code <= platform.KeyF12 && (ev.Kind == core.InputPress || ev.Kind == core.InputRelease) {
+				if ev.Kind == core.InputPress {
+					post(func() { e.functionShortcut(ev.Code) })
+				}
+				continue
+			}
+			if e.panelOpen && ev.Kind == core.InputText {
+				post(func() { e.searchText(rune(ev.X)) })
+				continue
+			}
+			blur := ev.Kind == core.InputFocus && ev.X == 0
 			if e.design.on && !e.panelOpen {
 				x, y := e.pointerX, e.pointerY
 				post(func() { e.designInput(ev, x, y) })
+				if blur {
+					post(e.lostFocus)
+				}
 				moved = false
+				continue
+			}
+			if blur {
+				post(e.lostFocus)
+			}
+			if ev.Kind == core.InputScroll {
+				x, y := e.pointerX, e.pointerY
+				post(func() {
+					if pt, _, ok := e.logicalAt(x, y); ok {
+						e.scrollView(pt, ev.Y)
+					}
+				})
 				continue
 			}
 			if ev.Kind == core.InputRelease && ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft {
@@ -341,7 +379,7 @@ func (e *studio) pollUpdate() {
 // painting it first if it changed.
 func (e *studio) present(out image.Point) error {
 	if e.painted != out {
-		e.paintAt(logical(out.X, out.Y, e.win.ScaleFactor()), out)
+		e.paintAt(e.displaySize(out.X, out.Y, e.win.ScaleFactor()), out)
 	}
 	e.upload, e.landDrawn = false, e.land.Uploads()
 	part := e.changed
@@ -365,11 +403,15 @@ func (e *studio) Shutdown(*core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
-	if ctrl && key == platform.KeyComma || e.panelOpen && key == platform.KeyEscape {
+	if ctrl && key == platform.KeyComma {
 		e.toggleSettings()
 		return
 	}
 	if e.panelOpen {
+		e.settingsKey(key, ctrl)
+		return
+	}
+	if key == keyPlay && e.play == nil && e.design.live == nil && e.conflict == nil && e.options().SaveBeforePlay && !e.savePending("Play paused") {
 		return
 	}
 	if e.design.on {
@@ -506,13 +548,13 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 			}
 		}
 	case key == platform.KeyQ:
-		e.view.yaw -= .25 * float32(e.options().OrbitPercent) / 100
+		e.orbit(-1)
 	case key == platform.KeyE:
-		e.view.yaw += .25 * float32(e.options().OrbitPercent) / 100
+		e.orbit(1)
 	case key == platform.KeyMinus:
-		e.view.distance = min(100, e.view.distance*1.2)
+		e.zoom(false)
 	case key == platform.KeyEqual:
-		e.view.distance = max(1, e.view.distance/1.2)
+		e.zoom(true)
 	default:
 		for axis, pair := range directions {
 			if key == pair[0] {
@@ -529,6 +571,9 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.fail(err)
 	}
 	e.refresh(id)
+	if key == platform.KeyTab && !ctrl {
+		e.focusPicked()
+	}
 	e.remember()
 	e.redraw()
 }

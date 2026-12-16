@@ -177,9 +177,7 @@ func (e *studio) applyLive(change LiveChange) {
 
 func (p painter) tint(c uint32) uint32 {
 	if p.e != nil {
-		if v, ok := p.e.colors[c]; ok {
-			return v
-		}
+		return p.e.studioColor(c)
 	}
 	return c
 }

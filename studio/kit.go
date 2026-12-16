@@ -308,7 +308,7 @@ func (p painter) content(r image.Rectangle, a action, c uint32, bold bool) {
 		return
 	}
 	x, x1 := r.Min.X+10, r.Max.X-8
-	if a.key != "" {
+	if a.key != "" && p.e.options().ButtonKeys {
 		x1 = p.keycap(x1+2, mid, a.key, quiet, rim) - 6
 	}
 	if a.icon != "" {

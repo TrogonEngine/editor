@@ -74,7 +74,7 @@ func (v *viewport) land(s *session) error {
 
 	// The grid is the floor of a scene without ground.
 	mesh := cubeMesh
-	if len(v.lands) > 0 {
+	if len(v.lands) > 0 || v.hideGrid {
 		mesh = uuid.UUID{}
 	}
 	for _, e := range v.grid {

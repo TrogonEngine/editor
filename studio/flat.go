@@ -87,31 +87,35 @@ func (e *studio) paintFlat(p painter) {
 	vp := e.viewRect(p.size)
 	p.fill(vp, 0x1f2225)
 	c := e.camera2D(vp)
-	lo, hi := e.plane(vp, vp.Min), e.plane(vp, vp.Max)
-	// Metre lines, every fifth one stronger, then the axes on top. Far out,
-	// where metre lines would crowd, only the strong ones stay.
-	shade := func(at float64) (uint32, bool) {
-		if math.Mod(at, 5) == 0 {
-			return 0x33383d, true
+	if e.options().Grid2D {
+		lo, hi := e.plane(vp, vp.Min), e.plane(vp, vp.Max)
+		// Metre lines, every fifth one stronger, then the axes on top. Far out,
+		// where metre lines would crowd, only the strong ones stay.
+		shade := func(at float64) (uint32, bool) {
+			if math.Mod(at, 5) == 0 {
+				return 0x33383d, true
+			}
+			return 0x272b2f, c.Scale >= 9
 		}
-		return 0x272b2f, c.Scale >= 9
-	}
-	for x := math.Ceil(float64(lo[0])); x <= float64(hi[0]); x++ {
-		if col, ok := shade(x); ok {
-			p.vline(c.Pixels(scene2d.Rect{X: float32(x)}).Min.X, vp.Min.Y, vp.Max.Y, col)
+		for x := math.Ceil(float64(lo[0])); x <= float64(hi[0]); x++ {
+			if col, ok := shade(x); ok {
+				p.vline(c.Pixels(scene2d.Rect{X: float32(x)}).Min.X, vp.Min.Y, vp.Max.Y, col)
+			}
+		}
+		for y := math.Ceil(float64(hi[1])); y <= float64(lo[1]); y++ {
+			if col, ok := shade(y); ok {
+				p.hline(vp.Min.X, vp.Max.X, c.Pixels(scene2d.Rect{Y: -float32(y)}).Min.Y, col)
+			}
 		}
 	}
-	for y := math.Ceil(float64(hi[1])); y <= float64(lo[1]); y++ {
-		if col, ok := shade(y); ok {
-			p.hline(vp.Min.X, vp.Max.X, c.Pixels(scene2d.Rect{Y: -float32(y)}).Min.Y, col)
+	if e.options().Axes2D {
+		origin := c.Pixels(scene2d.Rect{}).Min
+		if origin.X >= vp.Min.X && origin.X < vp.Max.X {
+			p.vline(origin.X, vp.Min.Y, vp.Max.Y, 0x4f7a4a)
 		}
-	}
-	origin := c.Pixels(scene2d.Rect{}).Min
-	if origin.X >= vp.Min.X && origin.X < vp.Max.X {
-		p.vline(origin.X, vp.Min.Y, vp.Max.Y, 0x4f7a4a)
-	}
-	if origin.Y >= vp.Min.Y && origin.Y < vp.Max.Y {
-		p.hline(vp.Min.X, vp.Max.X, origin.Y, 0x8f4742)
+		if origin.Y >= vp.Min.Y && origin.Y < vp.Max.Y {
+			p.hline(vp.Min.X, vp.Max.X, origin.Y, 0x8f4742)
+		}
 	}
 	s := e.flatScene(vp)
 	for _, q := range s.Quads(nil) {
@@ -122,6 +126,9 @@ func (e *studio) paintFlat(p painter) {
 			up := func(v uint8) uint32 { return uint32(v) + (255-uint32(v))/4 }
 			p.hline(r.Min.X, r.Max.X, r.Min.Y, up(q.Color.R)<<16|up(q.Color.G)<<8|up(q.Color.B))
 		}
+	}
+	if !e.options().Highlight {
+		return
 	}
 	clipped := func(r image.Rectangle, col uint32) { p.fill(r.Intersect(vp), col) }
 	for i, n := range e.nodes {
@@ -159,7 +166,8 @@ func (e *studio) layerSize() image.Point {
 	if e.size.X > 0 {
 		return e.size
 	}
-	return image.Pt(1280, 800)
+	s := e.options()
+	return e.displaySize(s.WindowWidth, s.WindowHeight, 1)
 }
 
 // addPiece spawns a tile, a goal or the player at the 2D view's focus, as

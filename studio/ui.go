@@ -30,7 +30,7 @@ type button struct {
 }
 
 func logical(w, h int, scale float64) image.Point {
-	s := max(1/max(1, scale), 960/float64(w), 600/float64(h))
+	s := max(1/max(0.1, scale), 960/float64(w), 600/float64(h))
 	return image.Pt(int(math.Round(float64(w)*s)), int(math.Round(float64(h)*s)))
 }
 
@@ -38,16 +38,13 @@ func logical(w, h int, scale float64) image.Point {
 func leftWidth(size image.Point) int  { return max(208, min(248, size.X/6)) }
 func rightWidth(size image.Point) int { return max(236, min(280, size.X/5)) }
 
-func viewportRect(size image.Point) image.Rectangle {
-	return image.Rect(leftWidth(size)+1, topH+1, size.X-rightWidth(size)-1, size.Y-footH-1)
-}
-
 // docks returns the panels beside the viewport. mid is the panel of a
 // graph, layout, screen or character, and empty without one.
 func (e *studio) docks(size image.Point) (leftDock, mid, rightDock image.Rectangle) {
 	v := e.viewRect(size)
 	leftDock = image.Rect(0, v.Min.Y, v.Min.X-1, v.Max.Y)
-	rightDock = image.Rect(size.X-rightWidth(size), v.Min.Y, size.X, v.Max.Y)
+	_, rw := e.dockWidths(size)
+	rightDock = image.Rect(size.X-rw, v.Min.Y, size.X, v.Max.Y)
 	if v.Max.X+1 < rightDock.Min.X {
 		mid = image.Rect(v.Max.X+1, v.Min.Y, rightDock.Min.X-1, v.Max.Y)
 	}
@@ -58,7 +55,7 @@ func (e *studio) panel(w, h int) image.Rectangle {
 	if w < 1 || h < 1 {
 		return image.Rectangle{}
 	}
-	size := logical(w, h, e.win.ScaleFactor())
+	size := e.displaySize(w, h, e.win.ScaleFactor())
 	r, out := e.viewRect(size), image.Pt(w, h)
 	return image.Rectangle{Min: toPixels(r.Min, size, out), Max: toPixels(r.Max, size, out)}
 }
@@ -134,6 +131,9 @@ func (e *studio) hit(pt, size image.Point, ctrl bool) {
 			return
 		}
 		e.pick(b.index, ctrl)
+		if !ctrl {
+			e.focusPicked()
+		}
 		e.remember()
 		e.redraw()
 		return
@@ -292,6 +292,16 @@ func (e *studio) paintTop(p painter) {
 	}
 
 	name, dirty := e.title()
+	if e.options().ShowPaths {
+		switch {
+		case e.design.on:
+			name = e.design.s.Path()
+		case e.char.on:
+			name = e.char.ed.Path()
+		default:
+			name = e.scene.Path
+		}
+	}
 	x, x1 := 50, group.Min.X-12
 	if e.apply != nil && e.play == nil && e.design.live == nil {
 		r := image.Rect(x1-32, mid-16, x1, mid+16)
@@ -327,12 +337,12 @@ func (e *studio) paintTop(p painter) {
 	edge := w - 12
 	if e.play != nil || e.design.live != nil {
 		r := image.Rect(edge-104, mid-15, edge, mid+15)
-		p.button(r, action{icon: "stop", label: "Stop", key: "F5", primary: true}, press(keyPlay, false))
+		p.button(r, action{icon: "stop", label: "Stop", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
 		p.put(image.Rect(group.Max.X+8, 0, r.Min.X-12, topH), "Playing a copy", theme.Small, theme.Orange, true, alignRight)
 		return
 	}
 	r := image.Rect(edge-104, mid-15, edge, mid+15)
-	p.button(r, action{icon: "play", label: "Play", key: "F5", primary: true}, press(keyPlay, false))
+	p.button(r, action{icon: "play", label: "Play", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
 	save := image.Rect(r.Min.X-8-80, r.Min.Y, r.Min.X-8, r.Max.Y)
 	p.button(save, action{icon: "save", label: "Save", off: !dirty && !e.unsaved()}, press(platform.KeyS, true))
 	for i, a := range []struct {
@@ -355,13 +365,13 @@ func (e *studio) hints() [][2]string {
 	undo := [2]string{"Ctrl+Z", "Undo"}
 	switch {
 	case e.design.live != nil:
-		return [][2]string{{"F5", "Stop"}}
+		return [][2]string{{functionKey(e.options().PlayKey), "Stop"}}
 	case e.design.on:
 		return [][2]string{{"Drag", "Move or resize"}, {"Arrows", "Move or reorder"}, {"Esc", "Container"}, {"Del", "Delete"}, {"Ctrl+L", "Language"}, undo, {"U", "3D view"}}
 	case e.char.aud != nil:
-		return [][2]string{{"Space", "Pause"}, {"Left Right", "Step a frame"}, {"Home", "Restart"}, {"F5", "Stop"}}
+		return [][2]string{{"Space", "Pause"}, {"Left Right", "Step a frame"}, {"Home", "Restart"}, {functionKey(e.options().PlayKey), "Stop"}}
 	case e.char.on:
-		return [][2]string{{"Tab", "Next slot"}, {"[ ]", "Swap part"}, {"M", "Next morph"}, {"− +", "Adjust"}, {"L", "Next line"}, {"F5", "Audition"}, undo}
+		return [][2]string{{"Tab", "Next slot"}, {"[ ]", "Swap part"}, {"M", "Next morph"}, {"− +", "Adjust"}, {"L", "Next line"}, {functionKey(e.options().PlayKey), "Audition"}, undo}
 	case e.flat:
 		return [][2]string{{"Drag", "Move"}, {"Arrows", "Nudge"}, {"− +", "Zoom"}, {"Tab", "Next"}, {"F", "Frame"}, undo, {"V", "3D view"}}
 	}
@@ -501,7 +511,7 @@ func (e *studio) paintScene(p painter) {
 	}
 	// The models of the assets folder, a page at a time.
 	var models []command
-	if l := e.library; l != nil && e.play == nil && !e.flat && len(l.models) > 0 {
+	if l := e.library; e.options().ShowModels && l != nil && e.play == nil && !e.flat && len(l.models) > 0 {
 		end := min(len(l.models), l.page+modelRows)
 		for _, m := range l.models[l.page:end] {
 			models = append(models, command{action{icon: "cube", label: modelName(m)}, button{field: "model/" + m, do: func() { e.placeModel(m) }}})
@@ -515,7 +525,7 @@ func (e *studio) paintScene(p painter) {
 		}
 	}
 	var tools []extension.Command
-	if e.play == nil && e.commands != nil {
+	if e.options().ShowExtensions && e.play == nil && e.commands != nil {
 		tools = e.commands.List()
 	}
 	bottom := dock.Max.Y

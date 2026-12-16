@@ -131,3 +131,8 @@ func TestUpdateNotice(t *testing.T) {
 		t.Fatal("update must only invalidate the overlay and leave the edit alone")
 	}
 }
+
+// viewportRect returns the default workspace bounds for scene interaction tests.
+func viewportRect(size image.Point) image.Rectangle {
+	return new(studio).viewRect(size)
+}
