@@ -12,6 +12,31 @@ Use **Ctrl+.** in Studio to set up one project. The **folder beside the gear** o
 
 **Ctrl+F** searches across sections. Click the middle of a choice to search its values. The arrow buttons beside the page count move through longer lists. **Esc** leaves a choice list or cancels the current text edit. **Cancel** closes the panel without writing the draft.
 
+## Save and compare setups
+
+Use a named profile for a recurring task such as level editing, presentation or testing on a smaller display. Each profile captures the game map, player window and renderer, Studio startup files, preview and project overrides. An inherited preference continues to use each developer’s own value. The project name, company, version and application ID stay shared.
+
+1. Make changes in Project settings. Open **Profiles**, enter a unique name such as `Art review` and choose **Save copy**. The copy reflects the draft at that moment. Names are case-sensitive and can contain up to 40 printable characters. **Default** is reserved.
+2. Choose **Review** to see the saved and draft values side by side. **Revert** restores one field or one profile entry. To save a new profile while keeping the previous default, revert the setup edits and leave the new profile entry in the draft.
+3. Choose **Apply** to write the draft and profiles to the same project file. **Cancel** discards all pending changes.
+4. To edit the new profile directly, launch Studio with its name.
+
+```sh
+editor -project /path/to/project -profile "Art review"
+```
+
+The footer identifies the setup being edited. A named launch saves setup changes to that profile. Launch without `-profile` to edit the default setup. Other profiles stay available under **Profiles**. To copy a different setup into the open one, pick it and choose **Compare**, then go back and confirm **Load into draft**. You can still revert fields before Apply. **Replace** updates a saved copy from the current draft. **Delete** removes a copy. Each of these actions requires a second click, then Apply to write the file.
+
+A missing profile name stops a normal launch. Explicit file flags still win over the profile's startup choices. A game host can call `project.ReadProfile(root, "Art review")` in place of `project.ReadSettings(root)` in the example below. The host chooses the name explicitly.
+
+## Adjust the 3D preview
+
+**Stage lighting** controls the background, sun color and direction, ambient fill and shadow distance. Turn on **Performance → Preview shadows** for shadows. **Camera & floor** controls elevation, opening heading, near clipping, grid spacing and colored axes. The heading changes on a new launch or when you edit it. Other adjustments preserve your current orbit.
+
+These controls affect the Studio preview only. A finer floor grid leaves snapping unchanged. Use **Editing → Snap spacing** to change movement. The floor is hidden on terrain and when **Viewport → 3D floor grid** is off.
+
+For planned settings, delivery order and plugin ownership, see the [Studio settings roadmap](https://github.com/TrogonEngine/trogon/blob/main/docs/settings-roadmap.md).
+
 ## Which settings take effect?
 
 | Scope | Behavior |

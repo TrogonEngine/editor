@@ -34,6 +34,8 @@ type Settings struct {
 	Window        Window                     `json:"window"`
 	Rendering     Rendering                  `json:"rendering"`
 	Startup       Startup                    `json:"startup"`
+	Preview       PreviewSettings            `json:"preview,omitzero"`
+	Profiles      map[string]Profile         `json:"profiles,omitempty"`
 	Studio        map[string]json.RawMessage `json:"studio,omitempty"`
 }
 
@@ -72,6 +74,8 @@ func DefaultSettings() Settings {
 type FileSettings struct {
 	root     string
 	original []byte
+	profile  string
+	base     Profile
 	Values   Settings
 }
 
@@ -166,6 +170,12 @@ func (s Settings) Validate() error {
 	if r.BudgetMB < 0 || r.BudgetMB > 65536 {
 		return errors.New("graphics budget must be 0 to 65536 MiB")
 	}
+	if err := s.Preview.validate(); err != nil {
+		return err
+	}
+	if err := s.validateProfiles(); err != nil {
+		return err
+	}
 	return s.paths(nil)
 }
 
@@ -236,7 +246,11 @@ func (f *FileSettings) Save(s Settings) error {
 	if err := s.CheckFiles(f.root); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(s, "", "  ")
+	disk, err := f.document(s)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}

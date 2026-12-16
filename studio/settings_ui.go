@@ -126,25 +126,30 @@ func (e *studio) paintSettings(p painter) {
 	left, edge := split+26, right-26
 	p.box(image.Rect(x, y, right, bottom), 12, theme.Rail, theme.Bevel)
 	p.vline(split, y+1, bottom-1, theme.Seam)
-	p.icon(icon, x+31, y+34, 20, theme.Jade)
-	p.text(image.Rect(x+52, y, split-8, y+68), heading, 17, theme.Bright, true)
+	mid := 34
+	if e.draft != nil {
+		mid = 24
+	}
+	p.icon(icon, x+31, y+mid, 20, theme.Jade)
+	p.text(image.Rect(x+52, y, split-8, y+2*mid), heading, 17, theme.Bright, true)
 	for i, page := range pages {
-		top := y + 70 + i*40
+		top, h := y+70+i*40, 36
 		if e.draft != nil {
-			top = y + 80 + i*36
+			h = 29
+			top = y + 62 + i*h
 			if i >= 4 {
-				top += 24
+				top += 20
 			}
 			if i == 0 || i == 4 {
 				group := "PROJECT"
 				if i == 4 {
-					group = "STUDIO OVERRIDES"
+					group = "STUDIO"
 				}
-				p.text(image.Rect(x+26, top-23, split-10, top-1), group, theme.Caption, theme.Quiet, true)
+				p.text(image.Rect(x+26, top-19, split-10, top-1), group, theme.Caption, theme.Quiet, true)
 			}
 		}
-		r := image.Rect(x+12, top, split-12, top+36)
-		on := e.page == i && e.query == ""
+		r := image.Rect(x+12, top, split-12, top+h)
+		on := e.page == i && e.query == "" && (e.draft == nil || e.draft.mode == "")
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
 			p.box(r, 6, theme.Selected, theme.Selected)
@@ -152,14 +157,21 @@ func (e *studio) paintSettings(p painter) {
 		} else if p.over(r) {
 			p.box(r, 6, theme.Steel, theme.Steel)
 		}
-		p.icon(page.icon, r.Min.X+20, top+18, 16, tint)
-		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+36), page.title, theme.Body, fg, on)
+		p.icon(page.icon, r.Min.X+20, top+h/2, 16, tint)
+		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+h), page.title, theme.Body, fg, on)
 		p.register(r, button{field: "settings/" + page.icon, do: func() {
 			if e.draft != nil {
-				e.draft.picker = nil
+				e.profilePage("")
 			}
 			e.page, e.query, e.resultPage, e.searching = i, "", 0, false
 		}})
+	}
+	if e.draft != nil {
+		e.profileTabs(p, x, y)
+		if e.draft.mode != "" && !e.picking() {
+			e.paintProfilePage(p, x, y, left, edge, bottom)
+			return
+		}
 	}
 	page := pages[e.page]
 	title, rows := page.title, page.rows
@@ -243,6 +255,8 @@ func (e *studio) paintSettings(p painter) {
 				notice = "Shared project information. Apply to save your changes."
 			case "assets":
 				notice = "Studio defaults apply on next open. Explicit flags win."
+			case "light", "grid":
+				notice = "Studio preview only. Changes take effect on Apply."
 			case "play":
 				notice = "Player defaults for games that read project settings."
 			case "shaded-cube":

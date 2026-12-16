@@ -68,6 +68,8 @@ func (e *studio) configureProject(s project.Settings) error {
 }
 
 type projectDraft struct {
+	profile string
+	profilePanel
 	file      *project.FileSettings
 	values    project.Settings
 	paths     map[string][]string
@@ -93,13 +95,16 @@ func (e *studio) openProjectPanel() {
 	}
 	e.page, e.resultPage, e.query, e.searching = 0, 0, "", false
 	e.painted = image.Point{}
-	d := &projectDraft{values: project.DefaultSettings()}
+	d := &projectDraft{values: project.DefaultSettings(), profile: e.profileName}
 	e.draft = d
+	if e.shared != nil {
+		d.profile = e.shared.ProfileName()
+	}
 	d.reload(e.root)
 }
 
 func (d *projectDraft) reload(root string) {
-	f, err := project.ReadSettings(root)
+	f, err := project.ReadProfile(root, d.profile)
 	if err == nil {
 		_, err = resolveStudio(DefaultSettings(), f.Values)
 	}
@@ -109,6 +114,8 @@ func (d *projectDraft) reload(root string) {
 	}
 	d.file, d.values = f, f.Values
 	d.values.Studio = maps.Clone(f.Values.Studio)
+	d.values.Profiles = maps.Clone(f.Values.Profiles)
+	d.profilePanel = profilePanel{}
 	d.input, d.picker, d.failed, d.message = nil, nil, false, ""
 	d.paths = make(map[string][]string)
 	d.locales = nil
@@ -152,6 +159,11 @@ func (e *studio) applyProject() {
 		e.painted = image.Point{}
 		return
 	}
+	oldHeading := 0
+	if e.shared != nil {
+		oldHeading = e.shared.Values.Preview.Heading
+	}
+	headingChanged := s.Preview.Heading != oldHeading
 	e.shared = d.file
 	e.scoped = nil
 	if len(s.Studio) > 0 {
@@ -163,6 +175,10 @@ func (e *studio) applyProject() {
 	}
 	e.toggleSettings()
 	if e.view.w != nil {
+		if err := e.view.preview(s.Preview, headingChanged); err != nil {
+			e.fail(fmt.Errorf("settings saved, preview failed: %w", err))
+			return
+		}
 		e.redraw()
 	}
 	e.status = "Project settings saved    /    Startup changes apply on next open"
@@ -172,6 +188,7 @@ func (e *studio) applyProject() {
 // choices, while a text input points directly to its draft field.
 type projectControl struct {
 	text    *string
+	number  *int
 	choices []string
 	index   int
 	set     func(int)
@@ -303,6 +320,7 @@ func playerNumber(id, label, help string, field *int, initial int, choices []int
 		names[i] = format(v)
 	}
 	row := projectChoice(id, label, help, names, slices.Index(choices, *field), func(i int) { *field = choices[i] })
+	row.control.number = field
 	row.control.reset = func() { *field = initial }
 	return row
 }
@@ -343,6 +361,7 @@ func (d *projectDraft) sections(e *studio) []settingsSection {
 			playerNumber("budget", "Video memory budget", "Limit texture detail under load.", &r.BudgetMB, 0, []int{0, 256, 512, 1024, 2048, 4096, 8192, 16384}, units(" MiB", "Device limit")),
 		}},
 	}
+	sections = append(sections, previewSections(&s.Preview)...)
 	opts, _ := resolveStudio(e.personal(), *s)
 	for _, sec := range opts.projectSections() {
 		for i, row := range sec.rows {

@@ -84,7 +84,7 @@ Up to four live tools can each run 32 steps. A step moves the selection in local
 
 ## Project settings
 
-Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 49 project controls. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
+Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 59 project controls. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
 
 | Section | What it controls |
 | --- | --- |
@@ -92,7 +92,11 @@ Click the **folder beside the gear**, press **Ctrl+.** or choose **Project setti
 | Maps & startup | Game map and the separate scenes, screen, character and preview language that Studio opens |
 | Player window | Player width, height, resizing, vertical sync and frame limit |
 | Rendering | Low, Medium and High presets plus anti-aliasing, resolution scale, shadow size, sun cascades and video memory budget |
+| Stage lighting | Preview background, sun color and direction, ambient light and shadow distance |
+| Camera & floor | Camera elevation, initial heading, near clipping, grid spacing and 3D axes |
 | Studio overrides | 30 controls across Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
+
+Use **Profiles** to save a named copy, compare it with the draft or load a different setup. **Review** shows pending changes and lets you revert individual fields. Open a named setup directly with `editor -project /path/to/project -profile "Art review"`. Studio edits that profile while keeping the default setup intact. Identity is shared.
 
 **Apply** or **Ctrl+S** saves the draft to `trogon.project.json` in the project root. Commit this file to share defaults with your team. **Cancel** discards the draft. **Reload from disk** replaces the draft with the latest saved values. Studio checks for changes on disk before replacing the file. Automatic restarts wait for the panel to close.
 
@@ -117,6 +121,7 @@ CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scen
 | Flag | What it does |
 | --- | --- |
 | `-project` | Project directory |
+| `-profile` | Open and edit an existing named project setup. Omit to use the default. |
 | `-scene` | Scenes to open, relative to the project, separated by commas. Overrides Studio maps for this launch. |
 | `-screen` | [Screen file](docs/screens.md) to open, created when saved. An empty value disables it. Without a project override the default is `screens/hud.screen`. |
 | `-character` | [Character preset](docs/characters.md) to open |
