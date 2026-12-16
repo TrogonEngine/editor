@@ -2,7 +2,7 @@
 
 The scene editor: 3D and 2D scenes, screens and characters, with undo across scenes, recovery after a crash and Play on a copy.
 
-[Guide](https://trogonengine.github.io/guide/#editor) · [All modules](https://trogonengine.github.io/#modules) · [Changelog](CHANGELOG.md)
+[Documentation](https://trogonengine.github.io/docs/editor/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
 
 ## Run it
 
