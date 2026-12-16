@@ -1,0 +1,416 @@
+package studio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"uuid"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/trogonengine/assets"
+	"github.com/trogonengine/assets/bake"
+	"github.com/trogonengine/assets/link"
+	"github.com/trogonengine/core"
+	contract "github.com/trogonengine/core/contracts/assets"
+	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/browser"
+	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/render/testscene"
+)
+
+// library serves what the viewport draws: Studio's own shapes, and the files
+// of the project's assets folder. Files of Blender and other programs there
+// are converted first, and all of them again when they change on disk.
+type library struct {
+	*assets.MemSource // Studio's shapes
+	baker             *bake.Baker
+	tools             *link.Link
+	log               *slog.Logger
+
+	// Studio's goroutine owns these.
+	group  *core.TaskGroup
+	models []string // paths in the assets folder, sorted
+	page   int      // first row of the list
+
+	report func(note string, models []string, err error) // from any goroutine
+}
+
+// openLibrary opens the assets folder of a project, if it has one. Every file
+// in it gets a .meta file that holds its ID, as in a bake.
+func openLibrary(project string, tools []link.Tool, log *slog.Logger) (*library, error) {
+	l := &library{MemSource: assets.NewMemSource(), log: log, report: func(string, []string, error) {}}
+	for _, b := range testscene.Assets() {
+		if err := l.Put(b); err != nil {
+			return nil, err
+		}
+	}
+	root := filepath.Join(project, "assets")
+	if info, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+		return l, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var err error
+	if l.baker, err = bake.Open(bake.Config{Root: root, Log: log}); err != nil {
+		return nil, fmt.Errorf("assets: %w", err)
+	}
+	if l.tools, err = link.New(link.Config{From: root, Tools: tools, Log: log}); err != nil {
+		return nil, errors.Join(fmt.Errorf("assets: %w", err), l.baker.Close())
+	}
+	return l, nil
+}
+
+// close releases the folder, once the app that reads it has shut down.
+func (l *library) close() error {
+	if l.baker == nil {
+		return nil
+	}
+	return errors.Join(l.tools.Close(), l.baker.Close())
+}
+
+// Open implements assets.Source.
+func (l *library) Open(ctx context.Context, g contract.GUID) ([]byte, error) {
+	b, err := l.MemSource.Open(ctx, g)
+	if err != nil && l.baker != nil {
+		return l.baker.Open(ctx, g)
+	}
+	return b, err
+}
+
+// WatchRoot implements assets.ChangeSource.
+func (l *library) WatchRoot() string { return l.baker.WatchRoot() }
+
+// Changed implements assets.ChangeSource.
+func (l *library) Changed(ctx context.Context, paths []string) ([]contract.GUID, error) {
+	done, linkErr := l.tools.Changed(ctx, paths)
+	for _, r := range done {
+		if r.Err == nil {
+			paths = append(paths, r.Output) // so it shows without another round
+		}
+	}
+	ids, err := l.baker.Changed(ctx, paths)
+	note := converted(done)
+	if note == "" && len(ids) > 0 {
+		note = "Updated " + path.Base(paths[0])
+	}
+	l.tell(ctx, note, errors.Join(linkErr, failed(done), err))
+	return ids, err
+}
+
+// start converts what changed while Studio was closed, in the background,
+// and lists the models.
+func (l *library) start(a *core.App) (err error) {
+	if l.baker == nil {
+		return nil
+	}
+	if l.group, err = a.NewTaskGroup("studio.library", nil); err != nil {
+		return err
+	}
+	return l.group.Go("sync", func(ctx context.Context) error {
+		l.tell(ctx, "", nil) // what is there already
+		done, err := l.tools.Sync(ctx)
+		if len(done) > 0 || err != nil {
+			var outputs []string
+			for _, r := range done {
+				outputs = append(outputs, r.Output)
+			}
+			_, changed := l.baker.Changed(ctx, outputs)
+			l.tell(ctx, converted(done), errors.Join(err, failed(done), changed))
+		}
+		return nil
+	})
+}
+
+func converted(done []link.Result) string {
+	done = slices.DeleteFunc(slices.Clone(done), func(r link.Result) bool { return r.Err != nil })
+	switch len(done) {
+	case 0:
+		return ""
+	case 1:
+		return "Converted " + path.Base(done[0].Source)
+	}
+	return fmt.Sprintf("Converted %d files", len(done))
+}
+
+// failed is the first failure: the status line shows one.
+func failed(done []link.Result) error {
+	for _, r := range done {
+		if r.Err != nil {
+			return fmt.Errorf("%s: %w", r.Source, r.Err)
+		}
+	}
+	return nil
+}
+
+// tell lists the models again and reports. A shutdown is not news.
+func (l *library) tell(ctx context.Context, note string, err error) {
+	var models []string
+	root, openErr := os.OpenRoot(l.baker.WatchRoot())
+	if openErr == nil {
+		var items []browser.Item
+		items, openErr = browser.ListContext(ctx, root)
+		for _, it := range items {
+			if it.Importer == (bake.GLTFImporter{}).Name() {
+				models = append(models, it.Path)
+			}
+		}
+		_ = root.Close()
+	}
+	if ctx.Err() == nil {
+		l.report(note, models, errors.Join(err, openErr))
+	}
+}
+
+// model bakes and reads the model at path p.
+func (l *library) model(ctx context.Context, p string) (*contract.Model, error) {
+	r, err := l.baker.Bake(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range r.Outputs {
+		if o.Kind != contract.KindModel {
+			continue
+		}
+		b, err := l.baker.Open(ctx, o.GUID)
+		if err != nil {
+			return nil, err
+		}
+		_, a, err := contract.Decode(b, contract.DefaultLimits())
+		if err != nil {
+			return nil, err
+		}
+		return a.(*contract.Model), nil
+	}
+	return nil, fmt.Errorf("%s holds no scene", p)
+}
+
+// openAssets starts the library and has its reports reach the status line.
+func (e *studio) openAssets(a *core.App) error {
+	if e.library == nil {
+		return nil
+	}
+	e.library.report = func(note string, models []string, err error) {
+		if err := a.Post(func() {
+			e.library.models = models
+			e.library.page = min(e.library.page, max(0, len(models)-1)/modelRows*modelRows)
+			switch {
+			case err != nil:
+				e.fail(err)
+			case note != "" && e.play == nil:
+				e.status = note
+			}
+			e.redraw()
+		}); err != nil {
+			e.library.log.Warn("studio: an asset report was lost", "err", err)
+		}
+	}
+	return e.library.start(a)
+}
+
+const modelRows = 6 // of the list in the hierarchy's dock
+
+// modelName is what people call the model at path p: "crate" for
+// props/crate.glb and for props/crate.blend.glb.
+func modelName(p string) string {
+	name := strings.TrimSuffix(path.Base(p), path.Ext(p))
+	for _, t := range link.Tools() {
+		if ext := path.Ext(name); slices.Contains(t.Extensions(), strings.ToLower(ext)) {
+			return strings.TrimSuffix(name, ext)
+		}
+	}
+	return name
+}
+
+// placeModel reads the model at path p in the background, then puts it into
+// the scene in the middle of the view.
+func (e *studio) placeModel(p string) {
+	scene, at := e.scene, e.view.focus
+	e.status = "Loading " + p
+	post := e.view.w.App().Post
+	if err := e.library.group.Go("place", func(ctx context.Context) error {
+		m, err := e.library.model(ctx, p)
+		return post(func() {
+			if err == nil {
+				err = e.addModel(scene, modelName(p), m, at)
+			}
+			if err != nil {
+				e.fail(err)
+			}
+			e.redraw()
+		})
+	}); err != nil {
+		e.fail(err)
+	}
+}
+
+func (e *studio) addModel(scene *project.Scene, name string, m *contract.Model, at mgl32.Vec3) error {
+	switch {
+	case e.play != nil:
+		return errors.New("stop Play before editing the document")
+	case e.scene != scene:
+		return errors.New("the scene changed before the model was ready")
+	}
+	entities := modelEntities(name, m, at)
+	if len(entities) == 0 {
+		return fmt.Errorf("%s holds no meshes", name)
+	}
+	if err := scene.Document.Replace("Add "+name, nil, entities); err != nil {
+		return err
+	}
+	e.group = nil
+	e.refresh(entities[0].ID)
+	e.remember()
+	e.status = "Added " + name
+	return nil
+}
+
+// modelEntities gives a model as entities that share its meshes, so that a new
+// version of the file shows in the scene. The first is the whole model: the
+// only node, or an entity that holds all others.
+func modelEntities(name string, m *contract.Model, at mgl32.Vec3) []world.SceneEntity {
+	used := make([]bool, len(m.Nodes))
+	n := 0
+	for i, node := range slices.Backward(m.Nodes) { // parents come first
+		if used[i] = used[i] || !node.Mesh.IsZero(); used[i] {
+			n++
+			if node.Parent >= 0 {
+				used[node.Parent] = true
+			}
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	entity := func(name string, pos, scale [3]float32, rot [4]float32) world.SceneEntity {
+		out := world.SceneEntity{ID: uuid.NewV4(), Components: []world.SceneComponent{{Name: "world.transform", Fields: []world.SceneField{
+			{ID: 1, Value: core.Vec3Value(pos)}, {ID: 2, Value: core.QuatValue(rot)}, {ID: 3, Value: core.Vec3Value(scale)},
+		}}}}
+		if t, err := core.NewText(name); err == nil && name != "" {
+			out.Components = append(out.Components, world.SceneComponent{Name: "world.name", Fields: []world.SceneField{{ID: 1, Value: core.TextValue(t)}}})
+		}
+		return out
+	}
+	var out []world.SceneEntity
+	if n > 1 {
+		out = append(out, entity(name, at, [3]float32{1, 1, 1}, [4]float32{0, 0, 0, 1}))
+	}
+	ids := make([]uuid.UUID, len(m.Nodes))
+	for i, node := range m.Nodes {
+		if !used[i] {
+			continue
+		}
+		pos, label := node.Translation, node.Name
+		if n == 1 {
+			pos, label = at, name
+		}
+		ent := entity(label, pos, node.Scale, node.Rotation)
+		ids[i] = ent.ID
+		if n > 1 {
+			parent := out[0].ID
+			if node.Parent >= 0 {
+				parent = ids[node.Parent]
+			}
+			ent.Components = append(ent.Components, world.SceneComponent{Name: "world.parent", Fields: []world.SceneField{{ID: 1, Value: core.UUIDValue(parent)}}})
+		}
+		if !node.Mesh.IsZero() {
+			ent.Components = append(ent.Components, world.SceneComponent{Name: "gfx.mesh_instance", Fields: []world.SceneField{{ID: 1, Value: core.UUIDValue(uuid.UUID(node.Mesh))}}})
+		}
+		out = append(out, ent)
+	}
+	return out
+}
+
+// meshes follows the project's meshes that the viewport shows: their size,
+// for picking, and whether they are loaded.
+type meshes struct {
+	reg    contract.Registry
+	scope  contract.ScopeID
+	loaded map[uuid.UUID]*meshState
+}
+
+type meshState struct {
+	h        contract.Handle
+	revision uint32
+	used     bool
+	ok       bool
+	center   mgl32.Vec3
+	half     mgl32.Vec3
+}
+
+func (m *meshes) init(a *core.App) (err error) {
+	reg, ok := a.Resource[contract.Registry]()
+	if !ok {
+		return nil
+	}
+	m.reg, m.loaded = reg, map[uuid.UUID]*meshState{}
+	m.scope, err = reg.NewScope("studio")
+	return err
+}
+
+// get asks for a mesh and reports its state, which changes as it loads.
+func (m *meshes) get(g uuid.UUID) *meshState {
+	if m.reg == nil || g == (uuid.UUID{}) {
+		return &meshState{}
+	}
+	s := m.loaded[g]
+	if s == nil {
+		s = &meshState{}
+		if h, err := m.reg.Request(m.scope, contract.GUID(g), contract.KindMesh); err == nil {
+			s.h = h
+		}
+		m.loaded[g] = s
+		m.read(s)
+	}
+	s.used = true
+	return s
+}
+
+func (m *meshes) read(s *meshState) bool {
+	st := m.reg.Status(s.h)
+	if st.State != contract.StateReady || st.Revision == s.revision {
+		return false
+	}
+	s.revision = st.Revision
+	mesh, ok := m.reg.Mesh(s.h)
+	if s.ok = ok; ok {
+		lo, hi := mgl32.Vec3(mesh.Bounds.Min), mgl32.Vec3(mesh.Bounds.Max)
+		s.center, s.half = lo.Add(hi).Mul(.5), hi.Sub(lo).Mul(.5)
+	}
+	return true
+}
+
+// poll reports whether a mesh arrived or changed since the last call.
+func (m *meshes) poll() bool {
+	changed := false
+	for _, s := range m.loaded {
+		changed = m.read(s) || changed
+	}
+	return changed
+}
+
+// sweep lets go of the meshes that nothing asked for since the last sweep.
+func (m *meshes) sweep() {
+	for g, s := range m.loaded {
+		if !s.used {
+			_ = m.reg.Release(m.scope, s.h)
+			delete(m.loaded, g)
+		}
+		s.used = false
+	}
+}
+
+// authoredMesh is what an entity draws in a game, if anything.
+func authoredMesh(st world.Store, e world.Entity) gfx.MeshInstance {
+	if m, ok := st.Get(e, gfx.MeshInstanceComponentID).(*gfx.MeshInstance); ok {
+		return *m
+	}
+	return gfx.MeshInstance{}
+}

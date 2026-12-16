@@ -9,10 +9,10 @@ require (
 	github.com/gogpu/gpucontext v0.32.1
 	github.com/gogpu/gputypes v0.9.2
 	github.com/qmuntal/gltf v0.29.0
-	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239
+	github.com/trogonengine/assets v0.1.0-alpha.4.0.20261216114718-b7ca8b5510f9
 	github.com/trogonengine/canvas v0.1.0-alpha.1.0.20261215163708-199d1b9a6aa6
 	github.com/trogonengine/characters v0.1.0-alpha.3
-	github.com/trogonengine/core v0.1.0-alpha.2.0.20261216012016-6174856538c8
+	github.com/trogonengine/core v0.1.0-alpha.4.0.20261216071904-d414a25c8c23
 	github.com/trogonengine/gpu v0.0.0-20261215163710-fbc50f2bd0f4
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5.0.20261215163741-0061457d5736

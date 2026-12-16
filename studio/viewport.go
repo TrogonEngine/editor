@@ -12,16 +12,20 @@ import (
 	"github.com/trogonengine/render/testscene"
 )
 
-const verticalFOV = .88
+const (
+	verticalFOV = .88
+	groupSize   = .15 // of the box that stands for a model with several parts
+)
 
 type vec = mgl32.Vec3
 
-// The preview world owns the camera, lighting, grid and one unit-cube
-// proxy per transform. None of these become authored scene components.
+// The preview world owns the camera, lighting, grid and one proxy per
+// transform: its mesh, or a unit cube. None of these become authored scene components.
 type viewport struct {
 	w             *core.World
 	camera        world.Entity
 	cubes         []world.Entity
+	meshes        meshes
 	focus         vec
 	distance, yaw float32
 }
@@ -54,6 +58,9 @@ func (v *viewport) init(a *core.App) error {
 		return err
 	}
 	v.w = w
+	if err := v.meshes.init(a); err != nil {
+		return err
+	}
 	v.distance, v.yaw = 8, .56
 	st, _ := world.StoreOf(w)
 	t := world.Transform{Rotation: mgl32.QuatIdent(), Scale: vec{1, 1, 1}}
@@ -115,6 +122,21 @@ func (v *viewport) sync(s *session) error {
 		tr.Position, tr.Rotation, tr.Scale = n.pose.Position, n.pose.Rotation, n.pose.Scale.Mul(.5)
 		m := st.Get(v.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
 		m.Color = [...]mgl32.Vec4{{.22, .24, .27, 1}, {.14, .22, .15, 1}, {.62, .34, .06, 1}, {.60, .12, .09, 1}}[n.kind]
+		m.Mesh, m.Material = uuid.UUID(testscene.MeshGUID(testscene.ShapeCube)), uuid.UUID{}
+		if own := v.meshes.get(n.mesh.Mesh); own.ok {
+			tr.Scale = n.pose.Scale
+			*m = n.mesh
+			// The selection tints a mesh, whose own colours stay visible.
+			if i == s.selected {
+				m.Color = mgl32.Vec4{m.Color[0] * .35, m.Color[1], m.Color[2] * .7, m.Color[3]}
+			} else if s.marked(n.id) {
+				m.Color = mgl32.Vec4{m.Color[0] * .6, m.Color[1], m.Color[2] * .85, m.Color[3]}
+			}
+			continue
+		}
+		if n.holds {
+			tr.Scale = vec{groupSize, groupSize, groupSize}.Mul(.5)
+		}
 		if n.tint != 0 {
 			m.Color = mgl32.Vec4{float32(n.tint>>16&255) / 255, float32(n.tint>>8&255) / 255, float32(n.tint&255) / 255, 1}
 		}
@@ -125,6 +147,7 @@ func (v *viewport) sync(s *session) error {
 			m.Color = mgl32.Vec4{.04, .52, .36, 1}
 		}
 	}
+	v.meshes.sweep()
 	cam := st.Get(v.camera, world.TransformComponentID).(*world.Transform)
 	cam.Rotation = v.rotation()
 	cam.Position = cam.Rotation.Rotate(vec{0, 0, v.distance}).Add(v.focus)
@@ -164,8 +187,16 @@ func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
 		q := n.pose.Rotation.Conjugate()
 		d, p := q.Rotate(dir), q.Rotate(eye.Sub(n.pose.Position))
 		near, far := float32(.05), best
+		center, size := vec{}, vec{.5, .5, .5}
+		if s := v.meshes.loaded[n.mesh.Mesh]; s != nil && s.ok {
+			center, size = s.center, s.half
+		} else if n.holds {
+			size = vec{groupSize, groupSize, groupSize}.Mul(.5)
+			n.pose.Scale = vec{1, 1, 1}
+		}
 		for axis := range 3 {
-			half := float32(math.Abs(float64(n.pose.Scale[axis])) * .5)
+			half := float32(math.Abs(float64(n.pose.Scale[axis]))) * size[axis]
+			p[axis] -= center[axis] * n.pose.Scale[axis]
 			if d[axis] == 0 {
 				if p[axis] < -half || p[axis] > half {
 					far = -1

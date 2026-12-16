@@ -52,6 +52,21 @@ F5 plays a copy of the scene. Moves during Play change only the copy, and Ctrl c
 
 After a crash, `-recover` reopens the same scenes, selections and undo history. When a scene also changed on disk, each field in conflict waits for 1 (keep mine) or 2 (keep disk) before you can save.
 
+## Models from Blender
+
+Put a `.blend`, `.fbx`, `.obj`, `.usd` or `.glb` file into the project's
+`assets` folder. It appears under **Models**: click it to add it to the scene.
+Save the file in Blender, and Studio shows the new shape and materials at once,
+wherever the model is used. Positions of the parts are copied when you add a
+model; add it again to take over new ones.
+
+Studio runs your own Blender for this, in the background. Inkscape drawings and
+compressed audio work the same way. Details, and an add-on that sends changes
+without saving: [assets](https://github.com/TrogonEngine/assets#work-in-blender-and-other-programs).
+
+Studio writes a `.meta` file with a lasting ID beside each file in `assets`.
+Commit it with the file.
+
 ## 2D maps
 
 V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields. F5 plays a fixed route, with the same result after save, reload and undo or redo. See [2D maps](docs/2d.md) for what is missing.
