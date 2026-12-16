@@ -232,7 +232,7 @@ func modelName(p string) string {
 // placeModel reads the model at path p in the background, then puts it into
 // the scene in the middle of the view.
 func (e *studio) placeModel(p string) {
-	scene, at := e.scene, e.view.focus
+	scene, at := e.scene, e.view.above(e.view.focus, 0)
 	e.status = "Loading " + p
 	post := e.view.w.App().Post
 	if err := e.library.group.Go("place", func(ctx context.Context) error {

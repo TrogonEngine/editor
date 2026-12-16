@@ -19,12 +19,16 @@ const (
 
 type vec = mgl32.Vec3
 
+var cubeMesh = uuid.UUID(testscene.MeshGUID(testscene.ShapeCube))
+
 // The preview world owns the camera, lighting, grid and one proxy per
 // transform: its mesh, or a unit cube. None of these become authored scene components.
 type viewport struct {
 	w             *core.World
 	camera        world.Entity
 	cubes         []world.Entity
+	grid          []world.Entity // hidden where there is ground
+	lands         []uuid.UUID    // the terrains in w
 	meshes        meshes
 	focus         vec
 	distance, yaw float32
@@ -48,7 +52,7 @@ func cube(st world.Store, pos, scale vec, tint mgl32.Vec4) (world.Entity, error)
 	if err != nil {
 		return e, err
 	}
-	*c.(*gfx.MeshInstance) = gfx.MeshInstance{Mesh: uuid.UUID(testscene.MeshGUID(testscene.ShapeCube)), Color: tint}
+	*c.(*gfx.MeshInstance) = gfx.MeshInstance{Mesh: cubeMesh, Color: tint}
 	return e, nil
 }
 
@@ -76,7 +80,12 @@ func (v *viewport) init(a *core.App) error {
 		return err
 	}
 	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
-	if _, err = cube(st, vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.036, .040, .044, 1}); err != nil {
+	floor := func(pos, scale vec, tint mgl32.Vec4) error {
+		e, err := cube(st, pos, scale, tint)
+		v.grid = append(v.grid, e)
+		return err
+	}
+	if err = floor(vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.036, .040, .044, 1}); err != nil {
 		return err
 	}
 	for i := -10; i <= 10; i++ {
@@ -84,13 +93,13 @@ func (v *viewport) init(a *core.App) error {
 		if i == 0 {
 			color = mgl32.Vec4{.16, .34, .62, 1}
 		}
-		if _, err = cube(st, vec{float32(i), -.504, 0}, vec{.006, .003, 10}, color); err != nil {
+		if err = floor(vec{float32(i), -.504, 0}, vec{.006, .003, 10}, color); err != nil {
 			return err
 		}
 		if i == 0 {
 			color = mgl32.Vec4{.62, .17, .14, 1}
 		}
-		if _, err = cube(st, vec{0, -.503, float32(i)}, vec{10, .003, .006}, color); err != nil {
+		if err = floor(vec{0, -.503, float32(i)}, vec{10, .003, .006}, color); err != nil {
 			return err
 		}
 	}
@@ -103,6 +112,9 @@ func (v *viewport) rotation() mgl32.Quat {
 
 func (v *viewport) sync(s *session) error {
 	st, _ := world.StoreOf(v.w)
+	if err := v.land(s); err != nil {
+		return err
+	}
 	for len(v.cubes) > len(s.nodes) {
 		i := len(v.cubes) - 1
 		if err := st.Destroy(v.cubes[i]); err != nil {
@@ -122,7 +134,11 @@ func (v *viewport) sync(s *session) error {
 		tr.Position, tr.Rotation, tr.Scale = n.pose.Position, n.pose.Rotation, n.pose.Scale.Mul(.5)
 		m := st.Get(v.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
 		m.Color = [...]mgl32.Vec4{{.22, .24, .27, 1}, {.14, .22, .15, 1}, {.62, .34, .06, 1}, {.60, .12, .09, 1}}[n.kind]
-		m.Mesh, m.Material = uuid.UUID(testscene.MeshGUID(testscene.ShapeCube)), uuid.UUID{}
+		m.Mesh, m.Material = cubeMesh, uuid.UUID{}
+		if n.land != nil {
+			m.Mesh = uuid.UUID{} // the ground is drawn, not a box for it
+			continue
+		}
 		if own := v.meshes.get(n.mesh.Mesh); own.ok {
 			tr.Scale = n.pose.Scale
 			*m = n.mesh
@@ -150,7 +166,7 @@ func (v *viewport) sync(s *session) error {
 	v.meshes.sweep()
 	cam := st.Get(v.camera, world.TransformComponentID).(*world.Transform)
 	cam.Rotation = v.rotation()
-	cam.Position = cam.Rotation.Rotate(vec{0, 0, v.distance}).Add(v.focus)
+	cam.Position = v.eye()
 	st.Touch()
 	return nil
 }
@@ -159,7 +175,7 @@ func (v *viewport) sync(s *session) error {
 func (v *viewport) ray(r image.Rectangle, pt image.Point) (eye, dir vec) {
 	k := float32(math.Tan(verticalFOV/2)) / float32(r.Dy())
 	dir = v.rotation().Rotate(vec{float32(2*pt.X-r.Min.X-r.Max.X) * k, float32(r.Min.Y+r.Max.Y-2*pt.Y) * k, -1})
-	return v.rotation().Rotate(vec{0, 0, v.distance}).Add(v.focus), dir
+	return v.eye(), dir
 }
 
 // ground intersects the ray through pt with the horizontal plane at
@@ -184,6 +200,9 @@ func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
 	eye, dir := v.ray(r, pt)
 	best, hit := float32(math.MaxFloat32), -1
 	for i, n := range nodes {
+		if n.land != nil {
+			continue
+		}
 		q := n.pose.Rotation.Conjugate()
 		d, p := q.Rotate(dir), q.Rotate(eye.Sub(n.pose.Position))
 		near, far := float32(.05), best

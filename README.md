@@ -67,6 +67,10 @@ without saving: [assets](https://github.com/TrogonEngine/assets#work-in-blender-
 Studio writes a `.meta` file with a lasting ID beside each file in `assets`.
 Commit it with the file.
 
+## Terrain
+
+**Terrain** under the hierarchy gives the scene a generated world, and the viewport shows it in place of the grid. The inspector's −/+ buttons change the seed, the view distance and the rest, each as one undo step. Settings that do not go together are explained there. New markers and models land on the ground. The scene keeps the settings, not the triangles: a game draws and stands on the same ground with the [terrain plugin](https://github.com/TrogonEngine/worlds). Pass your own to Studio for your colours and trees.
+
 ## 2D maps
 
 V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields. F5 plays a fixed route, with the same result after save, reload and undo or redo. See [2D maps](docs/2d.md) for what is missing.
