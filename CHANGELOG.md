@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.0-alpha.5 - 2026-12-16
+
+### Breaking changes
+
+- feat(studio)!: a new look, one .screen editor and plugin commands ([#21](https://github.com/TrogonEngine/editor/pull/21))
+
+### Added
+
+- feat(ui): shape menu and HUD labels, and use the trogonengine module paths ([#20](https://github.com/TrogonEngine/editor/pull/20))
+- feat(studio): draw Studio's UI on the GPU, and run plugin commands ([#22](https://github.com/TrogonEngine/editor/pull/22))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.4...v0.1.0-alpha.5)
+
 ## v0.1.0-alpha.4 - 2026-12-14
 
 ### Added
