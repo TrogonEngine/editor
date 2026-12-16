@@ -45,13 +45,21 @@ type Config struct {
 	Plugins []core.Plugin
 	// UpdateReady optionally receives the version prepared for the next launch.
 	// The standalone command owns the update. Embedders can leave this nil.
-	UpdateReady <-chan string
+	UpdateReady    <-chan string
+	RestartIdle    time.Duration // zero keeps upgrades for the next normal launch
+	PrepareRestart PrepareRestart
+	Resume         *Resume // restore view state alongside journal recovery
+	Live           <-chan LiveChange
 }
 
 // Run opens the window and returns when it closes. Call it from the main
 // goroutine after runtime.LockOSThread.
 func Run(ctx context.Context, cfg Config) error {
 	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins, updateReady: cfg.UpdateReady}
+	e.restart, e.idle, e.resume, e.live = cfg.PrepareRestart, cfg.RestartIdle, cfg.Resume, cfg.Live
+	if e.resume != nil {
+		e.recover = true
+	}
 	return e.run(ctx)
 }
 
@@ -67,30 +75,35 @@ type studio struct {
 	charPath              string // the character preset of the character view
 	char                  characterView
 	recover, upload, ctrl bool
-	updateReady           <-chan string
-	updateVersion         string
-	status                string
-	failed                string // the status that reports the last error
-	events                []core.InputEvent
-	pointerX, pointerY    float32
-	painted               image.Point     // pixels of the last paint, zero when it is out of date
-	layer                 *image.RGBA     // the paint, without a gpu
-	gpu                   *gpuUI          // draws the paint in the window's frame, nil for layer
-	changed               image.Rectangle // redrawn inside the layer since it was shown
-	size                  image.Point     // the overlay in logical points
-	mouse                 image.Point     // the pointer, in logical points
-	labels                labels
-	buttons               []button
-	drag                  *drag
-	land                  *terrain.Plugin
-	landDrawn             uint64 // land's uploads when the window last drew
-	fieldTop              int    // first row of the 2D inspector's page
-	ticks                 int    // simulation ticks since the last preview step
-	commands              *extension.Registry
-	library               *library // the project's assets; nil in tests
-	plugins               []core.Plugin
-	log                   *slog.Logger
-	err                   error
+	restart               PrepareRestart
+	idle                  time.Duration
+	quietSince            time.Time
+	resume                *Resume
+	liveState
+	updateReady        <-chan string
+	updateVersion      string
+	status             string
+	failed             string // the status that reports the last error
+	events             []core.InputEvent
+	pointerX, pointerY float32
+	painted            image.Point     // pixels of the last paint, zero when it is out of date
+	layer              *image.RGBA     // the paint, without a gpu
+	gpu                *gpuUI          // draws the paint in the window's frame, nil for layer
+	changed            image.Rectangle // redrawn inside the layer since it was shown
+	size               image.Point     // the overlay in logical points
+	mouse              image.Point     // the pointer, in logical points
+	labels             labels
+	buttons            []button
+	drag               *drag
+	land               *terrain.Plugin
+	landDrawn          uint64 // land's uploads when the window last drew
+	fieldTop           int    // first row of the 2D inspector's page
+	ticks              int    // simulation ticks since the last preview step
+	commands           *extension.Registry
+	library            *library // the project's assets; nil in tests
+	plugins            []core.Plugin
+	log                *slog.Logger
+	err                error
 }
 
 func (e *studio) run(ctx context.Context) error {
@@ -194,10 +207,20 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	e.view.focus = e.current().pose.Position
+	e.restore(e.resume)
+	if e.live != nil {
+		e.initLive()
+	}
 	if err := e.view.sync(&e.session); err != nil {
 		return err
 	}
-	return e.openAssets(a)
+	if err := e.openAssets(a); err != nil {
+		return err
+	}
+	if e.resume != nil {
+		e.resume.Opened = true
+	}
+	return nil
 }
 
 func (e *studio) Build(a *core.App) error {
@@ -218,6 +241,7 @@ func (e *studio) Build(a *core.App) error {
 		post(func() {
 			e.stepDesign(time.Now())
 			e.pollUpdate()
+			e.pollLive()
 		})
 		if e.view.meshes.poll() {
 			post(e.redraw)
@@ -265,6 +289,15 @@ func (e *studio) Build(a *core.App) error {
 		if moved {
 			x, y := e.pointerX, e.pointerY
 			post(func() { e.pointer(x, y) })
+		}
+		// Decide only after processing the entire frame, including its last input.
+		if e.restart != nil {
+			hadInput := len(events) > 0
+			post(func() {
+				if e.tryRestart(time.Now(), hadInput) {
+					a.RequestQuit()
+				}
+			})
 		}
 	}}); err != nil {
 		return err

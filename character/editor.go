@@ -255,3 +255,6 @@ func (e *Editor) publish(data []byte) error {
 
 // Close closes the journal. Unsaved edits stay in it for recovery.
 func (e *Editor) Close() error { return e.journal.Document().Close() }
+
+// FlushJournal makes pending preset edits durable without saving the preset.
+func (e *Editor) FlushJournal() error { return e.journal.Document().RetryJournal() }

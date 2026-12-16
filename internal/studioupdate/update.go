@@ -100,14 +100,19 @@ func suffix() string {
 // Build outside any project or workspace. Only a checked tag is taken from
 // GitHub. Go resolves this fixed package through its proxy and checksum database.
 func install(ctx context.Context, dir, tag string) error {
-	cmd := exec.CommandContext(ctx, "go", "install", "-p=2", command+"@"+tag)
+	cmd := goCommand(ctx, dir, "install", "-p=2", command+"@"+tag)
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func goCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOBIN="+dir, "CGO_ENABLED=0", "GOOS="+runtime.GOOS,
 		"GOARCH="+runtime.GOARCH, "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local",
 		"GOPROXY=https://proxy.golang.org", "GOSUMDB=sum.golang.org", "GONOSUMDB=",
 		"GOPRIVATE=", "GONOPROXY=", "GOINSECURE=")
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return cmd
 }
 
 func fingerprint(path, tag string) (string, error) {

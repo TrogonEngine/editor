@@ -15,18 +15,46 @@ editor -project /path/to/project -scene scenes/marker.scene
 
 The executable goes into `GOBIN`, normally `$(go env GOPATH)/bin`. Keep Go on your PATH. From the repository root you can run `editor` without arguments to open the minimal project.
 
-On launch, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
+On launch and every hour while open, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
 
-When a release is available, Studio builds that exact tag using the public Go module proxy and checksum database. It verifies the executable and stages it under `Trogon/Studio` in your user cache. When the status bar says **Reopen for Studio** followed by a version, save your work and reopen normally. No session is restarted for you. Closing before the build finishes cancels it. Studio tries again on a later launch.
+Studio builds the published tag using the Go module proxy and checksum database. It verifies the executable and stages it under `Trogon/Studio` in your user cache.
+
+- **Live changes** apply in the same window when only [the Studio theme and scripted extensions](studio/live.json) and release metadata change. Project assets already reload as you edit them.
+- **Compiled changes** switch to a new process after one minute without input. The status bar announces the pending update. Studio waits through Play, auditions, drags, unresolved conflicts and unsaved look drafts. It flushes recovery journals and records your session before handing over the project. The new window restores open scenes, selections, camera and active view. Unsaved edits remain unsaved.
+
+If a checkpoint fails, the current editor stays open. If the new build cannot open the session, Studio tries the original build once with automatic updates off. Closing the window during a build cancels it.
 
 | Command | Result |
 | --- | --- |
 | `editor -version` | Show which build would start, including an update ready to use. |
 | `editor -check-update` | Check published releases without installing anything. |
 | `editor -update` | Prepare an update now and exit. |
+| `editor -update-idle=0` | Defer compiled changes until the next time you open Studio. |
+| `editor -live-reload=false` | Ignore the project override and use full updates for all releases. |
 | `editor -auto-update=false` | Run the original installation without checking for or loading updates. |
 
 A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it. If you need to return to the original installation, start with `-auto-update=false`. Your project and its recovery journals stay in place.
+
+### Try live reload
+
+Save this as `studio.live.json` at the root of an open project. Within a second, the status bar changes color and **Raise selection** appears under **Extensions**. Click it to move selected objects up, then press Ctrl+Z to undo the whole command.
+
+```json
+{
+  "theme": {"status": "#1c5187", "accent": "#73e1c8"},
+  "extensions": [
+    {
+      "id": "tools.raise",
+      "label": "Raise selection",
+      "script": [{"move": [0, 1, 0]}, {"snap": 0.25}]
+    }
+  ]
+}
+```
+
+The file overrides the built-in settings. Delete it to restore them. Invalid changes leave the last working settings in place. Theme keys are `accent`, `selection`, `panel`, `status`, `text` and `muted`, each a six-digit RGB color.
+
+Up to four live tools can each run 32 steps. A step moves the selection in local XYZ coordinates or snaps it to a positive grid spacing. Scripts run only on a click. Native Go plugins and general-purpose code require a compiled update.
 
 ## Run from source
 

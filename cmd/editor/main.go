@@ -5,12 +5,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/trogonengine/editor/internal/studioupdate"
@@ -22,6 +24,9 @@ func main() {
 	runtime.LockOSThread()
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errOpening) {
+			os.Exit(failedToOpen)
+		}
 		os.Exit(1)
 	}
 }
@@ -37,7 +42,13 @@ func run() error {
 	check := flag.Bool("check-update", false, "check for a newer Studio release and exit")
 	update := flag.Bool("update", false, "prepare the latest compatible Studio release and exit")
 	showVersion := flag.Bool("version", false, "print the Studio version and exit")
-	var cfg studio.Config
+	resume, err := readResume()
+	if err != nil {
+		return err
+	}
+	cfg := studio.Config{Resume: resume}
+	hot := flag.Bool("live-reload", true, "reload Studio themes and scripted extensions while open")
+	flag.DurationVar(&cfg.RestartIdle, "update-idle", time.Minute, "switch to a prepared Studio build after this much idle time (0 waits for next launch)")
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
 	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "screen file relative to project, such as ui/settings.screen, created when saved; empty for none")
@@ -48,7 +59,7 @@ func run() error {
 		return fmt.Errorf("choose -check-update or -update")
 	}
 	cache, cacheErr := studioupdate.Cache()
-	if *auto && cacheErr == nil {
+	if *auto && cacheErr == nil && resume == nil {
 		// Forward every argument, including the project and recovery flags.
 		// Only a failure to start is safe to retry in the original editor.
 		path, err := studioupdate.Ready(cache, version)
@@ -71,29 +82,36 @@ func run() error {
 		if *update && cacheErr != nil {
 			return cacheErr
 		}
-		_, err := prepare(context.Background(), cache, version, *update)
+		tag, err := prepare(context.Background(), cache, version, *update)
+		if err == nil && tag != "" {
+			fmt.Printf("Studio %s is ready. Reopen Studio to update.\n", tag)
+		}
 		return err
 	}
-	if *auto && cacheErr == nil && semver.IsValid(version) {
-		ctx, cancel := context.WithCancel(context.Background())
-		ready := make(chan string, 1)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			tag, err := prepare(ctx, cache, version, true)
-			if err != nil && ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "Studio update deferred:", err)
-			} else if tag != "" {
-				ready <- tag
-			}
-		}()
-		cfg.UpdateReady = ready
-		defer func() {
-			cancel()
-			<-done
-		}()
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	var live chan studio.LiveChange
+	if *hot {
+		live = make(chan studio.LiveChange, 2)
+		cfg.Live = live
+		workers.Go(func() { watch(ctx, cfg.Project, live, time.Second) })
 	}
-	return studio.Run(context.Background(), cfg)
+	h := handoff{cache: cache, current: version}
+	if *auto && cacheErr == nil && semver.IsValid(version) {
+		ready := make(chan string, 1)
+		cfg.UpdateReady = ready
+		workers.Go(func() { updates(ctx, cache, version, ready, live) })
+		if cfg.RestartIdle > 0 {
+			cfg.PrepareRestart = h.prepare
+		}
+	}
+	err = studio.Run(context.Background(), cfg)
+	cancel()
+	workers.Wait()
+	if err != nil && resume != nil && !resume.Opened {
+		err = errors.Join(errOpening, err)
+	}
+	return h.finish(err)
 }
 
 func prepare(ctx context.Context, cache, version string, install bool) (string, error) {
@@ -117,6 +135,5 @@ func prepare(ctx context.Context, cache, version string, install bool) (string, 
 	if err := studioupdate.Stage(ctx, cache, version, tag); err != nil {
 		return "", err
 	}
-	fmt.Printf("Studio %s is ready. Reopen Studio to update.\n", tag)
 	return tag, nil
 }
