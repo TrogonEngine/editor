@@ -2,100 +2,213 @@ package studio
 
 import (
 	"image"
-	"image/color"
 	"image/draw"
+	"math"
 	"slices"
 
+	"github.com/trogonengine/editor/ui"
 	"github.com/trogonengine/ui/event"
 	"github.com/trogonengine/ui/geometry"
-	"github.com/trogonengine/ui/offscreen"
-	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/style"
 	"github.com/trogonengine/ui/widget"
 )
 
-// surface is what paint draws on, in logical points: the CPU layer
-// (raster), or the operations that the window's canvas replays (recorder).
-type surface interface {
+// target is what the painter draws on, in pixels: the CPU layer (raster), or
+// the operations that the window's canvas replays (recorder).
+type target interface {
 	fill(r image.Rectangle, c uint32)
-	// text draws one line over a background that fills r, clipped to r.
-	text(r image.Rectangle, str string, size int, fg, bg uint32, bold bool)
-	// image blends img, which has r's size, over what r holds.
-	image(r image.Rectangle, img *image.RGBA)
-}
-
-// label is the widget that both surfaces draw a text with, in a box of
-// height h: the measuring, the padding and the line breaking are shared.
-func label(str string, size int, fg uint32, bold bool, h int) widget.Widget {
-	t := primitives.Text(str).FontSize(float32(size)).Color(widget.Hex(fg))
-	if bold {
-		t.Bold()
-	}
-	return primitives.HBox(t).PaddingXY(9, float32(h-size-4)/2)
+	// box draws a box in a style given in pixels.
+	box(r image.Rectangle, s style.Style)
+	icon(name string, at image.Point, size int, c uint32)
+	// text draws a line whose baseline starts at at.
+	text(at image.Point, k labelKey)
+	// image shows img, which no other image of the paint covers. version
+	// changes with its pixels. A second call replaces the first one's.
+	image(r image.Rectangle, img *image.RGBA, version int)
 }
 
 // raster paints the layer that window.Plugin.DrawOverlay uploads, with the
 // CPU.
-type raster struct{ layer *image.RGBA }
+type raster struct {
+	layer  *image.RGBA
+	labels *labels
+}
 
 func (s raster) fill(r image.Rectangle, c uint32) {
-	bg := color.RGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 255}
-	draw.Draw(s.layer, r, image.NewUniform(bg), image.Point{}, draw.Src)
+	draw.Draw(s.layer, r, image.NewUniform(rgba(c)), image.Point{}, draw.Src)
 }
 
-func (s raster) text(r image.Rectangle, str string, size int, fg, bg uint32, bold bool) {
-	out := offscreen.NewRenderer(r.Dx(), r.Dy(), offscreen.WithBackground(widget.Hex(bg)))
-	out.Render(label(str, size, fg, bold, r.Dy()))
-	draw.Draw(s.layer, r, out.Image(), image.Point{}, draw.Src)
+func (s raster) box(r image.Rectangle, look style.Style) {
+	_ = style.Draw(s.layer, r, s.layer.Rect, look, nil) // fails only for a missing material
 }
 
-func (s raster) image(r image.Rectangle, img *image.RGBA) {
-	draw.Draw(s.layer, r, img, img.Rect.Min, draw.Over)
+func (s raster) icon(name string, at image.Point, size int, c uint32) {
+	ui.DrawIcon(s.layer, name, at, size, c)
 }
 
-// op is one recorded drawing operation: an image if img is set, a text if
-// size is, or else a fill with bg.
+func (s raster) text(at image.Point, k labelKey) {
+	v := s.labels.get(k)
+	draw.Draw(s.layer, v.img.Rect.Add(at.Sub(image.Pt(1, int(v.ascent)))), v.img, image.Point{}, draw.Over)
+}
+
+func (s raster) image(r image.Rectangle, img *image.RGBA, _ int) {
+	draw.Draw(s.layer, r, img, img.Rect.Min, draw.Src)
+}
+
+// op is one recorded drawing operation.
 type op struct {
-	r      image.Rectangle
-	str    string
-	size   int
-	fg, bg uint32
-	bold   bool
-	img    *image.RGBA
+	kind opKind
+	r    image.Rectangle // an icon's and a text's starts at their point
+	c    uint32
+	look style.Style
+	name string // of an icon
+	text labelKey
+	img  *image.RGBA
+	ver  int
 }
+
+type opKind uint8
+
+const (
+	opFill opKind = iota
+	opBox
+	opIcon
+	opText
+	opImage
+)
 
 // recorder keeps the operations of a paint for a canvas to replay.
 type recorder struct{ ops []op }
 
-func (s *recorder) fill(r image.Rectangle, c uint32) { s.ops = append(s.ops, op{r: r, bg: c}) }
-
-func (s *recorder) text(r image.Rectangle, str string, size int, fg, bg uint32, bold bool) {
-	s.ops = append(s.ops, op{r: r, str: str, size: size, fg: fg, bg: bg, bold: bold})
+func (s *recorder) fill(r image.Rectangle, c uint32) {
+	s.ops = append(s.ops, op{kind: opFill, r: r, c: c})
 }
 
-func (s *recorder) image(r image.Rectangle, img *image.RGBA) {
-	s.ops = append(s.ops, op{r: r, img: img})
+func (s *recorder) box(r image.Rectangle, look style.Style) {
+	s.ops = append(s.ops, op{kind: opBox, r: r, look: look})
 }
 
-// replay draws the fills and texts of ops on a canvas. Like draw.Draw, it
-// ignores empty rectangles.
-func replay(canvas widget.Canvas, ops []op) {
-	ctx := widget.NewContext() // the fonts of raster's labels, not the App theme's
+func (s *recorder) icon(name string, at image.Point, size int, c uint32) {
+	s.ops = append(s.ops, op{kind: opIcon, r: image.Rectangle{Min: at, Max: at.Add(image.Pt(size, size))}, name: name, c: c})
+}
+
+func (s *recorder) text(at image.Point, k labelKey) {
+	s.ops = append(s.ops, op{kind: opText, r: image.Rectangle{Min: at, Max: at}, text: k})
+}
+
+func (s *recorder) image(r image.Rectangle, img *image.RGBA, version int) {
+	o := op{kind: opImage, r: r, img: img, ver: version}
+	if i := slices.IndexFunc(s.ops, isImage); i >= 0 {
+		s.ops[i] = o
+		return
+	}
+	s.ops = append(s.ops, o)
+}
+
+func isImage(o op) bool { return o.kind == opImage }
+
+// spriteKey names a picture of a box or an icon.
+type spriteKey struct {
+	size image.Point
+	look style.Style
+	name string
+	c    uint32
+}
+
+// sprites are the boxes and icons that a canvas has no operations for, such
+// as gradients and soft shadows. They look as on the CPU layer. Like labels,
+// they are kept while consecutive replays show them.
+type sprites struct{ old, live map[spriteKey]*image.RGBA }
+
+func (s *sprites) begin() {
+	s.old, s.live = s.live, make(map[spriteKey]*image.RGBA, len(s.live))
+}
+
+func (s *sprites) get(k spriteKey, size image.Point, paint func(*image.RGBA)) *image.RGBA {
+	img, ok := s.live[k]
+	if !ok {
+		if img, ok = s.old[k]; !ok {
+			img = image.NewRGBA(image.Rectangle{Max: size})
+			paint(img)
+		}
+		s.live[k] = img
+	}
+	return img
+}
+
+// reach is how far the shadows of a style go past its box.
+func reach(s style.Style) int {
+	n := 0.0
+	for _, d := range []style.Shadow{s.Shadow, s.Ambient} {
+		if d.Color.A > 0 {
+			n = max(n, d.Blur*1.5+d.Spread+math.Abs(float64(d.Offset.X)), d.Blur*1.5+d.Spread+math.Abs(float64(d.Offset.Y)))
+		}
+	}
+	return int(math.Ceil(n))
+}
+
+// plain reports whether a box is one colour without a border.
+func plain(s style.Style) bool {
+	return s.Fill.Top == s.Fill.Bottom && s.Fill.Top.A == 255 && s.Fill.Material == "" &&
+		s.Border.Width == 0 && s.Shadow.Color.A == 0 && s.Ambient.Color.A == 0 && s.Inset.Color.A == 0
+}
+
+// replay draws ops on a canvas whose points are pixels.
+func (s *sprites) replay(canvas widget.Canvas, ops []op) {
+	s.begin()
+	// The GPU draws the images of a scene over its shapes, whatever their
+	// order. So what lies on an image has to be one too.
+	var images []image.Rectangle
+	draw := func(img *image.RGBA, at image.Point) {
+		canvas.DrawImage(img, point(at))
+		images = append(images, img.Rect.Add(at))
+	}
 	for _, o := range ops {
-		if o.r.Empty() {
-			continue
+		covers := slices.ContainsFunc(images, o.r.Overlaps)
+		switch o.kind {
+		case opFill:
+			switch {
+			case o.r.Empty():
+			case covers:
+				size := o.r.Size()
+				draw(s.get(spriteKey{size: size, c: o.c}, size, func(img *image.RGBA) {
+					raster{layer: img}.fill(img.Rect, o.c)
+				}), o.r.Min)
+			default:
+				canvas.DrawRect(rect(o.r), widget.Hex(o.c))
+			}
+		case opBox:
+			if o.r.Empty() {
+				continue
+			}
+			if plain(o.look) && !covers {
+				c := o.look.Fill.Top
+				canvas.DrawRoundRect(rect(o.r), widget.Hex(uint32(c.R)<<16|uint32(c.G)<<8|uint32(c.B)), float32(o.look.Radius))
+				continue
+			}
+			m := reach(o.look)
+			size := o.r.Size().Add(image.Pt(2*m, 2*m))
+			img := s.get(spriteKey{size: size, look: o.look}, size, func(img *image.RGBA) {
+				_ = style.Draw(img, img.Rect.Inset(m), img.Rect, o.look, nil)
+			})
+			draw(img, o.r.Min.Sub(image.Pt(m, m)))
+		case opIcon:
+			// An icon may be wider than high.
+			n := o.r.Dy()
+			size := image.Pt(2*n, 2*n)
+			img := s.get(spriteKey{size: size, name: o.name, c: o.c}, size, func(img *image.RGBA) {
+				ui.DrawIcon(img, o.name, image.Pt(n, n), n, o.c)
+			})
+			draw(img, o.r.Min.Sub(image.Pt(n, n)))
+		case opText:
+			// The canvas centres the line box of Inter, whose ascent and
+			// descent these are, in the bounds.
+			const ascent, descent = .96875, .2412
+			k := o.text
+			px := float32(k.size)
+			b := geometry.NewRect(float32(o.r.Min.X), float32(o.r.Min.Y)-ascent*px, float32(len(k.text)+1)*2*px, (ascent+descent)*px)
+			canvas.DrawText(k.text, b, px, widget.Hex(k.c), k.bold, widget.TextAlignLeft)
 		}
-		r := rect(o.r)
-		canvas.DrawRect(r, widget.Hex(o.bg))
-		if o.str == "" {
-			continue
-		}
-		w := label(o.str, o.size, o.fg, o.bold, o.r.Dy())
-		w.Layout(ctx, geometry.Loose(r.Size()))
-		canvas.PushClip(r)
-		canvas.PushTransform(r.Min)
-		widget.DrawTree(w, ctx, canvas)
-		canvas.PopTransform()
-		canvas.PopClip()
 	}
 }
 
@@ -103,11 +216,13 @@ func rect(r image.Rectangle) geometry.Rect {
 	return geometry.NewRect(float32(r.Min.X), float32(r.Min.Y), float32(r.Dx()), float32(r.Dy()))
 }
 
+func point(p image.Point) geometry.Point { return geometry.Pt(float32(p.X), float32(p.Y)) }
+
 // chrome is the root widget of the window's ui App: Studio's whole UI,
 // transparent where paint drew nothing. Its own scene has what was painted
-// before the screen preview, its children are the preview and what was
-// painted over it, such as the selection's outline. Each is retained on the
-// GPU and repainted only when it changes.
+// before the screen view's picture, its children are the picture and what
+// was painted after it. Each is retained on the GPU and repainted only when
+// it changes.
 type chrome struct {
 	layer
 	shot preview
@@ -117,7 +232,8 @@ type chrome struct {
 // layer is a retained list of operations that covers the window.
 type layer struct {
 	widget.WidgetBase
-	ops []op
+	ops     []op
+	sprites sprites
 }
 
 func (l *layer) Layout(_ widget.Context, c geometry.Constraints) geometry.Size {
@@ -129,7 +245,7 @@ func (l *layer) Layout(_ widget.Context, c geometry.Constraints) geometry.Size {
 // Event ignores events: Studio hit tests its own buttons.
 func (*layer) Event(widget.Context, event.Event) bool { return false }
 
-func (l *layer) Draw(_ widget.Context, canvas widget.Canvas) { replay(canvas, l.ops) }
+func (l *layer) Draw(_ widget.Context, canvas widget.Canvas) { l.sprites.replay(canvas, l.ops) }
 
 // set replaces the operations and reports whether they differ.
 func (l *layer) set(ops []op) bool {
@@ -168,10 +284,10 @@ func (c *chrome) Draw(ctx widget.Context, canvas widget.Canvas) {
 	}
 }
 
-// split returns the operations before the screen preview, the preview and
-// the ones after it. A paint draws at most one image.
+// split returns the operations before the screen view's picture, the picture
+// and the ones after it.
 func split(ops []op) (under []op, shot op, over []op) {
-	i := slices.IndexFunc(ops, func(o op) bool { return o.img != nil })
+	i := slices.IndexFunc(ops, isImage)
 	if i < 0 {
 		return ops, op{}, nil
 	}

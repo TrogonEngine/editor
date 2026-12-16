@@ -140,7 +140,7 @@ func (e *studio) save() {
 		return
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 		return
 	}
 	e.conflict, e.decisions = nil, nil

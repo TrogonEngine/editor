@@ -11,6 +11,7 @@ import (
 	"github.com/trogonengine/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/style/studio"
 )
 
 // EditorOverlay leaves the viewport transparent. The caller retains this
@@ -98,7 +99,7 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 		paint(x+w-98, ui.MaterialHex, 78, 36, swatch, primitives.HBox())
 		for i, v := range m.RGB {
 			y := ui.MaterialSlider + ui.MaterialStride*i
-			c := widget.Hex([3]uint32{0xf58a78, 0x70e0ac, 0x91bcff}[i])
+			c := widget.Hex([3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}[i])
 			paint(x+18, y, 24, 24, panel, text(string("RGB"[i]), 16, c))
 			paint(x+w-42, y, 40, 24, panel, text(fmt.Sprint(v), 14, light))
 			paint(x+48, y+7, w-96, 8, ink, primitives.HBox())
@@ -147,7 +148,7 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 			bg, fg := panel, light
 			value := item.Value
 			if i%2 == 1 {
-				bg = widget.Hex(0x1c2630)
+				bg = widget.Hex(raised)
 			}
 			if item.ReadOnly {
 				fg = muted
@@ -156,7 +157,7 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 			if i == f.Selected {
 				bg = teal
 				if !item.ReadOnly {
-					fg = widget.Hex(0xe4fffb)
+					fg = widget.Hex(typeBright)
 				}
 			}
 			limit := n
@@ -198,7 +199,7 @@ func (cache *EditorPainter) Overlay(p ui.Editor) *image.RGBA {
 		}
 		msg, tint := f.Doc, muted
 		if f.Message != "" {
-			msg, tint = f.Message, widget.Hex(0xffae87)
+			msg, tint = f.Message, widget.Hex(studio.Danger)
 		}
 		n := max(5, (w-40)/9)
 		lines = append(lines, primitives.VBox(text(trimEditor(msg, n), 13, tint), text(trimEditor(hint, n), 14, accent)).Gap(12).PaddingXY(20, 18))
@@ -294,7 +295,7 @@ func trimEditor(s string, n int) string {
 func hierarchyRow(p ui.Editor, i int, name string, width int) widget.Widget {
 	bg, fg := widget.Hex(rail), widget.Hex(typeBright)
 	if i == p.Selected || i < len(p.Marked) && p.Marked[i] {
-		bg, fg = widget.Hex(selected), widget.Hex(0xe5fffa)
+		bg, fg = widget.Hex(selected), widget.Hex(typeBright)
 	}
 	text := primitives.Text(trimEditor(name, max(4, (width-80)/8))).FontSize(14).Color(fg)
 	return primitives.HBox(text).Width(float32(width)).Height(ui.EditorRow).PaddingXY(40, 6).Background(bg)

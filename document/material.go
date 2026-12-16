@@ -14,7 +14,7 @@ import (
 )
 
 // FileJournal journals a JSON file that is not a scene, such as a material
-// or a Game UI screen, with the same opaque JSON command, recovery cursor,
+// or a screen, with the same opaque JSON command, recovery cursor,
 // history and save markers as level manifests. Its editor owns validation
 // and publication of the source file.
 type FileJournal struct {
@@ -38,7 +38,7 @@ func OpenMaterialJournal(app *core.App, root, name string, id uuid.UUID, disk []
 	return openFileJournal(app, root, name, journalPath(root, "material-"+id.String()), materialRecord, id, disk, recovery)
 }
 
-// OpenScreenJournal journals a Game UI screen by its project-relative
+// OpenScreenJournal journals a screen by its project-relative
 // path, like a scene: a renamed screen starts a new history.
 func OpenScreenJournal(app *core.App, root, name string, disk []byte, recovery Recovery) (*FileJournal, error) {
 	if !filepath.IsLocal(name) || filepath.Ext(name) != ".screen" {

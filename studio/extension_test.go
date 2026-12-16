@@ -75,7 +75,7 @@ func TestExtensionCommands(t *testing.T) {
 		switch {
 		case b.extend != nil:
 			tools = append(tools, b)
-		case b.key == 0:
+		case b.key == 0 && b.do == nil:
 			rows = append(rows, b)
 		}
 	}

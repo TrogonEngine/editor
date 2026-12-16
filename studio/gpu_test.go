@@ -4,9 +4,13 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/draw"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/gogpu/gpucontext"
@@ -70,14 +74,13 @@ func eachView(t *testing.T, check func(t *testing.T, s *studio, open bool)) {
 	}
 }
 
-// paintOn paints on the CPU layer, or on g if it is set, and returns the
-// buttons.
-func paintOn(t *testing.T, s *studio, g *gpuUI, size image.Point) []button {
+// paintOn paints size points into out pixels, on the CPU layer, or on g if it
+// is set, and returns the buttons.
+func paintOn(t testing.TB, s *studio, g *gpuUI, size, out image.Point) []button {
 	t.Helper()
 	s.gpu = g
-	s.paint(size)
+	s.paintAt(size, out)
 	if g != nil {
-		g.size = size
 		if err := g.commit(); err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +94,8 @@ func sameButton(a, b button) bool {
 	return a.bounds == b.bounds && a.key == b.key && a.ctrl == b.ctrl && a.index == b.index &&
 		a.field == b.field && a.step == b.step && a.extend == b.extend && (a.do == nil) == (b.do == nil)
 }
+
+func absDiff(a, b uint8) int { return max(int(a), int(b)) - min(int(a), int(b)) }
 
 // differing returns the share of got's pixels with a channel more than 32
 // off want's.
@@ -109,30 +114,33 @@ func differing(got, want *image.RGBA) float64 {
 
 // TestUIPaths paints each view on the CPU layer and through the widgets
 // that the GPU renderer draws. Both lay out the same buttons and show the
-// same picture, and nothing is drawn where the 3D scene shows through. The
-// canvas here is the software one, so the pictures are the same but for
-// the rounding of a few glyphs.
+// same picture but for the text, whose glyphs the canvas hints and places by
+// itself, and nothing is drawn where the 3D scene shows through.
 func TestUIPaths(t *testing.T) {
-	for _, size := range []image.Point{{1280, 800}, {960, 600}, {1707, 960}} {
+	for _, c := range []struct{ size, out image.Point }{
+		{image.Pt(1280, 800), image.Pt(1280, 800)}, {image.Pt(960, 600), image.Pt(960, 600)},
+		{image.Pt(1707, 960), image.Pt(1707, 960)}, {image.Pt(1280, 800), image.Pt(2560, 1600)},
+	} {
 		eachView(t, func(t *testing.T, s *studio, open bool) {
-			want := paintOn(t, s, nil, size)
+			want := paintOn(t, s, nil, c.size, c.out)
 			g := newUI()
-			if got := paintOn(t, s, g, size); !slices.EqualFunc(got, want, sameButton) || len(want) == 0 {
-				t.Errorf("buttons at %v: %v, the layer has %v", size, got, want)
+			if got := paintOn(t, s, g, c.size, c.out); !slices.EqualFunc(got, want, sameButton) || len(want) == 0 {
+				t.Errorf("buttons at %v: %v, the layer has %v", c.out, got, want)
 			}
 			// Boundaries record scenes, whose text is spaced differently.
 			g.root.SetRepaintBoundary(false)
 			g.root.shot.SetRepaintBoundary(false)
 			g.root.over.SetRepaintBoundary(false)
-			out := offscreen.NewRenderer(size.X, size.Y, offscreen.WithBackground(widget.ColorTransparent))
+			out := offscreen.NewRenderer(c.out.X, c.out.Y, offscreen.WithBackground(widget.ColorTransparent))
 			out.Render(g.root)
-			if d := differing(out.Image(), s.layer); d > 0.001 {
-				t.Errorf("%.3f%% of the pixels differ at %v", 100*d, size)
+			save(t, out.Image(), s.layer)
+			if d := differing(out.Image(), s.layer); d > 0.025 {
+				t.Errorf("%.3f%% of the pixels differ at %v", 100*d, c.out)
 			}
-			v := s.viewRect(size)
+			v := painter{size: c.size, out: c.out}.px(s.viewRect(c.size))
 			for _, o := range g.ops {
 				if open && o.r.Overlaps(v) {
-					t.Errorf("%v %q painted over the viewport %v", o.r, o.str, v)
+					t.Errorf("%+v painted over the viewport %v", o, v)
 				}
 			}
 			for y := v.Min.Y; y < v.Max.Y; y++ {
@@ -146,6 +154,21 @@ func TestUIPaths(t *testing.T) {
 	}
 }
 
+// save writes the pictures of the GPU's path and the CPU's side by side for
+// review.
+func save(t *testing.T, got, want *image.RGBA) {
+	t.Helper()
+	dir := os.Getenv("STUDIO_CAPTURE_DIR")
+	if dir == "" {
+		return
+	}
+	both := image.NewRGBA(image.Rect(0, 0, 2*got.Rect.Dx(), got.Rect.Dy()))
+	draw.Draw(both, both.Rect, image.NewUniform(color.RGBA{32, 35, 38, 255}), image.Point{}, draw.Src)
+	draw.Draw(both, got.Rect, got, image.Point{}, draw.Over)
+	draw.Draw(both, want.Rect.Add(image.Pt(got.Rect.Dx(), 0)), want, image.Point{}, draw.Over)
+	savePNG(t, filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "-")+".png"), both)
+}
+
 // TestUnchangedUI repaints without a change: no layer is recorded again and
 // the screen preview is not uploaded. A change repaints.
 func TestUnchangedUI(t *testing.T) {
@@ -157,39 +180,57 @@ func TestUnchangedUI(t *testing.T) {
 			defer w.ClearDirtyBoundaries()
 			return w.HasDirtyBoundaries()
 		}
-		paintOn(t, s, g, size)
+		paintOn(t, s, g, size, size)
 		if !dirty() {
 			t.Fatal("the first paint has nothing to draw")
 		}
-		paintOn(t, s, g, size)
+		paintOn(t, s, g, size, size)
 		if dirty() {
 			t.Error("an unchanged paint is drawn again")
 		}
 		s.status += " changed"
-		paintOn(t, s, g, size)
+		paintOn(t, s, g, size, size)
 		if !dirty() {
 			t.Error("a change is not drawn")
 		}
 	})
 }
 
-// TestUIMapping checks that a window's pixels and Studio's points agree for
-// drawing, the 3D panel and hit testing, at any window size and scale.
-func TestUIMapping(t *testing.T) {
-	for _, scale := range []float64{1, 1.25, 1.5, 1.75, 2} {
-		for _, win := range []image.Point{{1280, 800}, {800, 500}, {640, 900}, {1366, 768}, {1921, 1081}, {2560, 1440}} {
-			size := logical(win.X, win.Y, scale)
-			for _, g := range []*gpuUI{nil, newUI()} {
-				s := &studio{gpu: g}
-				points, pixels := s.mapping(win.X, win.Y, size)
-				// The far corner of the UI reaches the window's, and
-				// only rounding puts it past.
-				far := image.Pt(size.X*pixels.X/points.X, size.Y*pixels.Y/points.Y)
-				if over := far.Sub(win); over.X < 0 || over.Y < 0 || over.X > 2 || over.Y > 2 {
-					t.Errorf("window %v at %v, gpu %v: the UI ends at %v", win, scale, g != nil, far)
-				}
-			}
+// TestScreenPicture changes the widgets of the screen view without a repaint
+// of Studio. Only their picture is drawn again.
+func TestScreenPicture(t *testing.T) {
+	root := t.TempDir()
+	writeSettings(t, root)
+	a, _, err := designStudio(t, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newUI()
+	a.s.gpu = g
+	a.s.execute(keyCanvas, false)
+	a.s.paint(a.size)
+	commit := func() {
+		if err := g.commit(); err != nil {
+			t.Fatal(err)
 		}
+	}
+	commit()
+	ver, under, over := g.root.shot.ver, len(g.root.ops), len(g.root.over.ops)
+	if g.root.shot.img == nil || under == 0 || over == 0 {
+		t.Fatal("the view is not drawn", under, over)
+	}
+	g.app.Window().ClearDirtyBoundaries()
+	a.s.design.editor.RequestRedraw()
+	a.s.stepDesign(time.Now())
+	if !a.s.upload {
+		t.Error("the window is not told to draw")
+	}
+	commit()
+	if g.root.shot.ver == ver || !g.app.Window().HasDirtyBoundaries() {
+		t.Error("the change is not drawn")
+	}
+	if len(g.root.ops) != under || len(g.root.over.ops) != over {
+		t.Error("Studio's own controls were drawn again")
 	}
 }
 
@@ -339,7 +380,8 @@ func (f *frame) read() *image.RGBA {
 // TestGPUFrame draws each view over a frame with the GPU. The scene shows
 // through the 3D viewport untouched, and elsewhere the frame is the CPU
 // layer but for the text, whose glyphs the GPU places at fractions of a
-// pixel: fewer than 2% of the pixels differ.
+// pixel: fewer than 2% of the pixels differ. Without the text they are the
+// same, also where controls lie on each other.
 func TestGPUFrame(t *testing.T) {
 	host := hardwareGPU(t)
 	g, err := newGPU(host)
@@ -354,10 +396,11 @@ func TestGPUFrame(t *testing.T) {
 	f := newFrame(t, host.device, size)
 	eachView(t, func(t *testing.T, s *studio, open bool) {
 		f.t = t
-		paintOn(t, s, nil, size)
-		paintOn(t, s, g, size)
+		paintOn(t, s, nil, size, size)
+		paintOn(t, s, g, size, size)
 		f.draw(g)
 		first := f.read()
+		save(t, first, s.layer)
 		v := s.viewRect(size)
 		want := image.NewRGBA(s.layer.Rect)
 		copy(want.Pix, s.layer.Pix)
@@ -377,12 +420,46 @@ func TestGPUFrame(t *testing.T) {
 		if !slices.Equal(f.read().Pix, first.Pix) {
 			t.Error("the second frame differs")
 		}
+
+		// With the pointer on a stepper, its mark lies on the field.
+		if i := slices.IndexFunc(s.buttons, func(b button) bool { return b.key == platform.KeyRight || b.step != 0 }); i >= 0 {
+			s.mouse = center(s.buttons[i].bounds)
+		}
+		paintOn(t, s, g, size, size)
+		g.ops = slices.DeleteFunc(g.ops, func(o op) bool { return o.kind == opText })
+		if err := g.commit(); err != nil {
+			t.Fatal(err)
+		}
+		f.draw(g)
+		got := f.read()
+		plain := raster{layer: image.NewRGBA(want.Rect)}
+		draw.Draw(plain.layer, want.Rect, image.NewUniform(color.RGBA{255, 0, 255, 255}), image.Point{}, draw.Src)
+		for _, o := range g.ops {
+			switch o.kind {
+			case opFill:
+				plain.fill(o.r, o.c)
+			case opBox:
+				plain.box(o.r, o.look)
+			case opIcon:
+				plain.icon(o.name, o.r.Min, o.r.Dy(), o.c)
+			case opImage:
+				plain.image(o.r, o.img, o.ver)
+			}
+		}
+		for y := range size.Y {
+			for x := range size.X {
+				a, b := got.RGBAAt(x, y), plain.layer.RGBAAt(x, y)
+				if d := max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)); d > 12 {
+					t.Fatalf("without text, %d,%d is %v, the layer has %v", x, y, a, b)
+				}
+			}
+		}
 	})
 }
 
 // TestGPUFrameScaled draws the 3D view at window sizes and scales whose
-// points are not pixels. The viewport and the orange Play button are drawn
-// where the 3D panel and the hit test place them, to the pixel.
+// points are not pixels. The viewport is open where the 3D panel and the hit
+// test place it, to the pixel, and the rest is as on the CPU layer.
 func TestGPUFrameScaled(t *testing.T) {
 	host := hardwareGPU(t)
 	g, err := newGPU(host)
@@ -399,35 +476,26 @@ func TestGPUFrameScaled(t *testing.T) {
 		scale float64
 	}{{image.Pt(800, 500), 1}, {image.Pt(1366, 768), 1}, {image.Pt(1921, 1081), 1.25}, {image.Pt(1920, 1200), 1.5}, {image.Pt(2560, 1440), 2}} {
 		size := logical(c.win.X, c.win.Y, c.scale)
-		buttons := paintOn(t, s, g, size)
-		s.gpu = g
-		points, pixels := s.mapping(c.win.X, c.win.Y, size)
-		s.gpu = nil
-		g.scale = float64(pixels.X) / float64(points.X)
+		paintOn(t, s, nil, size, c.win)
+		want := s.layer
+		paintOn(t, s, g, size, c.win)
 		f := newFrame(t, host.device, c.win)
 		f.draw(g)
 		img := f.read()
-		play := buttons[slices.IndexFunc(buttons, func(b button) bool { return b.key == keyPlay })]
-		for _, part := range []struct {
-			name   string
-			points image.Rectangle
-			color  color.RGBA
-		}{{"viewport", s.viewRect(size), color.RGBA{255, 0, 255, 255}}, {"Play", play.bounds.Inset(1), color.RGBA{0xff, 0x90, 0x3e, 255}}} {
-			var got image.Rectangle
-			at := image.Rect(int(float64(part.points.Min.X)*g.scale)-4, int(float64(part.points.Min.Y)*g.scale)-4,
-				int(float64(part.points.Max.X)*g.scale)+4, int(float64(part.points.Max.Y)*g.scale)+4).Intersect(img.Rect)
-			for y := at.Min.Y; y < at.Max.Y; y++ {
-				for x := at.Min.X; x < at.Max.X; x++ {
-					if img.RGBAAt(x, y) == part.color {
-						got = got.Union(image.Rect(x, y, x+1, y+1))
-					}
+		v := painter{size: size, out: c.win}.px(s.viewRect(size))
+		for y := range c.win.Y {
+			for x := range c.win.X {
+				in := image.Pt(x, y).In(v)
+				if scene := img.RGBAAt(x, y) == (color.RGBA{255, 0, 255, 255}); scene != in {
+					t.Fatalf("window %v at %v: the scene shows at %d,%d: %v, the viewport is %v", c.win, c.scale, x, y, scene, v)
+				}
+				if in {
+					want.SetRGBA(x, y, img.RGBAAt(x, y))
 				}
 			}
-			for i, edge := range [4][2]int{{got.Min.X, part.points.Min.X}, {got.Min.Y, part.points.Min.Y}, {got.Max.X, part.points.Max.X}, {got.Max.Y, part.points.Max.Y}} {
-				if d := float64(edge[0]) - float64(edge[1])*g.scale; d <= -1.01 || d >= 1.01 {
-					t.Errorf("window %v at %v: edge %d of %s is %d, want %.2f", c.win, c.scale, i, part.name, edge[0], float64(edge[1])*g.scale)
-				}
-			}
+		}
+		if d := differing(img, want); d > 0.02 {
+			t.Errorf("window %v at %v: %.2f%% of the pixels differ", c.win, c.scale, 100*d)
 		}
 	}
 }

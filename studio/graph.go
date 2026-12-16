@@ -18,6 +18,7 @@ import (
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/procgraph"
+	theme "github.com/trogonengine/ui/style/studio"
 )
 
 // graphWidth is the width of the graph panel between the viewport and the
@@ -310,91 +311,29 @@ func (e *studio) selectIssue() {
 // viewRect is the viewport, narrowed by the graph panel when one shows.
 func (e *studio) viewRect(size image.Point) image.Rectangle {
 	r := viewportRect(size)
-	if e.graph != nil || e.layout != nil || e.ui.on || e.char.on {
+	if e.graph != nil || e.layout != nil || e.char.on {
 		r.Max.X -= graphWidth
 	}
 	return r
 }
 
-type painter struct {
-	fill    func(image.Rectangle, uint32)
-	text    func(r image.Rectangle, str string, size int, fg, bg uint32, bold bool)
-	heading func(x, y int, name string)
-	button  func(x, y, width int, label string, key platform.Key, ctrl bool, fg, bg uint32)
-	image   func(r image.Rectangle, img *image.RGBA) // at most once per paint
-}
-
-func (e *studio) paintGraph(p painter, size image.Point) {
+// paintGraph lists the graph's nodes over its state, last run and commands.
+func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 	g := e.graph
-	w, h := size.X, size.Y
-	x0 := e.viewRect(size).Max.X
-	p.fill(image.Rect(x0, 57, w-233, h-56), rail)
-	p.fill(image.Rect(x0, 57, x0+1, h-56), line)
-	x, x1 := x0+12, w-245
-	p.heading(x, 77, "GRAPH    /    "+path.Base(g.source))
+	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
+	top := p.panel(dock, "Graph", path.Base(g.source))
 	g.rows = map[string]image.Rectangle{}
 	g.issueAt = image.Rectangle{}
-	bottom := h - 336
-	if g.file != nil {
-		p.text(image.Rect(x, 104, x1, 126), fmt.Sprintf("Seed %d    Cell %d    [ / ] branch", g.seed, g.file.Cell), 11, muted, rail, false)
-		nrows := max(1, (bottom-134)/28)
-		sel := max(0, slices.IndexFunc(g.file.Nodes, func(n procgraph.Node) bool { return n.ID == g.node }))
-		start := sel / nrows * nrows
-		for i := start; i < min(len(g.file.Nodes), start+nrows); i++ {
-			n := g.file.Nodes[i]
-			y := 134 + 28*(i-start)
-			r := image.Rect(x, y, x1, y+26)
-			what := n.Op
-			if what == "" {
-				what = fmt.Sprint(procgraphType(n))
-			}
-			fg, bg := uint32(white), uint32(rail)
-			if n.ID == g.node {
-				fg, bg = cyan, 0x14393e
-			}
-			if g.issue != nil && (g.issue.From == n.ID || g.issue.To == n.ID) {
-				p.fill(image.Rect(x-4, y, x-1, y+26), orange)
-			}
-			p.text(r, n.ID+"    "+what, 13, fg, bg, n.ID == g.node)
-			g.rows[n.ID] = r
-			e.buttons = append(e.buttons, button{bounds: r, do: func() {
-				g.node = n.ID
-				e.status = "Branch    /    " + n.ID + "    /    R re-runs it"
-			}})
-		}
-	}
-	y := bottom
-	switch {
-	case g.issue != nil:
-		p.text(image.Rect(x, y, x1, y+24), "FIRST INVALID EDGE", 12, orange, rail, true)
-		line1, line2 := g.issue.To, g.issue.Reason
-		if g.issue.Edge() {
-			line1 = fmt.Sprintf("%s -> %s.%s", g.issue.From, g.issue.To, g.issue.Pin)
-			if g.issue.Got == 0 || g.issue.Got == g.issue.Want {
-				line2 = fmt.Sprintf("%s, pin wants %s", g.issue.Reason, g.issue.Want)
-			}
-		}
-		g.issueAt = image.Rect(x, y+26, x1, y+76)
-		p.fill(g.issueAt, field)
-		p.text(image.Rect(x, y+26, x1, y+50).Inset(1), line1, 13, white, field, true)
-		p.text(image.Rect(x, y+50, x1, y+76).Inset(1), line2, 11, muted, field, false)
-		e.buttons = append(e.buttons, button{bounds: g.issueAt, do: e.selectIssue})
-	case g.problem != "":
-		p.text(image.Rect(x, y, x1, y+24), "GRAPH NOT RUN", 12, orange, rail, true)
-		p.text(image.Rect(x, y+26, x1, y+50), g.problem, 11, muted, rail, false)
-	default:
-		p.text(image.Rect(x, y, x1, y+24), "GRAPH VALID", 12, cyan, rail, true)
-	}
-	y += 80
-	if g.report.Changes != nil {
-		label := "LAST RUN    /    all"
-		if g.report.Node != "" {
-			label = "LAST RUN    /    " + g.report.Node
-		}
-		p.heading(x, y, label)
-		for i, c := range g.report.Changes[:min(2, len(g.report.Changes))] {
-			p.text(image.Rect(x, y+26+20*i, x1, y+46+20*i), fmt.Sprintf("%s    %d / %d cells    +%d  -%d  ~%d", c.Output, len(c.Cells), c.Total, c.Added, c.Removed, c.Moved), 11, white, rail, false)
-		}
+
+	// From the bottom up: commands, the preview's counts, the last run and
+	// the verdict. The nodes take the rest.
+	bottom := dock.Max.Y - pad
+	if e.play == nil {
+		bottom -= ctlH
+		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "check", label: "Bake into scene", key: "Ctrl+B"}, press(platform.KeyB, true))
+		bottom -= ctlH + 6
+		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "refresh", label: "Re-run branch", key: "R"}, press(platform.KeyR, false))
+		bottom -= 12
 	}
 	var edited, orphans int
 	for _, pl := range g.placed {
@@ -405,15 +344,113 @@ func (e *studio) paintGraph(p painter, size image.Point) {
 			orphans++
 		}
 	}
-	summary := fmt.Sprintf("Preview %d    Hand edits %d    Orphans %d", len(g.placed), edited, orphans)
+	bottom -= 36 + 3*20
+	y := p.section(dock, bottom, "Preview", "")
 	if e.play != nil {
-		summary = "Preview hidden during Play"
+		p.text(image.Rect(x0, y, x1, y+20), "Hidden during Play", theme.Small, theme.Quiet, false)
+	} else {
+		count := func(n int, c uint32) uint32 {
+			if n == 0 {
+				return theme.Quiet
+			}
+			return c
+		}
+		y = p.pair(x0, x1, y, "Instances", fmt.Sprint(len(g.placed)), theme.Bright)
+		y = p.pair(x0, x1, y, "Moved by hand", fmt.Sprint(edited), count(edited, theme.Warn))
+		p.pair(x0, x1, y, "Orphans", fmt.Sprint(orphans), count(orphans, theme.Danger))
 	}
-	p.text(image.Rect(x, h-176, x1, h-150), summary, 11, muted, rail, false)
-	if e.play == nil {
-		p.button(x, h-140, x1-x, "Re-run branch          R", platform.KeyR, false, white, field)
-		p.button(x, h-100, x1-x, "Bake preview     Ctrl+B", platform.KeyB, true, cyan, field)
+	if g.report.Changes != nil {
+		changes := g.report.Changes[:min(2, len(g.report.Changes))]
+		what := "whole graph"
+		if g.report.Node != "" {
+			what = "from " + g.report.Node
+		}
+		bottom -= 44 + 20*len(changes)
+		y = p.section(dock, bottom, "Last run", what)
+		for _, c := range changes {
+			x := p.text(image.Rect(x0, y, x1, y+20), c.Output, theme.Small, theme.Soft, false)
+			p.put(image.Rect(x+8, y, x0+136, y+20), fmt.Sprintf("%d/%d cells", len(c.Cells), c.Total), theme.Small, theme.Quiet, false, alignRight)
+			edge := x1
+			for _, d := range []struct {
+				n    int
+				sign string
+				c    uint32
+			}{{c.Moved, "~", theme.Warn}, {c.Removed, "−", theme.Danger}, {c.Added, "+", theme.Good}} {
+				if d.n > 0 {
+					s := fmt.Sprintf("%s%d", d.sign, d.n)
+					p.put(image.Rect(x0+140, y, edge, y+20), s, theme.Small, d.c, false, alignRight)
+					edge -= p.width(s, theme.Small, false) + 8
+				}
+			}
+			y += 20
+		}
 	}
+	switch {
+	case g.issue != nil:
+		bottom -= 104
+		y = p.heading(dock, bottom, "First invalid edge", "")
+		line1, line2 := g.issue.To, g.issue.Reason
+		if g.issue.Edge() {
+			line1 = fmt.Sprintf("%s → %s.%s", g.issue.From, g.issue.To, g.issue.Pin)
+			if g.issue.Got == 0 || g.issue.Got == g.issue.Want {
+				line2 = fmt.Sprintf("%s, pin wants %s", g.issue.Reason, g.issue.Want)
+			}
+		}
+		g.issueAt = image.Rect(x0, y, x1, y+64)
+		bg := uint32(theme.Coal)
+		if p.over(g.issueAt) {
+			bg = theme.Steel
+		}
+		p.box(g.issueAt, 5, bg, theme.Danger)
+		p.icon("warning", x0+16, y+16, 14, theme.Danger)
+		p.text(image.Rect(x0+30, y+6, x1-8, y+26), line1, theme.Body, theme.Bright, true)
+		p.paragraph(x0+30, x1-8, y+26, line2, theme.Soft, 2)
+		e.buttons = append(e.buttons, button{bounds: g.issueAt, do: e.selectIssue})
+	case g.problem != "":
+		bottom -= 82
+		y = p.verdict(x0, x1, bottom+4, "warning", "Graph not run", theme.Danger)
+		p.paragraph(x0+22, x1, y, g.problem, theme.Soft, 3)
+	default:
+		bottom -= 34
+		p.verdict(x0, x1, bottom+4, "check", "Graph valid", theme.Jade)
+	}
+	if g.file == nil {
+		return
+	}
+
+	p.text(image.Rect(x0, top+6, x1-60, top+28), fmt.Sprintf("Seed %d,  cell %d m", g.seed, g.file.Cell), theme.Small, theme.Quiet, false)
+	x := x1
+	for _, k := range []struct {
+		name string
+		key  platform.Key
+	}{{"]", platform.KeyRightBracket}, {"[", platform.KeyLeftBracket}} {
+		left := p.keycap(x, top+17, k.name, theme.Soft, theme.Bevel)
+		p.register(image.Rect(left, top+8, x, top+26), press(k.key, false))
+		x = left - 4
+	}
+	top += 34
+	nrows := max(1, (bottom-top)/rowH)
+	sel := max(0, slices.IndexFunc(g.file.Nodes, func(n procgraph.Node) bool { return n.ID == g.node }))
+	start := sel / nrows * nrows
+	for i := start; i < min(len(g.file.Nodes), start+nrows); i++ {
+		n := g.file.Nodes[i]
+		y := top + rowH*(i-start)
+		what := n.Op
+		if what == "" {
+			what = fmt.Sprint(procgraphType(n))
+		}
+		it := entryRow{icon: "git-branch", label: n.ID, note: strings.Replace(what, ":", " ", 1), selected: n.ID == g.node}
+		if g.issue != nil && (g.issue.From == n.ID || g.issue.To == n.ID) {
+			it.icon, it.tint = "warning", theme.Danger
+		}
+		r := image.Rect(dock.Min.X+6, y, dock.Max.X-8, y+rowH-2)
+		g.rows[n.ID] = r
+		p.row(r, it, button{do: func() {
+			g.node = n.ID
+			e.status = "Branch    /    " + n.ID + "    /    R re-runs it"
+		}})
+	}
+	p.scroll(dock.Max.X, top, bottom, start, nrows, len(g.file.Nodes))
 }
 
 func procgraphType(n procgraph.Node) string {

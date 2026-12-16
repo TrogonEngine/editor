@@ -1,5 +1,5 @@
 // Package studio is the Studio window: it opens independent scenes as
-// transform markers, a Game UI screen and a character preset. A program
+// transform markers, a screen and a character preset. A program
 // composes its own plugins into it through Config.
 package studio
 
@@ -35,12 +35,12 @@ import (
 type Config struct {
 	Project   string // project directory
 	Scenes    string // scenes relative to Project, separated by commas
-	Screen    string // Game UI screen relative to Project, created if missing; empty for none
+	Screen    string // screen file relative to Project, created when saved; empty for none
 	Character string // character preset relative to Project; empty for none
 	Recover   bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
-	// EXTENSIONS.
+	// Extensions.
 	Plugins []core.Plugin
 }
 
@@ -58,17 +58,22 @@ type studio struct {
 	view                  viewport
 	win                   *window.Plugin
 	root, path            string
-	screenPath            string // the Game UI screen of the screen view
-	ui                    canvas
+	screenPath            string // of the screen view
+	design                design
 	charPath              string // the character preset of the character view
 	char                  characterView
 	recover, upload, ctrl bool
 	status                string
+	failed                string // the status that reports the last error
 	events                []core.InputEvent
 	pointerX, pointerY    float32
-	painted               image.Point // size of the last paint, zero when it is out of date
-	layer                 *image.RGBA // the paint, without a gpu
-	gpu                   *gpuUI      // draws the paint in the window's frame, nil for layer
+	painted               image.Point     // pixels of the last paint, zero when it is out of date
+	layer                 *image.RGBA     // the paint, without a gpu
+	gpu                   *gpuUI          // draws the paint in the window's frame, nil for layer
+	changed               image.Rectangle // redrawn inside the layer since it was shown
+	size                  image.Point     // the overlay in logical points
+	mouse                 image.Point     // the pointer, in logical points
+	labels                labels
 	buttons               []button
 	drag                  *drag
 	fieldTop              int // first row of the 2D inspector's page
@@ -90,7 +95,7 @@ func (e *studio) run(ctx context.Context) error {
 		}
 	}
 	e.log = slog.New(core.NewRedactHandler(slog.NewTextHandler(os.Stderr, nil)))
-	e.win = window.New(window.Config{Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: e.log, NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload }})
+	e.win = window.New(e.windowConfig(e.log))
 	src := assets.NewMemSource()
 	for _, b := range testscene.Assets() {
 		if err := src.Put(b); err != nil {
@@ -111,9 +116,27 @@ func (e *studio) run(ctx context.Context) error {
 	return errors.Join(e.win.Drive(ctx, app), e.err)
 }
 
+// windowConfig describes Studio's window. The fields of the screen view need
+// the text that is typed, not only the keys.
+func (e *studio) windowConfig(log *slog.Logger) window.Config {
+	return window.Config{
+		Title: "Trogon Studio   /   " + e.path, Width: 1280, Height: 800, Logger: log, TextInput: true,
+		NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload },
+	}
+}
+
 func (*studio) ID() string { return "editor" }
 func (*studio) Requires() []core.Capability {
 	return []core.Capability{platform.CapWindow, gfx.CapRenderer, world.Capability}
+}
+
+// smooth turns on the best edge filter the device has: four samples a pixel,
+// or FXAA in software. Grid lines and box edges shimmer without one.
+func smooth(r *render.Renderer) error {
+	if r.SetAntiAliasing(render.AAMSAA4x) == nil {
+		return nil
+	}
+	return r.SetAntiAliasing(render.AAAuto)
 }
 
 func (e *studio) Init(a *core.App) error {
@@ -126,6 +149,9 @@ func (e *studio) Init(a *core.App) error {
 	if dev, ok := a.Resource[gfx.Device](); ok {
 		if surface, ok := dev.(gfx.SurfaceDevice); ok {
 			if r, ok := a.MustResource[gfx.Renderer]().(*render.Renderer); ok {
+				if err := smooth(r); err != nil {
+					return err
+				}
 				if err := r.PrewarmBuiltins(surface.SurfaceFormat()); err != nil {
 					return err
 				}
@@ -174,11 +200,18 @@ func (e *studio) Build(a *core.App) error {
 		if ticks > 0 {
 			post(func() { e.advance(ticks) })
 		}
+		post(func() { e.stepDesign(time.Now()) })
 		moved := false
 		for _, ev := range events {
 			if ev.Kind == core.InputPointer {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
+			}
+			if e.design.on {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.designInput(ev, x, y) })
+				moved = false
+				continue
 			}
 			if ev.Kind == core.InputRelease && ev.Device == core.DeviceMouse && ev.Code == platform.MouseLeft {
 				x, y := e.pointerX, e.pointerY
@@ -186,9 +219,7 @@ func (e *studio) Build(a *core.App) error {
 				moved = false
 			}
 			if ev.Kind == core.InputText {
-				r := rune(ev.X)
-				post(func() { e.typeRune(r) })
-				continue
+				continue // only the screen view has text fields
 			}
 			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
 				e.ctrl = false
@@ -222,33 +253,28 @@ func (e *studio) Build(a *core.App) error {
 		if w < 1 || h < 1 {
 			return
 		}
-		size := logical(w, h, e.win.ScaleFactor())
-		if err := e.present(w, h, size); err != nil {
+		if err := e.present(image.Pt(w, h)); err != nil {
 			e.err = err
 			a.RequestQuit()
 		}
 	}})
 }
 
-// present draws the UI over the scene in the frame of a w by h window,
+// present draws the UI over the scene in the frame of a window of out pixels,
 // painting it first if it changed.
-func (e *studio) present(w, h int, size image.Point) error {
-	stale := e.painted != size
-	if stale {
-		e.paint(size)
+func (e *studio) present(out image.Point) error {
+	if e.painted != out {
+		e.paintAt(logical(out.X, out.Y, e.win.ScaleFactor()), out)
 	}
 	e.upload = false
+	part := e.changed
+	e.changed = image.Rectangle{}
 	if e.gpu == nil {
-		return e.win.DrawOverlay(e.layer)
+		return e.win.DrawOverlayRegion(e.layer, part)
 	}
-	if stale {
-		e.gpu.size = size
-		if err := e.gpu.commit(); err != nil {
-			return err
-		}
+	if err := e.gpu.commit(); err != nil {
+		return err
 	}
-	points, pixels := e.mapping(w, h, size)
-	e.gpu.scale = float64(pixels.X) / float64(points.X)
 	return e.win.DrawFrame(e.gpu.draw)
 }
 
@@ -262,9 +288,8 @@ func (e *studio) Shutdown(*core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
-	if e.ui.on {
-		e.screenKey(key, ctrl)
-		e.redraw()
+	if e.design.on {
+		e.designKey(key, ctrl)
 		return
 	}
 	if e.char.on {
@@ -311,13 +336,12 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 	case key == keyCanvas:
 		switch {
-		case e.ui.ed == nil:
+		case e.design.s == nil:
 			err = errors.New("no screen: pass -screen screens/name.screen")
 		case e.play != nil:
 			err = errors.New("stop Play before opening the screen")
 		default:
-			e.ui.on, e.drag = true, nil
-			e.status = "Screen    /    " + e.ui.ed.Path() + "    /    Ctrl+N panel   Ctrl+L label   Ctrl+B button   Ctrl+M meter   Ctrl+G grid   Ctrl+F field"
+			e.openDesigner()
 		}
 	case key == keyCharacter:
 		switch {
@@ -327,7 +351,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 			err = errors.New("stop Play before opening the character")
 		default:
 			e.char.on, e.drag = true, nil
-			e.status = "Character    /    " + e.char.ed.Path() + "    /    [ ] swap part   M / - / + morph   L line   F5 audition"
+			e.status = "Character    /    " + e.char.ed.Path()
 		}
 	case key == keyFlat:
 		e.flat, e.drag = !e.flat, nil
@@ -335,7 +359,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		e.refresh(id) // a layout shows one projection per view
 		if e.flat {
 			e.frameMap(e.layerSize())
-			e.status = "2D view    /    XY plane, Y up    /    Ctrl+N tile   Ctrl+G goal   Ctrl+P player"
+			e.status = "2D view    /    XY plane, Y up"
 		}
 	case ctrl && e.play != nil:
 		err = errors.New("stop Play before editing the document")
@@ -416,7 +440,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		}
 	}
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.refresh(id)
 	e.remember()
@@ -433,7 +457,7 @@ func (e *studio) extend(c extension.Command) {
 	}
 	e.status = fmt.Sprintf("%s    /    %d selected", c.Label, len(ids))
 	if err != nil {
-		e.status = err.Error()
+		e.fail(err)
 	}
 	e.refresh(e.current().id)
 	e.remember()
@@ -452,6 +476,7 @@ func (e *studio) advance(ticks int) {
 			fmt.Fprintln(os.Stderr, err)
 			cause, _, _ := strings.Cut(err.Error(), "\n")
 			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
+			e.failed = e.status
 			e.refresh(e.current().id)
 			e.remember()
 			e.redraw()
@@ -472,6 +497,9 @@ func (e *studio) advance(ticks int) {
 		e.redraw()
 	}
 }
+
+// fail shows an error in the status line.
+func (e *studio) fail(err error) { e.status = err.Error(); e.failed = e.status }
 
 func (e *studio) remember() {
 	if err := e.checkpoint(); err != nil {

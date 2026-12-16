@@ -1,7 +1,6 @@
 package studio
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -22,7 +21,7 @@ import (
 
 // accel is the GPU accelerator that the import of gg/gpu registers. gg has
 // one for the process and everything that draws with gg uses it: the labels
-// of the CPU layer and the texts of the screen preview would open a device
+// of the CPU layer and the widgets of the screen view would open a device
 // or, as gg leaves what they drew on the GPU unread, be lost. So importing
 // this package unregisters it, and only [withAccelerator] puts it back.
 var accel = func() ggAccelerator {
@@ -71,27 +70,25 @@ func withAccelerator(draw func() error) error {
 }
 
 // gpuUI draws the chrome in the window's frame with the GPU, over the
-// scene. It is the ui App's window: its size is the size paint laid out
-// for, which is not the OS window's logical size below 960 by 600 (see
-// logical).
+// scene. It is the ui App's window, whose points are the OS window's pixels:
+// the painter has already scaled and rounded what it records.
 type gpuUI struct {
 	recorder
-	size  image.Point
-	scale float64 // physical pixels per point
-	app   *app.App
-	ui    *desktop.Renderer
-	root  *chrome
+	size image.Point
+	app  *app.App
+	ui   *desktop.Renderer
+	root *chrome
 }
 
 // Size, ScaleFactor and RequestRedraw implement [gpucontext.WindowProvider].
 // Studio decides when a frame is drawn, so RequestRedraw does nothing.
 func (g *gpuUI) Size() (w, h int)     { return g.size.X, g.size.Y }
-func (g *gpuUI) ScaleFactor() float64 { return g.scale }
+func (g *gpuUI) ScaleFactor() float64 { return 1 }
 func (g *gpuUI) RequestRedraw()       {}
 
 // newUI returns the ui App without a renderer or a device.
 func newUI() *gpuUI {
-	g := &gpuUI{size: image.Pt(1280, 800), scale: 1, root: newChrome()}
+	g := &gpuUI{size: image.Pt(1280, 800), root: newChrome()}
 	g.app = app.New(app.WithWindowProvider(g))
 	g.app.SetRoot(g.root)
 	return g
@@ -131,7 +128,7 @@ func (g *gpuUI) commit() error {
 	if g.root.over.set(over) {
 		g.dirty(&g.root.over)
 	}
-	changed, err := g.root.shot.set(shot.r, shot.img)
+	changed, err := g.root.shot.set(shot.r, shot.img, shot.ver)
 	if changed {
 		g.dirty(&g.root.shot)
 	}
@@ -167,34 +164,37 @@ func (g *gpuUI) close() {
 	}
 }
 
-// preview is the Game UI screen preview: a texture of its own, which the
+// preview is the picture of the screen view: a texture of its own, which the
 // renderer composites, uploaded when the pixels change.
 type preview struct {
 	widget.WidgetBase
 	device *wgpu.Device // nil draws with the canvas
 	img    *image.RGBA
+	ver    int // of img's pixels, which change in place
 	tex    *wgpu.Texture
 	view   *wgpu.TextureView
 }
 
 // set shows img at r, or nothing if it is nil, and reports whether that is
 // a change.
-func (p *preview) set(r image.Rectangle, img *image.RGBA) (bool, error) {
+func (p *preview) set(r image.Rectangle, img *image.RGBA, version int) (bool, error) {
 	if img == nil {
 		changed := p.img != nil
 		p.release()
 		return changed, nil
 	}
-	moved := p.Bounds() != rect(r)
-	p.SetBounds(rect(r))
+	// Rounding may make the picture a pixel smaller or larger than r.
+	b := rect(image.Rectangle{Min: r.Min, Max: r.Min.Add(img.Rect.Size())})
+	moved := p.Bounds() != b
+	p.SetBounds(b)
 	p.SetScreenOrigin(p.Bounds().Min)
-	if p.img != nil && p.img.Rect == img.Rect && bytes.Equal(p.img.Pix, img.Pix) {
+	if p.img == img && p.ver == version {
 		return moved, nil
 	}
 	if p.img != nil && p.img.Rect.Size() != img.Rect.Size() {
 		p.release()
 	}
-	p.img = img
+	p.img, p.ver = img, version
 	return true, p.upload()
 }
 
@@ -206,19 +206,19 @@ func (p *preview) upload() error {
 	if p.tex == nil {
 		var err error
 		if p.tex, err = p.device.CreateTexture(&wgpu.TextureDescriptor{
-			Label: "studio screen preview", Size: size, MipLevelCount: 1, SampleCount: 1,
+			Label: "studio screen view", Size: size, MipLevelCount: 1, SampleCount: 1,
 			Dimension: gputypes.TextureDimension2D, Format: gputypes.TextureFormatRGBA8Unorm,
 			Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
 		}); err != nil {
-			return fmt.Errorf("screen preview: %w", err)
+			return fmt.Errorf("screen view: %w", err)
 		}
 		if p.view, err = p.device.CreateTextureView(p.tex, nil); err != nil {
-			return fmt.Errorf("screen preview: %w", err)
+			return fmt.Errorf("screen view: %w", err)
 		}
 	}
 	if err := p.device.Queue().WriteTexture(&wgpu.ImageCopyTexture{Texture: p.tex}, p.img.Pix,
 		&wgpu.ImageDataLayout{BytesPerRow: uint32(p.img.Stride), RowsPerImage: size.Height}, &size); err != nil {
-		return fmt.Errorf("screen preview: %w", err)
+		return fmt.Errorf("screen view: %w", err)
 	}
 	return nil
 }
