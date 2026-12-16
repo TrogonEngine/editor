@@ -240,11 +240,11 @@ func TestHistoryUndoSpawnBatch(t *testing.T) {
 	must(t, err)
 	id := sc.Entities[0].ID
 	if _, err := d.ApplyBatch(Batch{AgentID: "a", IdempotencyKey: "bad", SessionID: 1, Label: "crate",
-		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{id, id}}); core.CodeOf(err) != core.CodeInvalid {
-		t.Fatal("spawn IDs that do not match the spawns", err)
+		Put: []world.SceneEntity{sc.Entities[0], sc.Entities[0]}}); core.CodeOf(err) != core.CodeInvalid {
+		t.Fatal("put one entity twice", err)
 	}
 	res, err := d.ApplyBatch(Batch{AgentID: "a", IdempotencyKey: "crate", SessionID: 1, Label: "crate",
-		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{id}})
+		Put: sc.Entities})
 	must(t, err)
 	if len(res.Minted) != 1 || res.Minted[0] != id {
 		t.Fatal("spawn kept its ID", res.Minted)

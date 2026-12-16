@@ -29,25 +29,9 @@ func (d *Document) Replace(label string, remove []uuid.UUID, entities []world.Sc
 		}
 	}
 	r := record{Label: label}
-	if len(present) > 0 {
-		// Keep the removed entities as a save writes them, so that undo
-		// restores fields the scene leaves out as left out.
-		snap, err := d.Snapshot()
-		if err != nil {
-			return err
-		}
-		old, err := world.ParseScene(snap, st.Types(), world.SceneMigrations())
-		if err != nil {
-			return err
-		}
-		old.Instances = nil
-		old.Entities = slices.DeleteFunc(old.Entities, func(e world.SceneEntity) bool { return !slices.Contains(present, e.ID) })
-		if len(old.Entities) != len(present) {
-			return fmt.Errorf("cannot replace prefab members")
-		}
-		if r.Replaced, err = world.MarshalScene(old, st.Types()); err != nil {
-			return err
-		}
+	var err error
+	if r.Replaced, err = d.held(present); err != nil {
+		return err
 	}
 	sc := &world.Scene{}
 	for _, e := range entities {
@@ -68,69 +52,37 @@ func (d *Document) Replace(label string, remove []uuid.UUID, entities []world.Sc
 	return err
 }
 
-// applyReplace swaps the record's two entity sets: forward it removes
-// Replaced and adds Entities, and with Remove set the other way round.
+// applyReplace swaps the record's two entity sets and writes its changes:
+// forward it removes Replaced and adds Entities, and with Remove set the
+// other way round.
 func (d *Document) applyReplace(r record) error {
 	st, _ := world.StoreOf(d.w)
 	parse := func(data []byte) (*world.Scene, error) {
+		if len(data) == 0 {
+			return &world.Scene{}, nil
+		}
 		sc, err := world.ParseScene(data, st.Types(), world.SceneMigrations())
 		if err == nil && (len(sc.Entities) == 0 || len(sc.Instances) > 0) {
 			err = fmt.Errorf("invalid replace record")
 		}
 		return sc, err
 	}
-	added, err := parse(r.Entities)
+	come, err := parse(r.Entities)
 	if err != nil {
 		return err
 	}
-	replaced, err := parse(r.Replaced)
+	gone, err := parse(r.Replaced)
 	if err != nil {
 		return err
 	}
-	if len(r.Changes) > 0 {
-		return fmt.Errorf("invalid replace record")
-	}
-	gone, come := replaced, added
 	if r.Remove {
-		gone, come = added, replaced
+		gone, come = come, gone
 	}
-	leaving := make(map[uuid.UUID]bool, len(gone.Entities))
-	for _, e := range gone.Entities {
-		if _, ok := st.Lookup(e.ID); !ok || d.IsInstance(e.ID) {
-			return fmt.Errorf("replace conflict at %s", e.ID)
-		}
-		leaving[e.ID] = true
-	}
-	for _, e := range come.Entities {
-		if _, ok := st.Lookup(e.ID); ok && !leaving[e.ID] || d.IsInstance(e.ID) {
-			return fmt.Errorf("replace conflict at %s", e.ID)
-		}
-	}
-	d.destroy(gone)
-	if _, err := world.Instantiate(st, come, core.ScenePersist); err != nil {
-		d.destroy(come)
-		if _, undo := world.Instantiate(st, gone, core.ScenePersist); undo != nil {
-			return errors.Join(err, undo)
-		}
+	cmds, err := d.commands(r, r.Remove)
+	if err != nil {
 		return err
 	}
-	for id, scene := range come.Links {
-		if d.links == nil {
-			d.links = map[uuid.UUID]uuid.UUID{}
-		}
-		d.links[id] = scene
-	}
-	d.original.Entities = slices.DeleteFunc(d.original.Entities, func(e world.SceneEntity) bool { return leaving[e.ID] })
-	d.original.Entities = append(d.original.Entities, come.Entities...)
-	d.original.Sort()
-	for _, e := range gone.Entities {
-		d.rowChanged(e.ID)
-	}
-	for _, e := range come.Entities {
-		d.rowChanged(e.ID)
-	}
-	d.structural++
-	return nil
+	return d.swap(gone, come, &core.Batch{Label: r.Label, Author: core.Author{Kind: core.AuthorEditor}, Commands: cmds})
 }
 
 // destroy removes sc's entities from the store, where present.

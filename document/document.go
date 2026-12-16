@@ -237,7 +237,7 @@ func (d *Document) navigate(dir int) error {
 		d.current = target
 		return d.appendRecord(r)
 	}
-	if len(r.Entities) > 0 {
+	if r.structural() {
 		r.Direction = dir
 		// An insert is undone by a removal; a revert that removed an
 		// agent's entities (author.go) is undone by inserting them.
@@ -291,46 +291,7 @@ func (d *Document) Snapshot() ([]byte, error) {
 	if err := d.collapse(sc, st); err != nil {
 		return nil, err
 	}
-	// Unknown component payloads never entered the runtime store.
-	byID := make(map[uuid.UUID]*world.SceneEntity, len(sc.Entities))
-	for i := range sc.Entities {
-		e := &sc.Entities[i]
-		byID[e.ID] = e
-	}
-	defaults := make(map[string]any)
-	for _, e := range d.original.Entities {
-		if dst := byID[e.ID]; dst != nil {
-			for _, c := range e.Components {
-				if !c.Known() {
-					dst.Components = append(dst.Components, c)
-					continue
-				}
-				// Omitted fields should stay omitted after an unrelated edit
-				// or undo. Explicit defaults in the source remain explicit.
-				for i := range dst.Components {
-					current := &dst.Components[i]
-					if current.Name != c.Name {
-						continue
-					}
-					ct, _ := st.Types().ByName(c.Name)
-					if defaults[c.Name] == nil {
-						defaults[c.Name] = ct.New()
-					}
-					current.Fields = slices.DeleteFunc(current.Fields, func(f world.SceneField) bool {
-						v, ok := ct.GetField(defaults[c.Name], f.ID)
-						return ok && f.Value == v && !slices.ContainsFunc(c.Fields, func(orig world.SceneField) bool { return orig.ID == f.ID })
-					})
-					break
-				}
-			}
-		}
-	}
-	// Qualify references to other scenes' entities from the links the
-	// document read, plus those its moves recorded (see MoveTo).
-	world.QualifyLinks(sc, st.Types(), func(id uuid.UUID) (uuid.UUID, bool) {
-		s, ok := d.links[id]
-		return s, ok
-	})
+	d.sparse(sc, st.Types())
 	sc.Sort()
 	// scenefmt runs without plugins. Emit its canonical representation
 	// even for components the running editor knows how to inspect.
