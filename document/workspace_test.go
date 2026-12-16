@@ -365,8 +365,7 @@ func TestWorkspaceMergeAddedEntities(t *testing.T) {
 }
 
 // TestWorkspaceMergeAddedConflicts refuses added entities whose ID is
-// taken, that refer to an entity gone from the room, or that come with
-// changes to existing entities.
+// taken or that refer to an entity gone from the room.
 func TestWorkspaceMergeAddedConflicts(t *testing.T) {
 	prefab := prefabDoc(1)
 	d := labRoom(t, &prefab)
@@ -380,8 +379,7 @@ func TestWorkspaceMergeAddedConflicts(t *testing.T) {
 	before := snapshot(t, d)
 	_, err = d.Merge(ws, Batch{AgentID: "a", IdempotencyKey: "m", SessionID: 1})
 	got := mergeConflicts(t, err)
-	want := []MergeConflict{{Entity: worldtest.ID(22), Reason: "added"}, {Entity: gone, Reason: "reference"}}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if len(got) != 1 || got[0] != (MergeConflict{Entity: gone, Reason: "reference"}) {
 		t.Fatal(got)
 	}
 	if !bytes.Equal(snapshot(t, d), before) {
@@ -396,7 +394,7 @@ func TestWorkspaceMergeAddedConflicts(t *testing.T) {
 	sc, err := world.ParseScene([]byte(fmt.Sprintf(`{"schema_version":1,"entities":[{"id":"%s","components":{"world.transform":{"position":[1,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}}]}`, worldtest.ID(23))), st.Types(), nil)
 	must(t, err)
 	_, err = d.ApplyBatch(Batch{AgentID: "b", IdempotencyKey: "k", SessionID: 2, Label: "same id",
-		Spawns: [][]world.SceneComponent{sc.Entities[0].Components}, SpawnIDs: []uuid.UUID{worldtest.ID(23)}})
+		Put: sc.Entities})
 	must(t, err)
 	_, err = d.Merge(taken, Batch{AgentID: "a", IdempotencyKey: "m2", SessionID: 1})
 	if got := mergeConflicts(t, err); len(got) != 1 || got[0] != (MergeConflict{Entity: worldtest.ID(23), Reason: "added"}) {

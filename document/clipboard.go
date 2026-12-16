@@ -82,7 +82,7 @@ func (d *Document) insertRecord(r record) (bool, error) {
 }
 
 func (d *Document) applyEntities(r record) error {
-	if len(r.Replaced) > 0 {
+	if len(r.Replaced) > 0 || len(r.Changes) > 0 {
 		return d.applyReplace(r)
 	}
 	st, _ := world.StoreOf(d.w)
@@ -90,7 +90,7 @@ func (d *Document) applyEntities(r record) error {
 	if err != nil {
 		return err
 	}
-	if len(sc.Entities) == 0 || len(sc.Instances) > 0 || len(r.Changes) > 0 {
+	if len(sc.Entities) == 0 || len(sc.Instances) > 0 {
 		return fmt.Errorf("invalid paste record")
 	}
 	ids := make(map[uuid.UUID]bool, len(sc.Entities))

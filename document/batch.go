@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 	"unicode/utf8"
 	"uuid"
@@ -14,9 +13,10 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 )
 
-// Batch describes one keyed undo step, either field commands with optional
-// preconditions, or a list of new entities given by their components.
-// SessionID attributes field edits. A reconnect may change it. An empty
+// Batch describes one keyed undo step: either a list of new entities given
+// by their components (Spawns), or field commands, entities to put in and
+// entities to take out, with optional preconditions.
+// SessionID attributes the step. A reconnect may change it. An empty
 // IdempotencyKey makes a step that no retry can find.
 type Batch struct {
 	AgentID, IdempotencyKey string
@@ -26,9 +26,13 @@ type Batch struct {
 	Commands                []core.Command
 	Preconditions           []core.Precondition
 	Spawns                  [][]world.SceneComponent
-	// SpawnIDs, when set, are the IDs of Spawns, in order, in place of
-	// minted ones: a workspace merge keeps the IDs the agent named.
-	SpawnIDs []uuid.UUID
+	// Put holds whole entities by ID. One the document already holds is
+	// rebuilt: it gets exactly these components, and keeps those the
+	// editor does not know. Commands apply after Put and Remove and may
+	// write to the entities put in. Prefab members can only be written to
+	// by Commands. Entities of Remove already gone are ignored.
+	Put    []world.SceneEntity
+	Remove []uuid.UUID
 	// Approved marks a batch the human approved in the editor, such as an
 	// accepted Lab proposal: the editor's Ctrl+Z ([UndoOwnChecked]) treats
 	// it as the human's own step. Other agent batches it never undoes.
@@ -107,13 +111,23 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 		return BatchResult{}, err
 	}
 	req := &receipt{requestKey: key, Digest: hash, Expires: now.Add(ttl).UnixMilli(), Session: b.SessionID, Approved: b.Approved}
-	if len(b.Spawns) != 0 {
+	batch := &core.Batch{
+		Author: core.Author{Kind: core.AuthorAgent, ID: b.SessionID},
+		Label:  b.Label, Commands: b.Commands, Preconditions: b.Preconditions,
+	}
+	switch {
+	case len(b.Spawns) != 0:
 		err = d.spawnBatch(b, req)
-	} else {
-		err = d.edit(&core.Batch{
-			Author: core.Author{Kind: core.AuthorAgent, ID: b.SessionID},
-			Label:  b.Label, Commands: b.Commands, Preconditions: b.Preconditions,
-		}, req)
+	case len(b.Put)+len(b.Remove) != 0:
+		// The entities are rebuilt before the bus sees the batch, so
+		// check their revisions here.
+		if err = d.preconditions(b.Preconditions); err != nil {
+			return BatchResult{}, err
+		}
+		batch.Preconditions = nil
+		err = d.restructure(b.Put, b.Remove, batch, record{Label: b.Label, Request: req})
+	default:
+		err = d.edit(batch, req)
 	}
 	if req.Revision == 0 {
 		return BatchResult{}, err
@@ -124,20 +138,26 @@ func (d *Document) ApplyBatch(b Batch) (BatchResult, error) {
 	return BatchResult{Revision: req.Revision, Minted: req.Minted}, err
 }
 
+func (d *Document) preconditions(pre []core.Precondition) error {
+	st, _ := world.StoreOf(d.w)
+	for i, p := range pre {
+		rev, err := st.(core.CommandTarget).EntityRevision(p.Entity)
+		if err != nil {
+			return err
+		}
+		if rev != p.Revision {
+			return core.Codef(core.CodeConflict, "precondition %d: entity %s is at revision %d, not %d", i, p.Entity, rev, p.Revision)
+		}
+	}
+	return nil
+}
+
 func (d *Document) spawnBatch(b Batch, req *receipt) error {
 	sc := &world.Scene{}
-	for n, components := range b.Spawns {
-		// MarshalScene sorts both slices. Keep the caller's payload intact.
-		cs := slices.Clone(components)
-		for i := range cs {
-			cs[i].Fields = slices.Clone(cs[i].Fields)
-		}
+	for _, components := range b.Spawns {
 		id := uuid.NewV4()
-		if b.SpawnIDs != nil {
-			id = b.SpawnIDs[n]
-		}
 		req.Minted = append(req.Minted, id)
-		sc.Entities = append(sc.Entities, world.SceneEntity{ID: id, Components: cs})
+		sc.Entities = append(sc.Entities, cloneEntity(world.SceneEntity{ID: id, Components: components}))
 	}
 	st, _ := world.StoreOf(d.w)
 	data, err := world.MarshalScene(sc, st.Types())
@@ -152,22 +172,29 @@ func (d *Document) spawnBatch(b Batch, req *receipt) error {
 // the entire value, and in-memory text and array handles are process-local.
 // Length-prefix every variable part, including opaque component bytes.
 func (b Batch) digest() ([32]byte, error) {
-	if (len(b.Commands) == 0) == (len(b.Spawns) == 0) || len(b.Spawns) != 0 && len(b.Preconditions) != 0 {
-		return [32]byte{}, core.Codef(core.CodeInvalid, "expected field commands with optional preconditions or spawns")
+	edits := len(b.Commands) + len(b.Put) + len(b.Remove)
+	if (edits == 0) == (len(b.Spawns) == 0) || len(b.Spawns) != 0 && len(b.Preconditions) != 0 {
+		return [32]byte{}, core.Codef(core.CodeInvalid, "expected edits with optional preconditions or spawns")
 	}
-	if max(len(b.Commands), len(b.Spawns), len(b.Preconditions)) > core.MaxBatchCommands {
+	if max(len(b.Commands), len(b.Put), len(b.Remove), len(b.Spawns), len(b.Preconditions)) > core.MaxBatchCommands {
 		return [32]byte{}, core.Codef(core.CodeQuota, "batch too large")
 	}
-	if b.SpawnIDs != nil {
-		if len(b.SpawnIDs) != len(b.Spawns) {
-			return [32]byte{}, core.Codef(core.CodeInvalid, "expected one spawn ID per spawn")
+	seen := make(map[uuid.UUID]bool, len(b.Put)+len(b.Remove))
+	once := func(id uuid.UUID) error {
+		if id == (uuid.UUID{}) || seen[id] {
+			return core.Codef(core.CodeInvalid, "entities put in and taken out must have distinct IDs")
 		}
-		seen := make(map[uuid.UUID]bool, len(b.SpawnIDs))
-		for _, id := range b.SpawnIDs {
-			if id == (uuid.UUID{}) || seen[id] {
-				return [32]byte{}, core.Codef(core.CodeInvalid, "spawn IDs must be set and distinct")
-			}
-			seen[id] = true
+		seen[id] = true
+		return nil
+	}
+	for _, e := range b.Put {
+		if err := once(e.ID); err != nil {
+			return [32]byte{}, err
+		}
+	}
+	for _, id := range b.Remove {
+		if err := once(id); err != nil {
+			return [32]byte{}, err
 		}
 	}
 	h := sha256.New()
@@ -205,30 +232,43 @@ func (b Batch) digest() ([32]byte, error) {
 			return [32]byte{}, err
 		}
 	}
-	number(uint64(len(b.SpawnIDs)))
-	for _, id := range b.SpawnIDs {
+	number(uint64(len(b.Remove)))
+	for _, id := range b.Remove {
 		h.Write(id[:])
 	}
-	number(uint64(len(b.Spawns)))
 	left := core.MaxBatchCommands
-	for _, cs := range b.Spawns {
+	entity := func(cs []world.SceneComponent, limited bool) error {
 		number(uint64(len(cs)))
 		for _, c := range cs {
-			left -= 1 + len(c.Fields)
-			if left < 0 {
-				return [32]byte{}, core.Codef(core.CodeQuota, "too many spawn components or fields")
+			if left -= 1 + len(c.Fields); limited && left < 0 {
+				return core.Codef(core.CodeQuota, "too many spawn components or fields")
 			}
 			if !utf8.ValidString(c.Name) || c.Raw != nil && (len(c.Raw) == 0 || len(c.Fields) > 0) {
-				return [32]byte{}, core.Codef(core.CodeInvalid, "invalid spawn component")
+				return core.Codef(core.CodeInvalid, "invalid spawn component")
 			}
 			blob([]byte(c.Name))
 			blob(c.Raw)
 			number(uint64(len(c.Fields)))
 			for _, f := range c.Fields {
 				if err := field(f.ID, f.Value); err != nil {
-					return [32]byte{}, err
+					return err
 				}
 			}
+		}
+		return nil
+	}
+	number(uint64(len(b.Put)))
+	for _, e := range b.Put {
+		h.Write(e.ID[:])
+		// Put holds what entities already are, not what the agent wrote.
+		if err := entity(e.Components, false); err != nil {
+			return [32]byte{}, err
+		}
+	}
+	number(uint64(len(b.Spawns)))
+	for _, cs := range b.Spawns {
+		if err := entity(cs, true); err != nil {
+			return [32]byte{}, err
 		}
 	}
 	return [32]byte(h.Sum(nil)), nil
@@ -260,7 +300,7 @@ func (j *journal) remember(req *receipt, s step) {
 func (j *journal) restoreRequest(r record, s step) error {
 	req := r.Request
 	if !req.valid() || req.Revision == 0 || req.Expires <= 0 || r.Direction != 0 || r.Remove ||
-		(len(req.Minted) != 0) != (len(r.Entities) != 0) {
+		len(req.Minted) != 0 && len(r.Entities) == 0 || len(req.Minted) == 0 && len(r.Entities) != 0 && len(r.Replaced) == 0 {
 		return errors.New("invalid journal receipt")
 	}
 	now := time.Now().UnixMilli()
@@ -275,15 +315,19 @@ func (j *journal) restoreRequest(r record, s step) error {
 		if err := json.Unmarshal(r.Entities, &sc); err != nil {
 			return err
 		}
-		ids := slices.Clone(req.Minted)
-		slices.SortFunc(ids, uuid.UUID.Compare)
-		if len(ids) != len(sc.Entities) {
+		// A step that also rebuilt entities holds those beside the new ones.
+		minted := make(map[uuid.UUID]bool, len(req.Minted))
+		for _, id := range req.Minted {
+			minted[id] = true
+		}
+		if len(minted) != len(req.Minted) || len(r.Replaced) == 0 && len(minted) != len(sc.Entities) {
 			return errors.New("wrong minted UUID count")
 		}
-		for i, id := range ids {
-			if id != sc.Entities[i].ID {
-				return errors.New("minted UUID mismatches journal")
-			}
+		for _, e := range sc.Entities {
+			delete(minted, e.ID)
+		}
+		if len(minted) != 0 {
+			return errors.New("minted UUID mismatches journal")
 		}
 	}
 	if err := j.requestSpace(now); err != nil {

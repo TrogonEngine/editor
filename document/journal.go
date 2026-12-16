@@ -50,8 +50,10 @@ type record struct {
 	RedoEnd  int            `json:",omitempty"`
 	Lights   []lightRecord  `json:",omitempty"`
 	Entities []byte         `json:",omitempty"`
-	// Replaced holds the entities a Replace took out when it added
-	// Entities: applying the record swaps one set for the other.
+	// Replaced holds the entities a step took out when it added Entities:
+	// applying the record swaps one set for the other. Either may be
+	// empty. Changes then holds the same step's writes to the fields of
+	// other entities, and Remove turns the whole record around.
 	Replaced []byte `json:",omitempty"`
 	Remove   bool   `json:",omitempty"`
 	// Links records, on the side a move removes entities from, the scene
@@ -68,6 +70,10 @@ type record struct {
 	By      string  `json:",omitempty"`
 	Redo    bool    `json:",omitempty"`
 }
+
+// structural reports a step that adds or takes out whole entities.
+func (r *record) structural() bool { return len(r.Entities) > 0 || len(r.Replaced) > 0 }
+
 type write struct {
 	Version       uint32 `json:",omitempty"`
 	Ref           core.FieldRef
@@ -413,7 +419,7 @@ func (d *Document) readJournal(recovery Recovery) error {
 		}
 		if i >= m.Count {
 			var cmd []core.Command
-			if r.Opaque == nil && len(r.Entities) == 0 && len(r.Lights) == 0 {
+			if r.Opaque == nil && !r.structural() && len(r.Lights) == 0 {
 				cmd, err = d.commands(r, false)
 				if err != nil {
 					return fmt.Errorf("journal record %d: %w", i+1, err)
@@ -433,7 +439,7 @@ func (d *Document) readJournal(recovery Recovery) error {
 				if err := d.applyLights(r); err != nil {
 					return err
 				}
-			} else if len(r.Entities) > 0 {
+			} else if r.structural() {
 				if err := d.applyEntities(r); err != nil {
 					return err
 				}
