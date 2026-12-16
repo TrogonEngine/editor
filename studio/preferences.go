@@ -7,7 +7,6 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/trogonengine/core"
@@ -15,6 +14,44 @@ import (
 
 // Settings belong to the user, never to the project being opened.
 type Settings struct {
+	SaveOnBlur     bool `json:"save_on_blur"`
+	SaveBeforePlay bool `json:"save_before_play"`
+	Theme          int  `json:"theme"`
+	Accent         int  `json:"accent"`
+	ScalePercent   int  `json:"scale_percent"`
+	ButtonKeys     bool `json:"button_keys"`
+	HierarchyWidth int  `json:"hierarchy_width"`
+	InspectorWidth int  `json:"inspector_width"`
+	ShowModels     bool `json:"show_models"`
+	ShowExtensions bool `json:"show_extensions"`
+	ShowPaths      bool `json:"show_paths"`
+	StartView      int  `json:"start_view"`
+	WindowWidth    int  `json:"window_width"`
+	WindowHeight   int  `json:"window_height"`
+	CameraDistance int  `json:"camera_distance"`
+	TitleProject   bool `json:"title_project"`
+	VSync          bool `json:"vsync"`
+	MaxFPS         int  `json:"max_fps"`
+	LowPower       bool `json:"low_power"`
+	AntiAliasing   int  `json:"anti_aliasing"`
+	PreviewShadows bool `json:"preview_shadows"`
+	SnapCM         int  `json:"snap_cm"`
+	DragToMove     bool `json:"drag_to_move"`
+	FocusSelection bool `json:"focus_selection"`
+	Grid3D         bool `json:"grid_3d"`
+	Grid2D         bool `json:"grid_2d"`
+	Axes2D         bool `json:"axes_2d"`
+	Highlight      bool `json:"highlight"`
+	FieldOfView    int  `json:"field_of_view"`
+	ReverseOrbit   bool `json:"reverse_orbit"`
+	ZoomPercent    int  `json:"zoom_percent"`
+	WheelZoom      bool `json:"wheel_zoom"`
+	ReverseWheel   bool `json:"reverse_wheel"`
+	PlayKey        int  `json:"play_key"`
+	SaveKey        int  `json:"save_key"`
+	UndoKey        int  `json:"undo_key"`
+	RedoKey        int  `json:"redo_key"`
+	SettingsKey    int  `json:"settings_key"`
 	AutoUpdate     bool `json:"auto_update"`
 	CheckMinutes   int  `json:"check_minutes"`
 	AutoRestart    bool `json:"auto_restart"`
@@ -35,16 +72,36 @@ var distances = []int{1, 5, 10, 25, 50, 100}
 var speeds = []int{25, 50, 75, 100, 125, 150, 200}
 
 func DefaultSettings() Settings {
-	return Settings{AutoUpdate: true, CheckMinutes: 60, AutoRestart: true, RestartSeconds: 60, LiveReload: true,
-		Autosave: true, SaveSeconds: 300, RestoreSession: true, GridSnap: true, MoveCM: 25, OrbitPercent: 100, ShortcutHints: true}
-}
-
-func (s Settings) validate() error {
-	if !slices.Contains(checkMinutes, s.CheckMinutes) || !slices.Contains(intervals, s.RestartSeconds) || !slices.Contains(intervals, s.SaveSeconds) ||
-		!slices.Contains(distances, s.MoveCM) || !slices.Contains(speeds, s.OrbitPercent) {
-		return errors.New("invalid Studio timer, move step or orbit speed")
+	return Settings{
+		ScalePercent:   100,
+		ButtonKeys:     true,
+		ShowModels:     true,
+		ShowExtensions: true,
+		WindowWidth:    1280,
+		WindowHeight:   800,
+		CameraDistance: 8,
+		VSync:          true,
+		PreviewShadows: true,
+		DragToMove:     true,
+		Grid3D:         true,
+		Grid2D:         true,
+		Axes2D:         true,
+		Highlight:      true,
+		ZoomPercent:    20,
+		PlayKey:        5,
+		AutoUpdate:     true,
+		CheckMinutes:   60,
+		AutoRestart:    true,
+		RestartSeconds: 60,
+		LiveReload:     true,
+		Autosave:       true,
+		SaveSeconds:    300,
+		RestoreSession: true,
+		GridSnap:       true,
+		MoveCM:         25,
+		OrbitPercent:   100,
+		ShortcutHints:  true,
 	}
-	return nil
 }
 
 func SettingsPath() (string, error) {
@@ -110,6 +167,9 @@ type preferences struct {
 	prefs              *Settings
 	apply              func(Settings) (Feeds, error)
 	panelOpen          bool
+	query              string
+	resultPage         int
+	searching          bool
 	page               int
 	prefsMessage       string
 	prefsFailed        bool
@@ -123,7 +183,7 @@ func (e *studio) options() Settings {
 	return *e.prefs
 }
 
-func (e *studio) stepSize() float32 { return float32(e.options().MoveCM) / 100 }
+func (e *studio) stepSize() float32 { return float32(e.tools().MoveCM) / 100 }
 
 func (e *studio) setIdle() {
 	e.idle = 0
@@ -139,7 +199,11 @@ func (e *studio) change(s Settings) {
 		return
 	}
 	old := e.options()
-	feeds, err := e.apply(s)
+	var feeds Feeds
+	err := s.validate()
+	if err == nil {
+		feeds, err = e.apply(s)
+	}
 	if err != nil {
 		e.prefsFailed = true
 		e.prefsMessage = fmt.Sprintf("Could not save settings. %v", err)
@@ -147,7 +211,16 @@ func (e *studio) change(s Settings) {
 	}
 	e.prefsFailed = false
 	e.prefsMessage = "Changes saved"
+	if s.WindowWidth != old.WindowWidth || s.WindowHeight != old.WindowHeight || s.StartView != old.StartView ||
+		s.CameraDistance != old.CameraDistance || s.TitleProject != old.TitleProject || s.VSync != old.VSync ||
+		s.MaxFPS != old.MaxFPS || s.LowPower != old.LowPower || s.AntiAliasing != old.AntiAliasing {
+		e.prefsMessage = "Saved. This change takes effect next time Studio opens."
+	}
 	e.prefs = &s
+	e.view.configure(s)
+	if e.view.w != nil {
+		e.redraw()
+	}
 	e.setIdle()
 	if old.Autosave != s.Autosave || old.SaveSeconds != s.SaveSeconds {
 		e.saveDue = time.Time{}

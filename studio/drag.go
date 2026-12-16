@@ -21,16 +21,16 @@ type drag struct {
 }
 
 func (e *studio) snap(v float32) float32 {
-	if !e.options().GridSnap {
+	if !e.tools().GridSnap {
 		return v
 	}
-	step := e.stepSize()
+	step := e.gridSize()
 	return float32(math.Round(float64(v/step))) * step
 }
 
 // grab starts a drag of the selected marker from pt in the viewport.
 func (e *studio) grab(pt, size image.Point) {
-	if len(e.nodes) == 0 {
+	if len(e.nodes) == 0 || !e.tools().DragToMove {
 		return
 	}
 	n := e.current()
@@ -79,8 +79,8 @@ func (e *studio) dragTo(pt, size image.Point) {
 		}
 	}
 	note := "Free move"
-	if e.options().GridSnap {
-		note = fmt.Sprintf("Snap %.2f m", e.stepSize())
+	if e.tools().GridSnap {
+		note = fmt.Sprintf("Snap %.2f m", e.gridSize())
 	}
 	e.status = fmt.Sprintf("Moving    /    %s    /    %s    /    Esc cancels", plane, note)
 	e.redraw()

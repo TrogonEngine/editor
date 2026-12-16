@@ -424,7 +424,7 @@ func (e *studio) paintDialogue(p painter, dock image.Rectangle) {
 		y = p.paragraph(x0+16, x1, y+6, "“"+l.Text+"”", theme.Soft, 4)
 	}
 	if e.play == nil {
-		p.button(image.Rect(x0, dock.Max.Y-pad-ctlH, x1, dock.Max.Y-pad), action{icon: "play", label: "Audition line", key: "F5"}, press(keyPlay, false))
+		p.button(image.Rect(x0, dock.Max.Y-pad-ctlH, x1, dock.Max.Y-pad), action{icon: "play", label: "Audition line", key: functionKey(e.options().PlayKey)}, press(keyPlay, false))
 	}
 	y += 12
 	if a := c.aud; a != nil {

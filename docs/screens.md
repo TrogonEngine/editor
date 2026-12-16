@@ -24,7 +24,7 @@ Open it with `-project . -screen ui/settings.screen`. Studio only creates a miss
 | Arrows | Move it in a Stack (Shift for 10), or among its siblings |
 | Ctrl+D, Del, Ctrl+C / X / V | Duplicate, delete, copy, cut and paste |
 | Ctrl+wheel | Zoom |
-| F5 | Try the screen: its own controls work, and the file stays as it is |
+| Play (F5 by default) | Try the screen with its controls. Enable **Save before Play** in [Settings](../README.md#settings) to save first. |
 | Ctrl+Z / Y, Ctrl+S | Undo, redo and save all open views |
 | Ctrl+L | Show the next language of the project |
 | U | Back to the scene, unless you type in a field |

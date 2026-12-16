@@ -42,6 +42,7 @@ func TestSettingsPanel(t *testing.T) {
 	if !e.panelOpen || e.unsaved() || !e.busy() {
 		t.Fatal("settings did not capture input")
 	}
+	click("settings/save")
 	click("settings/save-time/minus")
 	click("settings/autosave")
 	click("settings/restore")
@@ -58,16 +59,21 @@ func TestSettingsPanel(t *testing.T) {
 	e.updateVersion = "pending"
 	click("settings/update")
 	click("settings/live")
-	click("settings/grid-snap")
+	click("settings/camera")
 	click("settings/orbit/add")
+	click("settings/grid-snap")
 	click("settings/move/add")
 	if e.snap(.42) != .5 {
 		t.Fatal(e.snap(.42))
 	}
 	click("settings/snap")
+	click("settings/light")
 	click("settings/hints")
 	click("settings/done")
-	want := Settings{SaveSeconds: 120, CheckMinutes: 120, RestartSeconds: 120, MoveCM: 50, OrbitPercent: 125}
+	want := DefaultSettings()
+	want.SaveSeconds, want.CheckMinutes, want.RestartSeconds, want.MoveCM, want.OrbitPercent = 120, 120, 120, 50, 125
+	want.Autosave, want.RestoreSession, want.AutoUpdate, want.AutoRestart = false, false, false, false
+	want.LiveReload, want.GridSnap, want.ShortcutHints = false, false, false
 	got, err := ReadSettings(path)
 	if err != nil || got != want || e.options() != want || e.panelOpen || e.snap(.42) != .42 || e.updateVersion != "" {
 		t.Fatal(got, e.options(), err)

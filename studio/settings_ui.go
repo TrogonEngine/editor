@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"image"
 	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/trogonengine/core/contracts/platform"
 
 	theme "github.com/trogonengine/ui/style/studio"
 )
@@ -13,6 +17,7 @@ func (e *studio) toggleSettings() {
 		return
 	}
 	e.panelOpen = !e.panelOpen
+	e.searching, e.query, e.resultPage = false, "", 0
 	e.ctrl, e.design.mods, e.design.held = false, 0, 0
 	e.buttons = e.buttons[:0]
 	e.painted = image.Point{}
@@ -31,22 +36,81 @@ func durationLabel(seconds int) string {
 	return fmt.Sprintf("%d sec", seconds)
 }
 
+const settingsRows = 5
+
+func (e *studio) searchText(r rune) {
+	if !e.panelOpen || !e.searching || !unicode.IsPrint(r) || len([]rune(e.query)) >= 32 {
+		return
+	}
+	e.query += string(r)
+	e.resultPage = 0
+	e.painted = image.Point{}
+}
+
+func (e *studio) settingsKey(key platform.Key, ctrl bool) {
+	switch {
+	case key == platform.KeyEscape:
+		if e.query == "" && !e.searching {
+			e.toggleSettings()
+			return
+		}
+		e.query, e.searching, e.resultPage = "", false, 0
+	case key == platform.KeyF && ctrl:
+		e.searching = true
+	case key == platform.KeyBackspace && e.searching && e.query != "":
+		r := []rune(e.query)
+		e.query = string(r[:len(r)-1])
+		e.resultPage = 0
+	case e.query != "" && key == platform.KeyRight:
+		e.resultPage++
+	case e.query != "" && key == platform.KeyLeft:
+		e.resultPage = max(0, e.resultPage-1)
+	case key == platform.KeyEnter:
+		e.searching = false
+	case key == platform.KeyTab || key == platform.KeyDown || key == platform.KeyUp:
+		dir := 1
+		if key == platform.KeyUp {
+			dir = -1
+		}
+		s := e.options()
+		n := len(s.sections())
+		e.page = (e.page + dir + n) % n
+		e.query, e.searching, e.resultPage = "", false, 0
+	default:
+		return
+	}
+	e.painted = image.Point{}
+}
+
+func matchingSettings(sections []settingsSection, q string) []setting {
+	var rows []setting
+	q = strings.ToLower(strings.TrimSpace(q))
+	for _, page := range sections {
+		for _, row := range page.rows {
+			if strings.Contains(strings.ToLower(page.title+" "+row.label+" "+row.help), q) {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows
+}
+
 func (e *studio) paintSettings(p painter) {
+	opts := e.options()
+	pages := opts.sections()
 	p.fill(image.Rectangle{Max: p.size}, theme.Edge)
-	const width, height = 788, 496
+	const width, height = 872, 548
 	x, y := (p.size.X-width)/2, (p.size.Y-height)/2
-	right, bottom, split := x+width, y+height, x+212
+	right, bottom, split := x+width, y+height, x+222
+	left, edge := split+26, right-26
 	p.box(image.Rect(x, y, right, bottom), 12, theme.Rail, theme.Bevel)
 	p.vline(split, y+1, bottom-1, theme.Seam)
-	p.icon("settings", x+31, y+35, 20, theme.Jade)
-	p.text(image.Rect(x+52, y, x+200, y+70), "Settings", 18, theme.Bright, true)
-	pages := []struct{ label, icon string }{
-		{"Saving & recovery", "save"}, {"Studio updates", "refresh"}, {"Editing", "grid-snap"},
-	}
+	p.icon("settings", x+31, y+34, 20, theme.Jade)
+	p.text(image.Rect(x+52, y, split-8, y+68), "Studio settings", 17, theme.Bright, true)
 	for i, page := range pages {
-		top := y + 82 + i*46
-		r := image.Rect(x+12, top, split-12, top+40)
-		on := e.page == i
+		top := y + 70 + i*40
+		r := image.Rect(x+12, top, split-12, top+36)
+		on := e.page == i && e.query == ""
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
 			p.box(r, 6, theme.Selected, theme.Selected)
@@ -54,100 +118,93 @@ func (e *studio) paintSettings(p painter) {
 		} else if p.over(r) {
 			p.box(r, 6, theme.Steel, theme.Steel)
 		}
-		p.icon(page.icon, r.Min.X+20, top+20, 16, tint)
-		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+40), page.label, theme.Body, fg, on)
-		p.register(r, button{field: "settings/" + page.icon, do: func() { e.page = i }})
+		p.icon(page.icon, r.Min.X+20, top+18, 16, tint)
+		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+36), page.title, theme.Body, fg, on)
+		p.register(r, button{field: "settings/" + page.icon, do: func() {
+			e.page, e.query, e.resultPage, e.searching = i, "", 0, false
+		}})
 	}
-	left, edge := split+26, right-26
-	p.text(image.Rect(left, y, edge-36, y+70), pages[e.page].label, 18, theme.Bright, true)
-	p.hline(split+1, right-1, y+70, theme.Seam)
-	close := image.Rect(edge-24, y+20, edge+6, y+50)
+	page := pages[e.page]
+	title, rows := page.title, page.rows
+	if e.query != "" {
+		matches := matchingSettings(pages, e.query)
+		e.resultPage = min(e.resultPage, max(0, (len(matches)-1)/settingsRows))
+		from := e.resultPage * settingsRows
+		rows = matches[from:min(from+settingsRows, len(matches))]
+		title = fmt.Sprintf("Search results (%d)", len(matches))
+		if len(matches) > settingsRows {
+			p.put(image.Rect(left+199, y+14, left+260, y+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
+			for i, label := range []string{"‹", "›"} {
+				next := e.resultPage + i*2 - 1
+				if next < 0 || next*settingsRows >= len(matches) {
+					continue
+				}
+				l := left + 170 + i*89
+				p.button(image.Rect(l, y+20, l+30, y+48), action{label: label}, button{field: fmt.Sprintf("settings/results/%d", next), do: func() { e.resultPage = next }})
+			}
+		}
+	} else {
+		p.button(image.Rect(edge-128, y+75, edge, y+103), action{label: "Reset section"}, button{field: "settings/section-reset", do: func() { opts.resetSection(e.page); e.change(opts) }})
+	}
+	p.text(image.Rect(left, y, left+167, y+68), title, 17, theme.Bright, true)
+	search := image.Rect(edge-292, y+16, edge-40, y+52)
+	line, fg := uint32(theme.Bevel), uint32(theme.Quiet)
+	if e.searching {
+		line = theme.Jade
+	}
+	p.box(search, 6, theme.Coal, line)
+	p.icon("search", search.Min.X+18, y+34, 15, theme.Quiet)
+	label := e.query
+	if label == "" && !e.searching {
+		label = "Search settings     Ctrl+F"
+	} else {
+		fg = theme.Bright
+	}
+	if e.searching {
+		label += "|"
+	}
+	p.text(image.Rect(search.Min.X+34, y+16, search.Max.X-31, y+52), label, theme.Small, fg, false)
+	if e.query != "" {
+		clear := image.Rect(search.Max.X-31, y+18, search.Max.X-1, y+50)
+		p.icon("close", clear.Min.X+15, y+34, 14, theme.Quiet)
+		p.register(clear, button{field: "settings/clear", do: func() { e.query, e.resultPage = "", 0 }})
+	}
+	p.register(search, button{field: "settings/search", do: func() { e.searching = true }})
+	close := image.Rect(edge-24, y+19, edge+6, y+49)
 	if p.over(close) {
 		p.box(close, 5, theme.Raised, theme.Raised)
 	}
-	p.icon("close", edge-9, y+35, 16, theme.Soft)
+	p.icon("close", edge-9, y+34, 16, theme.Soft)
 	p.register(close, button{field: "settings/close", do: e.toggleSettings})
-	mid := y + 106
-	row := func(name, info string, enabled bool) int {
-		cy := mid
-		if cy > y+106 {
-			p.hline(left, edge, cy-35, theme.Seam)
-		}
-		mid += 70
-		c := uint32(theme.Bright)
-		if !enabled {
-			c = theme.Quiet
-		}
-		p.text(image.Rect(left, cy-22, edge-144, cy), name, theme.Body, c, true)
-		p.text(image.Rect(left, cy, edge-144, cy+22), info, theme.Small, theme.Quiet, false)
-		return cy
-	}
-	opts := e.options()
-	toggle := func(id, name, info string, value *bool, enabled bool) {
-		cy := row(name, info, enabled)
-		r := image.Rect(left, cy-24, edge, cy+24)
-		bg, fg, knob := uint32(theme.Raised), uint32(theme.Soft), edge-31
-		if *value {
-			bg, fg, knob = theme.Jade, theme.Coal, edge-11
-		}
-		if !enabled {
-			bg, fg = theme.Steel, theme.Quiet
-		} else {
-			if p.over(r) {
-				p.box(image.Rect(edge-46, cy-15, edge+4, cy+15), 14, theme.Bevel, theme.Bevel)
-			}
-			p.register(r, button{field: "settings/" + id, do: func() { *value = !*value; e.change(opts) }})
-		}
-		p.box(image.Rect(edge-42, cy-11, edge, cy+11), 11, bg, bg)
-		p.box(image.Rect(knob-8, cy-8, knob+8, cy+8), 8, fg, fg)
-	}
-	step := func(id, name, info string, value *int, allowed []int, label string, enabled bool) {
-		cy := row(name, info, enabled)
-		i := slices.Index(allowed, *value)
-		r := image.Rect(edge-130, cy-16, edge, cy+16)
-		p.box(r, 6, theme.Coal, theme.Bevel)
-		c := uint32(theme.Bright)
-		if !enabled {
-			c = theme.Quiet
-		}
-		p.put(r, label, theme.Small, c, true, alignMid)
-		for j, icon := range []string{"minus", "add"} {
-			next := i + 2*j - 1
-			b := image.Rect(r.Min.X+98*j, cy-16, r.Min.X+98*j+32, cy+16)
-			tint := uint32(theme.Bevel)
-			if enabled && next >= 0 && next < len(allowed) {
-				tint = theme.Soft
-				if p.over(b) {
-					p.box(b.Inset(2), 4, theme.Raised, theme.Raised)
-					tint = theme.Bright
-				}
-				p.register(b, button{field: "settings/" + id + "/" + icon, do: func() { *value = allowed[next]; e.change(opts) }})
-			}
-			p.icon(icon, b.Min.X+16, cy, 14, tint)
+	notice := "Applies to Studio across all your projects."
+	if e.query != "" {
+		notice = "Choose a section or press Esc to clear the search."
+	} else {
+		switch page.icon {
+		case "screen":
+			notice = "These defaults apply the next time Studio opens."
+		case "meter":
+			notice = "Only shadow changes apply immediately. Reopen for the rest."
+		case "button":
+			notice = "Assigned function keys are skipped automatically."
+		case "save", "refresh":
+			notice = "Studio always saves before an automatic restart."
 		}
 	}
-	switch e.page {
-	case 0:
-		toggle("autosave", "Autosave", "Save edits across all open views after a pause.", &opts.Autosave, true)
-		step("save-time", "Save interval", "Start the timer with the first unsaved change.", &opts.SaveSeconds, intervals, durationLabel(opts.SaveSeconds), opts.Autosave)
-		toggle("restore", "Restore session", "Reopen the active scene, selections and unsaved edits.", &opts.RestoreSession, true)
-		p.box(image.Rect(left, mid-14, edge, mid+46), 6, theme.Coal, theme.Seam)
-		p.icon("save", left+22, mid+16, 16, theme.Jade)
-		p.text(image.Rect(left+44, mid-5, edge-8, mid+15), "Studio always saves before an automatic restart.", theme.Small, theme.Soft, true)
-		p.text(image.Rect(left+44, mid+15, edge-8, mid+36), "If a file cannot be saved, the current window stays open.", theme.Small, theme.Quiet, false)
-	case 1:
-		toggle("update", "Automatic updates", "Check for new Studio releases and prepare them.", &opts.AutoUpdate, true)
-		step("check-time", "Check interval", "Check on launch and repeat while Studio is open.", &opts.CheckMinutes, checkMinutes, durationLabel(opts.CheckMinutes*60), opts.AutoUpdate)
-		toggle("restart", "Restart when idle", "Turn off to apply compiled changes on the next launch.", &opts.AutoRestart, opts.AutoUpdate)
-		step("idle-time", "Idle time", "Wait for uninterrupted inactivity before restarting.", &opts.RestartSeconds, intervals, durationLabel(opts.RestartSeconds), opts.AutoUpdate && opts.AutoRestart)
-		toggle("live", "Live reload", "Apply theme and tool changes without restarting.", &opts.LiveReload, true)
-	case 2:
-		toggle("snap", "Snap to grid", "Align markers to the grid while dragging in 2D or 3D.", &opts.GridSnap, true)
-		step("move", "Move step", "Set the distance for arrow keys and grid snapping.", &opts.MoveCM, distances, fmt.Sprintf("%d cm", opts.MoveCM), true)
-		step("orbit", "Orbit speed", "Adjust how quickly the camera turns in 3D.", &opts.OrbitPercent, speeds, fmt.Sprintf("%d%%", opts.OrbitPercent), true)
-		toggle("hints", "Shortcut hints", "Show keyboard shortcuts in the status bar.", &opts.ShortcutHints, true)
+	p.text(image.Rect(left, y+70, edge-136, y+108), notice, theme.Small, theme.Quiet, false)
+	p.hline(left, edge, y+116, theme.Seam)
+	for i, row := range rows {
+		cy := y + 152 + i*72
+		if i > 0 {
+			p.hline(left, edge, cy-36, theme.Seam)
+		}
+		e.paintSetting(p, &opts, row, left, edge, cy)
 	}
-	p.hline(split+1, right-1, bottom-70, theme.Seam)
+	if len(rows) == 0 {
+		p.put(image.Rect(left, y+240, edge, y+290), "No settings found", theme.Title, theme.Soft, true, alignMid)
+		p.put(image.Rect(left, y+282, edge, y+318), "Try a shorter search or choose a section.", theme.Body, theme.Quiet, false, alignMid)
+	}
+	p.hline(x+1, right-1, bottom-70, theme.Seam)
 	p.button(image.Rect(x+24, bottom-52, split-24, bottom-20), action{label: "Reset all settings"}, button{field: "settings/reset", do: func() { e.change(DefaultSettings()) }})
 	message, tint := e.prefsMessage, uint32(theme.Jade)
 	if e.prefsFailed {
@@ -155,6 +212,57 @@ func (e *studio) paintSettings(p painter) {
 	} else if message == "" {
 		message, tint = "Changes are saved automatically for this user.", theme.Quiet
 	}
-	p.text(image.Rect(left, bottom-70, edge-106, bottom), message, theme.Small, tint, false)
+	p.text(image.Rect(left, bottom-70, edge-102, bottom), message, theme.Small, tint, false)
 	p.button(image.Rect(edge-88, bottom-52, edge, bottom-20), action{label: "Done", primary: true}, button{field: "settings/done", do: e.toggleSettings})
+}
+
+func (e *studio) paintSetting(p painter, opts *Settings, row setting, left, edge, cy int) {
+	c := uint32(theme.Bright)
+	if row.disabled {
+		c = theme.Quiet
+	}
+	p.text(image.Rect(left, cy-23, edge-176, cy), row.label, theme.Body, c, true)
+	p.text(image.Rect(left, cy, edge-176, cy+23), row.help, theme.Small, theme.Quiet, false)
+	if row.flag != nil {
+		r := image.Rect(left, cy-25, edge, cy+25)
+		bg, fg, knob := uint32(theme.Raised), uint32(theme.Soft), edge-31
+		if *row.flag {
+			bg, fg, knob = theme.Jade, theme.Coal, edge-11
+		}
+		if row.disabled {
+			bg, fg = theme.Steel, theme.Quiet
+		} else {
+			if p.over(r) {
+				p.box(image.Rect(edge-46, cy-15, edge+4, cy+15), 14, theme.Bevel, theme.Bevel)
+			}
+			p.register(r, button{field: "settings/" + row.id, do: func() { *row.flag = !*row.flag; e.change(*opts) }})
+		}
+		p.box(image.Rect(edge-42, cy-11, edge, cy+11), 11, bg, bg)
+		p.box(image.Rect(knob-8, cy-8, knob+8, cy+8), 8, fg, fg)
+		return
+	}
+	r := image.Rect(edge-164, cy-17, edge, cy+17)
+	p.box(r, 6, theme.Coal, theme.Bevel)
+	p.put(image.Rect(r.Min.X+30, r.Min.Y, edge-30, r.Max.Y), row.format(*row.number), theme.Small, c, true, alignMid)
+	for j, icon := range []string{"minus", "add"} {
+		dir := 2*j - 1
+		next := slices.Index(row.choices, *row.number) + dir
+		if strings.HasSuffix(row.id, "-key") {
+			used := opts.functionKeys()
+			for next >= 0 && next < len(row.choices) && row.choices[next] != 0 && slices.Contains(used[:], row.choices[next]) {
+				next += dir
+			}
+		}
+		b := image.Rect(r.Min.X+132*j, cy-17, r.Min.X+132*j+32, cy+17)
+		tint := uint32(theme.Bevel)
+		if !row.disabled && next >= 0 && next < len(row.choices) {
+			tint = theme.Soft
+			if p.over(b) {
+				p.box(b.Inset(2), 4, theme.Raised, theme.Raised)
+				tint = theme.Bright
+			}
+			p.register(b, button{field: "settings/" + row.id + "/" + icon, do: func() { *row.number = row.choices[next]; e.change(*opts) }})
+		}
+		p.icon(icon, b.Min.X+16, cy, 14, tint)
+	}
 }

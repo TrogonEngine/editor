@@ -34,15 +34,28 @@ A failed download or build leaves the working version available. Studio rechecks
 
 ## Settings
 
-Click the gear next to the view switch or press **Ctrl+,**. Changes take effect immediately and persist for your user across projects. Press **Esc** or click **Done** to return to the editor. **Reset all settings** restores the defaults on all three pages.
+Click the gear next to the view switch or press **Ctrl+,**. Studio remembers these preferences for your user across projects. Changing them leaves the game configuration, exported files and project settings alone.
 
-| Page | Defaults | What you can change |
-| --- | --- | --- |
-| **Saving & recovery** | Autosave every 5 minutes and restore the last session | Turn either off or set the save interval from 15 seconds to 30 minutes. |
-| **Studio updates** | Check hourly, restart after 1 idle minute and reload live changes | Set checks from 15 minutes to 24 hours and idle time from 15 seconds to 30 minutes. Each feature has its own switch. |
-| **Editing** | Snap to a 25 cm grid, orbit at 100% and show shortcut hints | Toggle snapping and hints. Set the move step from 1 to 100 cm and orbit speed from 25% to 200%. |
+Press **Ctrl+F** and type a word like `zoom` to search all 50 settings. Use the arrows beside the results count to change pages. **Esc** clears a search, then closes the panel. **Reset section** restores just the current section. **Reset all settings** restores all ten sections.
+
+| Section | What you can change |
+| --- | --- |
+| **Appearance** | Choose Studio, Midnight, Graphite or Contrast, choose an accent color and set interface scale from 80% to 200%. Show or hide status hints and button shortcuts separately. |
+| **Workspace** | Size the hierarchy and inspector panels. Show project-relative file paths, models and extension commands. Small windows reserve space for the viewport. |
+| **Startup** | Choose the opening view, window width and height, initial 3D camera distance and whether the title includes the project folder. Studio starts in 3D if the selected view needs a file you haven't opened. |
+| **Viewport** | Toggle the 3D floor, 2D grid, 2D axes and selection highlight. Set the vertical field of view for the editor camera. |
+| **Navigation** | Set orbit speed and direction, zoom step and mouse wheel zoom. Reverse the wheel independently. |
+| **Editing** | Set snapping, snap spacing, arrow and inspector move step, drag editing and automatic framing of a selected row. By default the grid follows the 25 cm move step. |
+| **Shortcuts** | Assign F1–F12 to Play or Stop and extra shortcuts for Save All, Undo, Redo and Settings. Each function key can serve one action. Standard Ctrl shortcuts stay available. |
+| **Saving & recovery** | Choose the autosave interval from 15 seconds to 30 minutes, restore sessions and optionally save on focus loss or before Play. Autosave defaults to 5 minutes. |
+| **Studio updates** | Toggle release checks, idle restarts and live reload. Checks range from 15 minutes to 24 hours and default to hourly. Idle time ranges from 15 seconds to 30 minutes and defaults to 1 minute. |
+| **Performance** | Choose vertical sync, frame limit, preferred GPU, anti-aliasing and preview shadows for Studio. GPU selection depends on available hardware. |
+
+Most changes apply immediately. Startup settings and performance changes other than preview shadows take effect when Studio next opens. The interface scale adjusts to keep the full panel accessible in small windows. A personal theme or accent takes precedence over matching colors in `studio.live.json`. Choose **Studio** and **Theme** to follow the live colors again.
 
 **Ctrl+S** saves edits across all open views. Autosave starts its timer with the first unsaved change and waits for a pause in input. It skips Play, auditions, gestures, open settings, unresolved conflicts and unfinished look drafts. Use Ctrl+S to save a look draft. If a screen or preset changes on disk, Studio keeps your edits open and leaves the other version alone. Only a second manual save can confirm replacing a changed screen.
+
+**Save on focus loss** and **Save before Play** are off by default. Enable them independently of the autosave timer. A failed save before Play keeps you in the editor with your edits intact.
 
 **Studio always saves before an automatic restart**, even with autosave off. Turn off **Restart when idle** to keep working until the next launch. Turn off **Automatic updates** to stop background checks and launch the original installation without loading staged builds. Turn off **Live reload** to ignore project theme and tool overrides and use full updates for releases.
 
@@ -95,7 +108,7 @@ CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scen
 
 ## Keys
 
-The switch at the top moves between the 3D, 2D, Screen and Character views. The status bar lists the keys of the view in front.
+The switch at the top moves between the 3D, 2D, Screen and Character views. The status bar lists the keys of the view in front when shortcut hints are enabled. The table shows the defaults.
 
 | Key | What it does |
 | --- | --- |
@@ -114,7 +127,7 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 
 ## Play
 
-F5 plays a copy of the scene. Moves during Play change only the copy, and Ctrl commands are refused until you stop. Stopping, or a failure in the copy, discards it. The scene, its journal and the `-recover` session stay as they were.
+The Play key (F5 by default) starts a copy of the scene. Editor nudging, snapping and navigation preferences stay out of the controls for that copy. Moves during Play change only the copy, and Ctrl commands are refused until you stop. Stopping, or a failure in the copy, discards it. The scene, its journal and the `-recover` session stay as they were.
 
 ## Recover
 

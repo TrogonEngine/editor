@@ -24,14 +24,18 @@ var cubeMesh = uuid.UUID(testscene.MeshGUID(testscene.ShapeCube))
 // The preview world owns the camera, lighting, grid and one proxy per
 // transform: its mesh, or a unit cube. None of these become authored scene components.
 type viewport struct {
-	w             *core.World
-	camera        world.Entity
-	cubes         []world.Entity
-	grid          []world.Entity // hidden where there is ground
-	lands         []uuid.UUID    // the terrains in w
-	meshes        meshes
-	focus         vec
-	distance, yaw float32
+	w                       *core.World
+	camera                  world.Entity
+	light                   world.Entity
+	hideShadows             bool
+	fov                     float32
+	hideGrid, hideHighlight bool
+	cubes                   []world.Entity
+	grid                    []world.Entity // hidden where there is ground
+	lands                   []uuid.UUID    // the terrains in w
+	meshes                  meshes
+	focus                   vec
+	distance, yaw           float32
 }
 
 func spawn(st world.Store, t world.Transform, kind core.ComponentID) (world.Entity, any, error) {
@@ -75,10 +79,11 @@ func (v *viewport) init(a *core.App) error {
 	v.camera = e
 	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV, Near: .05, Clear: mgl32.Vec4{.014, .016, .018, 1}}
 	t.Rotation = mgl32.QuatBetweenVectors(vec{0, 0, -1}, vec{-.5, -1, -.3}.Normalize())
-	_, sun, err := spawn(st, t, gfx.SunComponentID)
+	light, sun, err := spawn(st, t, gfx.SunComponentID)
 	if err != nil {
 		return err
 	}
+	v.light = light
 	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
 	floor := func(pos, scale vec, tint mgl32.Vec4) error {
 		e, err := cube(st, pos, scale, tint)
@@ -104,6 +109,19 @@ func (v *viewport) init(a *core.App) error {
 		}
 	}
 	return nil
+}
+
+func (v *viewport) angle() float32 {
+	if v.fov == 0 {
+		return verticalFOV
+	}
+	return v.fov
+}
+
+func (v *viewport) configure(opts Settings) {
+	v.fov = float32(opts.FieldOfView) * math.Pi / 180
+	v.hideGrid, v.hideHighlight = !opts.Grid3D, !opts.Highlight
+	v.hideShadows = !opts.PreviewShadows
 }
 
 func (v *viewport) rotation() mgl32.Quat {
@@ -143,9 +161,9 @@ func (v *viewport) sync(s *session) error {
 			tr.Scale = n.pose.Scale
 			*m = n.mesh
 			// The selection tints a mesh, whose own colours stay visible.
-			if i == s.selected {
+			if !v.hideHighlight && i == s.selected {
 				m.Color = mgl32.Vec4{m.Color[0] * .35, m.Color[1], m.Color[2] * .7, m.Color[3]}
-			} else if s.marked(n.id) {
+			} else if !v.hideHighlight && s.marked(n.id) {
 				m.Color = mgl32.Vec4{m.Color[0] * .6, m.Color[1], m.Color[2] * .85, m.Color[3]}
 			}
 			continue
@@ -156,14 +174,16 @@ func (v *viewport) sync(s *session) error {
 		if n.tint != 0 {
 			m.Color = mgl32.Vec4{float32(n.tint>>16&255) / 255, float32(n.tint>>8&255) / 255, float32(n.tint&255) / 255, 1}
 		}
-		if s.marked(n.id) {
+		if !v.hideHighlight && s.marked(n.id) {
 			m.Color = mgl32.Vec4{.03, .24, .18, 1}
 		}
-		if i == s.selected {
+		if !v.hideHighlight && i == s.selected {
 			m.Color = mgl32.Vec4{.04, .52, .36, 1}
 		}
 	}
 	v.meshes.sweep()
+	st.Get(v.light, gfx.SunComponentID).(*gfx.Sun).Shadows = !v.hideShadows
+	st.Get(v.camera, gfx.CameraComponentID).(*gfx.Camera).FovY = v.angle()
 	cam := st.Get(v.camera, world.TransformComponentID).(*world.Transform)
 	cam.Rotation = v.rotation()
 	cam.Position = v.eye()
@@ -173,7 +193,7 @@ func (v *viewport) sync(s *session) error {
 
 // ray returns the camera position and the direction through pt.
 func (v *viewport) ray(r image.Rectangle, pt image.Point) (eye, dir vec) {
-	k := float32(math.Tan(verticalFOV/2)) / float32(r.Dy())
+	k := float32(math.Tan(float64(v.angle())/2)) / float32(r.Dy())
 	dir = v.rotation().Rotate(vec{float32(2*pt.X-r.Min.X-r.Max.X) * k, float32(r.Min.Y+r.Max.Y-2*pt.Y) * k, -1})
 	return v.eye(), dir
 }
