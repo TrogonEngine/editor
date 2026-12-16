@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.0-alpha.6 - 2026-12-16
+
+### Added
+
+- feat(studio): author a generated world ([#31](https://github.com/TrogonEngine/editor/pull/31))
+- feat(studio): show and place models from the assets folder ([#30](https://github.com/TrogonEngine/editor/pull/30))
+- feat(document): journal agent steps that add, remove or rebuild entities ([#27](https://github.com/TrogonEngine/editor/pull/27))
+- feat(uiscreen): draw a screen file into a picture ([#26](https://github.com/TrogonEngine/editor/pull/26))
+- feat(ui): show where agents work, with halos, names and a pause bar ([#24](https://github.com/TrogonEngine/editor/pull/24))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.5...v0.1.0-alpha.6)
+
 ## v0.1.0-alpha.5 - 2026-12-16
 
 ### Breaking changes
