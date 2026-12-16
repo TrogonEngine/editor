@@ -1,0 +1,92 @@
+package launch_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/launch"
+	"github.com/trogonengine/editor/project/module"
+)
+
+func TestRendererLayers(t *testing.T) {
+	root := t.TempDir()
+	f, err := project.ReadSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Values
+	pages := launch.RendererPages()
+	for _, p := range pages {
+		if err := p.Check(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Modules = module.Values{
+		"render.memory":   json.RawMessage(`{"ceiling_mib":128,"frames":3,"deferred_mib":64,"bucket_px":16,"unknown":[{"future":1234567890123456789}]}`),
+		"render.pipeline": json.RawMessage(`{"probe_px":128,"variants":64,"prewarm":false,"occlusion":false}`),
+	}
+	profile := s.Snapshot()
+	profile.Modules = module.Values{"render.memory": json.RawMessage(`{"ceiling_mib":64}`)}
+	s.Profiles = map[string]project.Profile{"Small": profile}
+	s.Platforms = map[string]module.Values{"linux": {"render.memory": json.RawMessage(`{"ceiling_mib":32}`)}}
+	if err := f.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	f, err = project.ReadProfile(root, "Small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, project.SettingsFile)
+	before, _ := os.ReadFile(path)
+	for _, tc := range []struct {
+		target    string
+		transient module.Values
+		want      uint64
+	}{
+		{"windows", nil, 64}, {"linux", nil, 32}, {"linux", module.Values{"render.memory": json.RawMessage(`{"ceiling_mib":16}`)}, 16},
+	} {
+		_, r, err := launch.ConfigFor(f.Values, tc.target, tc.transient)
+		if err != nil || r.VRAMBudget != tc.want<<20 || r.DeferredBytes != 64<<20 || r.FramesInFlight != 3 || r.TargetBucket != 16 || r.ProbeSize != 128 || r.MaxVariants != 64 || !r.NoOcclusionCulling || !r.NoBackgroundPrewarm {
+			t.Fatal(r, err)
+		}
+	}
+	s.Rendering.BudgetMB = 8
+	if _, r, err := launch.ConfigFor(s, "linux", nil); err != nil || r.VRAMBudget != 8<<20 {
+		t.Fatal("ceiling raised budget", r, err)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatal("launch changed project")
+	}
+	if err := pages[0].Set(&f.Values.Modules, "ceiling_mib", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(f.Values); err != nil {
+		t.Fatal(err)
+	}
+	f, err = project.ReadProfile(root, "Small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, r, err := launch.ConfigFor(f.Values, "windows", nil); err != nil || r.VRAMBudget != 128<<20 {
+		t.Fatal("reset did not restore project", r, err)
+	}
+}
+
+func TestBadRendererSettings(t *testing.T) {
+	s := project.DefaultSettings()
+	for _, raw := range []string{`{"ceiling_mib":-1}`, `{"frames":"3"}`, `{"frames":null}`, `{"frames":1.5}`, `{"bucket_px":99999}`, `[]`} {
+		s.Modules = module.Values{"render.memory": json.RawMessage(raw)}
+		if _, _, err := launch.Config(s); err == nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+	s.Modules = nil
+	s.Platforms = map[string]module.Values{"../invalid": {}}
+	if err := s.Validate(); err == nil {
+		t.Fatal("accepted invalid platform")
+	}
+}

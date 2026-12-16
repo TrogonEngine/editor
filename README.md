@@ -84,7 +84,7 @@ Up to four live tools can each run 32 steps. A step moves the selection in local
 
 ## Project settings
 
-Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 59 project controls. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
+Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 67 project controls bundled with Studio. Plugins can add more. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
 
 | Section | What it controls |
 | --- | --- |
@@ -92,6 +92,7 @@ Click the **folder beside the gear**, press **Ctrl+.** or choose **Project setti
 | Maps & startup | Game map and the separate scenes, screen, character and preview language that Studio opens |
 | Player window | Player width, height, resizing, vertical sync and frame limit |
 | Rendering | Low, Medium and High presets plus anti-aliasing, resolution scale, shadow size, sun cascades and video memory budget |
+| [Modules](docs/project-settings.md#module-settings) | GPU memory ceiling, deferred deletion, frames in flight, allocation step, probe resolution, shader variants, occlusion culling and background warmup. Choose a platform to override its values across profiles. |
 | Stage lighting | Preview background, sun color and direction, ambient light and shadow distance |
 | Camera & floor | Camera elevation, initial heading, near clipping, grid spacing and 3D axes |
 | Studio overrides | 30 controls across Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
@@ -205,7 +206,7 @@ Ctrl+R adds an [interior layout](docs/layout.md), or regenerates it with the nex
 
 ## Extend it
 
-Plugins add commands with `extension.Commands`. They appear under Extensions and run on the document and the selection. Start your own editor with `studio.Run`.
+Plugins can register [project settings pages](docs/project-settings.md#register-a-plugin-page) with `extension.Settings` and commands with `extension.Commands`. They appear under Extensions and run on the document and the selection. Start your own editor with `studio.Run`.
 
 - [Plugin tool example](examples/distribute)
 - [Headless example](examples/minimal): edit, undo, play and save without a window

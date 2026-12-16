@@ -1,0 +1,73 @@
+package launch
+
+import (
+	"fmt"
+
+	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/module"
+	"github.com/trogonengine/render"
+	"github.com/trogonengine/render/window"
+)
+
+// RendererPages is the schema shared by Studio and headless game hosts.
+// Each call returns independently owned descriptors.
+func RendererPages() []module.Page {
+	number := func(id, label, help, unit, zero string, options ...int) module.Field {
+		f := module.Field{ID: id, Label: label, Help: help, Unit: unit, Default: 0, PerPlatform: true, Options: []module.Option{{Value: 0, Label: zero}}}
+		for _, v := range options {
+			f.Options = append(f.Options, module.Option{Value: v})
+		}
+		return f
+	}
+	toggle := func(id, label, help string) module.Field {
+		return module.Field{ID: id, Label: label, Help: help, Default: true, PerPlatform: true, Options: []module.Option{{Value: false}, {Value: true}}}
+	}
+	return []module.Page{
+		{ID: "render.memory", Label: "GPU resources", ApplyAt: "Player launch", Fields: []module.Field{
+			number("ceiling_mib", "Memory ceiling", "Can lower the Rendering budget.", "MiB", "No extra cap", 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536),
+			number("deferred_mib", "Deferred deletion", "Wait for old GPU resources above this limit.", "MiB", "Renderer default", 32, 64, 128, 256, 512, 1024),
+			number("frames", "Frames in flight", "Limit frames queued on the GPU.", "", "Renderer default", 1, 2, 3, 4),
+			number("bucket_px", "Target size step", "Round render targets up to this step.", "px", "Renderer default", 1, 16, 32, 64, 128, 256),
+		}},
+		{ID: "render.pipeline", Label: "GPU pipeline", ApplyAt: "Player launch", Fields: []module.Field{
+			number("probe_px", "Probe resolution", "Size of each reflection cube face.", "px", "Renderer default", 16, 32, 64, 128, 256),
+			number("variants", "Shader variants", "Maximum variants per shader.", "", "Renderer default", 16, 32, 64, 128, 256, 512, 1024),
+			toggle("occlusion", "Occlusion culling", "Skip meshlets hidden by other geometry."),
+			toggle("prewarm", "Background warmup", "Prepare shaders before first use."),
+		}},
+	}
+}
+
+// ConfigFor resolves a specific build target and optional per-launch
+// overrides without writing either back to the project.
+func ConfigFor(s project.Settings, target string, transient module.Values) (window.Config, render.Config, error) {
+	w, r, err := baseConfig(s)
+	if err != nil {
+		return w, r, err
+	}
+	layers := s.ModuleLayers(target, transient)
+	for _, p := range RendererPages() {
+		fields, err := p.Resolve(layers...)
+		if err != nil {
+			return window.Config{}, render.Config{}, err
+		}
+		switch p.ID {
+		case "render.memory":
+			limit := uint64(fields["ceiling_mib"].Value.(int)) << 20
+			if limit > 0 && (r.VRAMBudget == 0 || r.VRAMBudget > limit) {
+				r.VRAMBudget = limit
+			}
+			r.DeferredBytes = uint64(fields["deferred_mib"].Value.(int)) << 20
+			r.FramesInFlight = fields["frames"].Value.(int)
+			r.TargetBucket = uint32(fields["bucket_px"].Value.(int))
+		case "render.pipeline":
+			r.ProbeSize = uint32(fields["probe_px"].Value.(int))
+			r.MaxVariants = fields["variants"].Value.(int)
+			r.NoOcclusionCulling = !fields["occlusion"].Value.(bool)
+			r.NoBackgroundPrewarm = !fields["prewarm"].Value.(bool)
+		default:
+			return window.Config{}, render.Config{}, fmt.Errorf("no renderer adapter for %q", p.ID)
+		}
+	}
+	return w, r, nil
+}

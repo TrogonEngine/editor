@@ -306,15 +306,17 @@ func (e *studio) paintTop(p painter) {
 		}
 	}
 	x, x1 := 50, group.Min.X-12
-	if e.apply != nil && e.play == nil && e.design.live == nil {
-		r := image.Rect(x1-32, mid-16, x1, mid+16)
-		if p.over(r) {
-			p.box(r, 6, theme.Raised, theme.Bevel)
+	if e.play == nil && e.design.live == nil {
+		if e.apply != nil {
+			r := image.Rect(x1-32, mid-16, x1, mid+16)
+			if p.over(r) {
+				p.box(r, 6, theme.Raised, theme.Bevel)
+			}
+			p.icon("settings", x1-16, mid, 18, theme.Soft)
+			p.register(r, button{field: "settings", do: e.toggleSettings})
+			x1 = r.Min.X - 8
 		}
-		p.icon("settings", x1-16, mid, 18, theme.Soft)
-		p.register(r, button{field: "settings", do: e.toggleSettings})
-		x1 = r.Min.X - 8
-		r = image.Rect(x1-32, mid-16, x1, mid+16)
+		r := image.Rect(x1-32, mid-16, x1, mid+16)
 		if p.over(r) {
 			p.box(r, 6, theme.Raised, theme.Bevel)
 		}

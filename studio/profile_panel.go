@@ -204,6 +204,9 @@ func (e *studio) profileAction(action string) {
 }
 
 func (d *projectDraft) checkSetup(root string, s project.Settings) error {
+	if err := s.CheckModules(d.modules); err != nil {
+		return err
+	}
 	if err := s.Validate(); err != nil {
 		return err
 	}

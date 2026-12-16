@@ -37,6 +37,85 @@ These controls affect the Studio preview only. A finer floor grid leaves snappin
 
 For planned settings, delivery order and plugin ownership, see the [Studio settings roadmap](https://github.com/TrogonEngine/trogon/blob/main/docs/settings-roadmap.md).
 
+## Module settings
+
+Open **Ctrl+. → Modules**. Pick **GPU resources** or **GPU pipeline** in the first menu. The second menu selects **All platforms**, **Linux**, **Windows** or **macOS**. Use **Ctrl+F** to find a field across providers, or press **Up** and **Down** to move between pages. The selected target stays active in search results.
+
+Choose **Inherit** or click the undo arrow to remove an override. The row shows the source and the inherited value. A specific value, even if it matches today's default, stays pinned. **Reset section** clears overrides on the visible page for this target. **Review** shows pending edits across all targets and lets you revert one at a time. **Apply** writes the draft. The game host reads these settings at player launch. Studio's viewport and the current Play session keep their own renderer.
+
+| GPU resources | Allowed values | Effect |
+| --- | --- | --- |
+| Memory ceiling | No extra cap or powers of two from 16 to 65,536 MiB | The smaller nonzero limit from here and **Rendering → Video memory budget** wins. The device can lower it further. Texture uploads may discard high-detail mip levels. |
+| Deferred deletion | Renderer default or powers of two from 32 to 1,024 MiB | The renderer waits for old GPU objects to be freed when the queue exceeds this size. |
+| Frames in flight | Renderer default or 1–4 | Bounds how many frames the GPU can work on at once. |
+| Target size step | Renderer default or 1, 16, 32, 64, 128, 256 px | Rounds allocations up to a multiple of the step. Choose 1 for exact sizes. |
+
+| GPU pipeline | Allowed values | Effect |
+| --- | --- | --- |
+| Probe resolution | Renderer default or powers of two from 16 to 256 px | Sets the side of each reflection cube face. |
+| Shader variants | Renderer default or powers of two from 16 to 1,024 | Limits the variants kept per shader. |
+| Occlusion culling | On by default | Skips meshlets hidden behind other geometry. |
+| Background warmup | On by default | Prepares built-in pipelines before first use. |
+
+### Scope and storage
+
+For module values, the last layer with an explicit value wins.
+
+1. The provider supplies defaults.
+2. The project supplies shared values in `modules`.
+3. A named setup supplies its own `profiles.<name>.modules`. **Save copy** captures explicit values from the current setup. Absent fields continue to inherit.
+4. A target supplies `platforms.<os>` for fields marked `PerPlatform`. Target edits are shared across **all profiles**, even while editing a named setup.
+5. A game can pass temporary overrides to `launch.ConfigFor`. These remain in memory.
+
+`launch.Config` uses the running OS. To test Windows from another OS, call `launch.ConfigFor(file.Values, "windows", nil)`. This example sets the project ceiling to 512 MiB and lowers it on Windows.
+
+```json
+{
+  "schema_version": 1,
+  "modules": { "render.memory": { "ceiling_mib": 512 } },
+  "platforms": {
+    "windows": { "render.memory": { "ceiling_mib": 256 } }
+  }
+}
+```
+
+A missing provider leaves its JSON in place. Studio flags unavailable modules, retains unknown fields on unrelated edits and shows whole-provider changes when loading a different setup. Reinstall the provider in the host to edit its fields again. A project cannot install code or use module data to modify your personal autosave or update settings.
+
+### Verify the renderer budget
+
+Run these commands from the editor repository. The sample uploads the same eight textures to the renderer's null device and reports its allocation counters. It needs neither a desktop nor a physical GPU.
+
+```sh
+go run ./examples/module-settings
+go run ./examples/module-settings -profile Compact
+```
+
+The sample's project ceiling is 128 MiB. The 16 MiB **Compact** profile should report more dropped mips and fewer resident texture bytes. To try your own settings, add `-project /path/to/project` and choose a profile that exists there. These counters measure mip selection in the test backend. Measure performance separately on your target hardware.
+
+### Register a plugin page
+
+Define a page in a package shared with the runtime. A field's default determines its type. List the allowed boolean, integer or string values, including the default. Set `Requires` to a boolean field ID on the same page to disable dependent controls when that switch is off. The saved value survives while disabled.
+
+```go
+var audio = module.Page{
+    ID: "example.audio", Label: "Audio", ApplyAt: "Player launch",
+    Fields: []module.Field{{
+        ID: "voices", Label: "Voice limit", Help: "Maximum simultaneous voices.",
+        Default: 32, PerPlatform: true,
+        Options: []module.Option{{Value: 16}, {Value: 32}, {Value: 64}},
+    }},
+}
+
+// In the Studio plugin's Build method
+func (p AudioPlugin) Build(app *core.App) error {
+    return extension.Settings(app).Register(audio)
+}
+```
+
+Import `github.com/trogonengine/editor/project/module` in the shared package. Only the Studio plugin needs `github.com/trogonengine/editor/extension`. Compose that plugin in `studio.Config.Plugins`. Register during **Build**, before Studio takes its snapshot in **Init**. Duplicate page IDs and invalid descriptors fail registration.
+
+The game calls `audio.Resolve(file.Values.ModuleLayers(target, nil)...)`, checks the error and reads `fields["voices"].Value.(int)` when `fields["voices"].Enabled`. A host writing settings directly should call `file.Values.CheckModules(pages)` before `file.Save(file.Values)`. Studio performs this check for every registered provider, saved profile and platform before Apply. See the [renderer adapter](https://github.com/TrogonEngine/editor/blob/main/project/launch/modules.go) for a working consumer.
+
 ## Which settings take effect?
 
 | Scope | Behavior |
@@ -96,7 +175,7 @@ func defaults(root string) (string, window.Config, render.Config, error) {
 }
 ```
 
-The quality buttons set the following starting values. Adjust individual choices afterward. The presets leave memory management to the device. A custom budget is measured in MiB.
+The quality buttons set the following starting values. Adjust individual choices afterward. The presets clear the general video memory budget. A module ceiling still applies. A custom budget is measured in MiB.
 
 | Preset | Anti-aliasing | Scene scale | Shadow map | Sun cascades |
 | --- | --- | --- | --- | --- |

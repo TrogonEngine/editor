@@ -1,4 +1,4 @@
-// Package extension lets a plugin add commands that an editor shows and
+// Package extension lets plugins add settings pages and commands that an editor shows and
 // runs. A plugin registers in Build; the editor that owns the window lists
 // the commands and passes the active document and selection to the one the
 // user picks.
