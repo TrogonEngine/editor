@@ -20,6 +20,7 @@ require (
 	github.com/trogonengine/ui v0.0.0-20261216012015-01c27dee8dd2
 	github.com/trogonengine/ui/style v0.0.0-20261216012015-01c27dee8dd2
 	github.com/trogonengine/worlds v0.1.0-alpha.4.0.20261216121726-1d3e83814f5d
+	golang.org/x/mod v0.38.0
 )
 
 require (

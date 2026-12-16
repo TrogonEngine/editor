@@ -43,12 +43,15 @@ type Config struct {
 	// registers an extension.Command in Build gets a button under
 	// Extensions.
 	Plugins []core.Plugin
+	// UpdateReady optionally receives the version prepared for the next launch.
+	// The standalone command owns the update. Embedders can leave this nil.
+	UpdateReady <-chan string
 }
 
 // Run opens the window and returns when it closes. Call it from the main
 // goroutine after runtime.LockOSThread.
 func Run(ctx context.Context, cfg Config) error {
-	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins}
+	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins, updateReady: cfg.UpdateReady}
 	return e.run(ctx)
 }
 
@@ -64,6 +67,8 @@ type studio struct {
 	charPath              string // the character preset of the character view
 	char                  characterView
 	recover, upload, ctrl bool
+	updateReady           <-chan string
+	updateVersion         string
 	status                string
 	failed                string // the status that reports the last error
 	events                []core.InputEvent
@@ -210,7 +215,10 @@ func (e *studio) Build(a *core.App) error {
 		if ticks > 0 {
 			post(func() { e.advance(ticks) })
 		}
-		post(func() { e.stepDesign(time.Now()) })
+		post(func() {
+			e.stepDesign(time.Now())
+			e.pollUpdate()
+		})
 		if e.view.meshes.poll() {
 			post(e.redraw)
 		}
@@ -271,6 +279,18 @@ func (e *studio) Build(a *core.App) error {
 			a.RequestQuit()
 		}
 	}})
+}
+
+// pollUpdate runs at the same safe point as the other UI work. Never
+// replace the status message of an edit or make the frame wait on a build.
+func (e *studio) pollUpdate() {
+	select {
+	case tag := <-e.updateReady:
+		e.updateReady = nil
+		e.updateVersion = tag
+		e.painted = image.Point{}
+	default:
+	}
 }
 
 // present draws the UI over the scene in the frame of a window of out pixels,

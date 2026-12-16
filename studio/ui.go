@@ -386,7 +386,16 @@ func (e *studio) paintFoot(p painter) {
 	}
 	type hint struct{ key, what string }
 	var fit []hint
-	room := w - pad - x - 24
+	edge := w - pad
+	if e.updateVersion != "" {
+		note := "Reopen for Studio " + e.updateVersion
+		left := edge - p.width(note, theme.Small, false)
+		if left >= x+24 {
+			p.text(image.Rect(left, y, w, h), note, theme.Small, theme.Orange, false)
+			edge = left - 16
+		}
+	}
+	room := edge - x - 24
 	for _, k := range e.hints() {
 		need := max(18, p.width(k[0], theme.Caption, false)+10) + 6 + p.width(k[1], theme.Small, false) + 16
 		if need > room {
@@ -395,7 +404,6 @@ func (e *studio) paintFoot(p painter) {
 		room -= need
 		fit = append(fit, hint{k[0], k[1]})
 	}
-	edge := w - pad
 	for _, k := range slices.Backward(fit) {
 		tw := p.width(k.what, theme.Small, false)
 		p.text(image.Rect(edge-tw, y, edge+4, h), k.what, theme.Small, theme.Quiet, false)
