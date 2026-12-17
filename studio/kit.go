@@ -23,13 +23,14 @@ type painter struct {
 }
 
 const (
-	topH  = 48 // the title bar
-	footH = 32 // the status bar
-	headH = 38 // a panel's title
-	rowH  = 28
-	ctlH  = 28 // a button
-	stepW = 25 // each of a stepper's - and +
-	pad   = 14 // a panel's side margin
+	topH     = 56 // the title bar
+	footH    = 36 // the status bar
+	headH    = 42 // a panel's title
+	rowH     = 32
+	ctlH     = 32 // a button
+	stepW    = 28 // each of a stepper's - and +
+	rowInset = 10 // leave room for the scrollbar outside highlighted rows
+	pad      = 18 // a panel's side margin
 )
 
 // toPixels maps a logical point to an overlay of size out.
@@ -307,13 +308,13 @@ func (p painter) content(r image.Rectangle, a action, c uint32, bold bool) {
 		p.icon(a.icon, (r.Min.X+r.Max.X)/2, mid, 16, tint)
 		return
 	}
-	x, x1 := r.Min.X+10, r.Max.X-8
+	x, x1 := r.Min.X+10, r.Max.X-10
 	if a.key != "" && p.e.options().ButtonKeys {
 		x1 = p.keycap(x1+2, mid, a.key, quiet, rim) - 6
 	}
 	if a.icon != "" {
 		p.icon(a.icon, x+7, mid, 15, tint)
-		x += 22
+		x += 24
 	}
 	p.text(image.Rect(x, r.Min.Y, x1, r.Max.Y), a.label, theme.Body, c, bold)
 }
@@ -370,7 +371,7 @@ func (p painter) row(r image.Rectangle, it entryRow, b button) {
 	x := r.Min.X + 8 + 14*it.indent
 	if it.icon != "" {
 		p.icon(it.icon, x+7, (r.Min.Y+r.Max.Y)/2, 14, tint)
-		x += 22
+		x += 24
 	}
 	// The name may take the row; the note gives way first.
 	x1 := r.Max.X - 8
@@ -409,7 +410,7 @@ func (p painter) well(r image.Rectangle, focus bool) image.Rectangle {
 		state = style.Hovered
 	}
 	p.styled(r, theme.Default().Field(state))
-	return image.Rect(r.Min.X+8, r.Min.Y, r.Max.X-6, r.Max.Y)
+	return image.Rect(r.Min.X+10, r.Min.Y, r.Max.X-8, r.Max.Y)
 }
 
 // stepper draws a value with - and + as one control and registers the two
@@ -418,7 +419,7 @@ func (p painter) stepper(r image.Rectangle, axis, value string, tint uint32, pai
 	in := p.well(r, false)
 	if axis != "" {
 		p.text(image.Rect(in.Min.X, r.Min.Y, in.Min.X+12, r.Max.Y), axis, theme.Small, tint, true)
-		in.Min.X += 16
+		in.Min.X += 20
 	}
 	if pair != nil {
 		const w = stepW

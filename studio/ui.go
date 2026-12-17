@@ -270,15 +270,23 @@ func (e *studio) show(i int) {
 func (e *studio) paintTop(p painter) {
 	w, mid := p.size.X, topH/2
 	p.fill(image.Rect(0, 0, w, topH), theme.Rail)
-	p.icon("trogon-logo", 26, mid, 28, 0)
+	p.icon("trogon-logo", pad+14, mid, 28, 0)
 
 	// The view switch keeps the middle; the title and commands take the sides.
-	const cell = 88
-	group := image.Rect(0, 0, cell*len(views)+6, 32)
-	group = group.Add(image.Pt((w-group.Dx())/2-8, mid-16))
+	// Give the longer view names space even at the minimum window width.
+	cell := min(100, 88+max(0, w-960)/8)
+	const inset, gap = 4, 2
+	group := image.Rect(0, 0, cell*len(views)+2*inset+gap*(len(views)-1), 40)
+	group = group.Add(image.Pt((w-group.Dx())/2-16, mid-group.Dy()/2))
+	next := group.Min.X + inset
 	p.box(group, 7, theme.Coal, theme.Seam)
 	for i, v := range views {
-		r := image.Rect(group.Min.X+3+cell*i, group.Min.Y+3, group.Min.X+3+cell*(i+1), group.Max.Y-3)
+		width := cell + 12
+		if i < 2 {
+			width = cell - 12
+		}
+		r := image.Rect(next, group.Min.Y+inset, next+width, group.Max.Y-inset)
+		next = r.Max.X + gap
 		fg, tint, on := uint32(theme.Quiet), uint32(theme.Quiet), e.viewIndex() == i
 		off := i == 2 && e.design.s == nil || i == 3 && e.char.ed == nil
 		switch {
@@ -312,22 +320,22 @@ func (e *studio) paintTop(p painter) {
 			name = e.scene.Path
 		}
 	}
-	x, x1 := 50, group.Min.X-12
+	x, x1 := pad+38, group.Min.X-16
 	if e.play == nil && e.design.live == nil {
 		if e.apply != nil {
-			r := image.Rect(x1-32, mid-16, x1, mid+16)
+			r := image.Rect(x1-36, mid-18, x1, mid+18)
 			if p.over(r) {
 				p.box(r, 6, theme.Raised, theme.Bevel)
 			}
-			p.icon("settings", x1-16, mid, 18, theme.Soft)
+			p.icon("settings", x1-18, mid, 18, theme.Soft)
 			p.register(r, button{field: "settings", do: e.toggleSettings})
 			x1 = r.Min.X - 8
 		}
-		r := image.Rect(x1-32, mid-16, x1, mid+16)
+		r := image.Rect(x1-36, mid-18, x1, mid+18)
 		if p.over(r) {
 			p.box(r, 6, theme.Raised, theme.Bevel)
 		}
-		p.icon("assets", x1-16, mid, 18, theme.Soft)
+		p.icon("assets", x1-18, mid, 18, theme.Soft)
 		p.register(r, button{field: "project", do: e.openProjectPanel})
 		x1 = r.Min.X - 8
 	}
@@ -353,22 +361,22 @@ func (e *studio) paintTop(p painter) {
 		p.box(image.Rect(x+7, mid-3, x+13, mid+3), 3, theme.Warn, theme.Warn)
 	}
 
-	edge := w - 12
+	edge := w - pad
 	if e.play != nil || e.design.live != nil {
-		r := image.Rect(edge-104, mid-15, edge, mid+15)
+		r := image.Rect(edge-108, mid-17, edge, mid+17)
 		p.button(r, action{icon: "stop", label: "Stop", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
 		p.put(image.Rect(group.Max.X+8, 0, r.Min.X-12, topH), "Playing a copy", theme.Small, theme.Orange, true, alignRight)
 		return
 	}
-	r := image.Rect(edge-104, mid-15, edge, mid+15)
+	r := image.Rect(edge-108, mid-17, edge, mid+17)
 	p.button(r, action{icon: "play", label: "Play", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
-	save := image.Rect(r.Min.X-8-80, r.Min.Y, r.Min.X-8, r.Max.Y)
+	save := image.Rect(r.Min.X-12-82, r.Min.Y, r.Min.X-12, r.Max.Y)
 	p.button(save, action{icon: "save", label: "Save", off: !dirty && !e.unsaved()}, press(platform.KeyS, true))
 	for i, a := range []struct {
 		icon string
 		key  platform.Key
 	}{{"redo", platform.KeyY}, {"undo", platform.KeyZ}} {
-		b := image.Rect(save.Min.X-12-32*(i+1), r.Min.Y, save.Min.X-12-32*i, r.Max.Y)
+		b := image.Rect(save.Min.X-12-36*(i+1), r.Min.Y, save.Min.X-14-36*i, r.Max.Y)
 		tint := uint32(theme.Soft)
 		if p.over(b) {
 			p.box(b, 5, theme.Steel, theme.Steel)
@@ -543,30 +551,59 @@ func (e *studio) paintScene(p painter) {
 			}}})
 		}
 	}
+	// Reserve one hierarchy row, even when a full model page and
+	// extension commands share the smallest window.
+	listTop := p.panel(dock, "Hierarchy", fmt.Sprint(len(e.nodes))) + 10
+	bottom := dock.Max.Y
+	const groupSpace = 36 + 12 // heading and bottom padding
+	const compactRow = 24
+	room := bottom - listTop - rowH - 8
 	var tools []extension.Command
 	if e.options().ShowExtensions && e.play == nil && e.commands != nil {
 		tools = e.commands.List()
 	}
-	bottom := dock.Max.Y
-	group := func(title string, n int) int {
-		if n == 0 {
-			return bottom
+	for _, count := range []int{len(adds), len(models), len(tools)} {
+		if count != 0 {
+			room -= groupSpace
 		}
-		bottom -= 36 + rowH*n + 8
-		return p.section(dock, bottom, title, "")
 	}
-	listTop := p.panel(dock, "Hierarchy", fmt.Sprint(len(e.nodes))) + 6
-	for i, y := 0, group("Extensions", len(tools)); i < len(tools); i++ {
-		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), action{icon: "settings", label: tools[i].Label}, button{extend: &tools[i]})
+	base := len(adds) + len(models)
+	limit := max(2, room/compactRow-base)
+	var extensions []command
+	first, last := 0, len(tools)
+	if last > limit {
+		if e.commandPage < last {
+			first = e.commandPage
+		}
+		last = min(last, first+limit-1)
 	}
-	for i, y := 0, group("Models", len(models)); i < len(models); i++ {
-		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), models[i].action, models[i].button)
+	for i := first; i < last; i++ {
+		extensions = append(extensions, command{action{icon: "settings", label: tools[i].Label}, button{extend: &tools[i]}})
 	}
-	for i, y := 0, group("Add", len(adds)); i < len(adds); i++ {
-		p.item(image.Rect(6, y+rowH*i, dock.Max.X-6, y+rowH*(i+1)), adds[i].action, adds[i].button)
+	if len(tools) > limit {
+		label := fmt.Sprintf("%d to %d of %d", first+1, last, len(tools))
+		extensions = append(extensions, command{action{icon: "down", label: label}, button{field: "extensions/next", do: func() {
+			e.commandPage = last % len(tools)
+		}}})
 	}
 
-	nrows := max(1, (bottom-listTop-4)/rowH)
+	pitch := min(rowH, room/max(1, base+len(extensions)))
+	group := func(title string, commands []command) {
+		if len(commands) == 0 {
+			return
+		}
+		bottom -= groupSpace + pitch*len(commands)
+		y := p.section(dock, bottom, title, "")
+		for _, cmd := range commands {
+			p.item(image.Rect(rowInset, y, dock.Max.X-rowInset, y+pitch-2), cmd.action, cmd.button)
+			y += pitch
+		}
+	}
+	group("Extensions", extensions)
+	group("Models", models)
+	group("Add", adds)
+
+	nrows := max(1, (bottom-listTop-8)/rowH)
 	start := e.selected / nrows * nrows
 	for i := start; i < min(len(e.nodes), start+nrows); i++ {
 		n := e.nodes[i]
@@ -574,16 +611,16 @@ func (e *studio) paintScene(p painter) {
 		it := entryRow{selected: i == e.selected, marked: e.marked(n.id)}
 		it.icon, it.label, it.note, it.tint = n.look(e.flat)
 		it.noteTint = it.tint
-		p.row(image.Rect(6, y, dock.Max.X-8, y+rowH-2), it, button{index: i})
+		p.row(image.Rect(rowInset, y, dock.Max.X-rowInset, y+rowH-2), it, button{index: i})
 	}
-	p.scroll(dock.Max.X, listTop, bottom-4, start, nrows, len(e.nodes))
+	p.scroll(dock.Max.X, listTop, bottom-8, start, nrows, len(e.nodes))
 	if len(e.nodes) == 0 {
 		what := "Add a marker to place something in the scene."
 		if e.flat {
 			what = "Add a tile to start the map, then a player and a goal."
 		}
 		p.text(image.Rect(pad, listTop+4, dock.Max.X-pad, listTop+26), "Nothing here yet", theme.Body, theme.Soft, true)
-		p.paragraph(pad, dock.Max.X-pad, listTop+28, what, theme.Quiet, 3)
+		p.paragraph(pad, dock.Max.X-pad, listTop+28, what, theme.Quiet, min(3, (bottom-listTop-28)/17))
 	}
 
 	e.paintInspector(p, side)
@@ -605,19 +642,19 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 	y := p.panel(dock, "Inspector", note)
 	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
 	if len(e.nodes) == 0 {
-		p.text(image.Rect(x0, y+10, x1, y+32), "Nothing selected", theme.Body, theme.Soft, true)
-		p.paragraph(x0, x1, y+34, "Select a row in the hierarchy or click something in the view.", theme.Quiet, 3)
+		p.text(image.Rect(x0, y+14, x1, y+36), "Nothing selected", theme.Body, theme.Soft, true)
+		p.paragraph(x0, x1, y+40, "Select a row in the hierarchy or click something in the view.", theme.Quiet, 3)
 		return
 	}
 	n := e.current()
 	_, name, _, _ := n.look(e.flat)
-	p.text(image.Rect(x0, y+10, x1, y+34), name, theme.Title, theme.Bright, true)
+	p.text(image.Rect(x0, y+14, x1, y+38), name, theme.Title, theme.Bright, true)
 	ident := n.id.String()[:18]
 	if n.key != "" {
 		ident = n.key
 	}
-	p.text(image.Rect(x0, y+33, x1, y+51), ident, theme.Caption, theme.Quiet, false)
-	y += 60
+	p.text(image.Rect(x0, y+40, x1, y+58), ident, theme.Caption, theme.Quiet, false)
+	y += 68
 	if n.key != "" {
 		// Generated instances say who places them, and how to give them back.
 		icon, what, c := "hierarchy", "Placed by the graph", uint32(theme.Quiet)
@@ -655,7 +692,7 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 	for axis, c := range []uint32{theme.AxisX, theme.AxisY, theme.AxisZ} {
 		pair := [2]button{press(directions[axis][0], false), press(directions[axis][1], false)}
 		p.stepper(image.Rect(x0, y, x1, y+ctlH), "XYZ"[axis:axis+1], fmt.Sprintf("%.2f", n.local[axis]), c, &pair)
-		y += ctlH + 6
+		y += ctlH + 10
 	}
 	frame(y + 8)
 }

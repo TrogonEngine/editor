@@ -344,8 +344,10 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 		if m := modifiers[ev.Code]; m != 0 {
 			d.mods |= m
 		} else if !e.designKey(ev.Code, d.mods.IsCtrl()) {
-			d.held, d.repeat = ev.Code, d.edited.Add(400*time.Millisecond)
 			d.press(event.KeyPress, ev.Code)
+			// Reordering a grid can rebuild many images. Start the repeat
+			// delay after that work so a tap only moves one item.
+			d.held, d.repeat = ev.Code, time.Now().Add(400*time.Millisecond)
 		}
 	case ev.Device == core.DeviceKeyboard && ev.Kind == core.InputRelease:
 		d.mods &^= modifiers[ev.Code]

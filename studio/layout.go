@@ -317,7 +317,7 @@ func (e *studio) paintLayout(p painter, dock image.Rectangle) {
 	if e.play == nil {
 		y := dock.Max.Y - pad - ctlH
 		p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "lock", label: "Lock room", key: "Ctrl+L", tint: theme.Violet}, press(keyLockRoom, true))
-		y -= ctlH + 6
+		y -= ctlH + 10
 		p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "refresh", label: "Regenerate", key: "Ctrl+R"}, press(keyRegenerate, true))
 	}
 }

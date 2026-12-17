@@ -11,7 +11,7 @@ import (
 	theme "github.com/trogonengine/ui/style/studio"
 )
 
-const screenTabsHeight = 36
+const screenTabsHeight = 42
 
 // Keep the configured screen available even if it is a new, unsaved file.
 // Scan only on entering the designer or when the user requests a refresh.
@@ -106,23 +106,23 @@ func (e *studio) paintScreenTabs(p painter) {
 	mid := (top + bottom) / 2
 	p.fill(image.Rect(0, top, p.size.X, bottom), theme.Coal)
 	p.hline(0, p.size.X, bottom-1, theme.Seam)
-	p.icon("assets", 22, mid, 16, theme.Soft)
-	p.text(image.Rect(38, top, 103, bottom), "Screens", theme.Small, theme.Bright, true)
-	r := image.Rect(102, top+3, 132, bottom-3)
+	p.icon("assets", pad+8, mid, 16, theme.Soft)
+	p.text(image.Rect(pad+26, top, 108, bottom), "Screens", theme.Small, theme.Bright, true)
+	r := image.Rect(110, top+5, 142, bottom-5)
 	if p.over(r) {
 		p.box(r, 4, theme.Raised, theme.Bevel)
 	}
-	p.icon("refresh", 117, mid, 14, theme.Soft)
+	p.icon("refresh", 126, mid, 14, theme.Soft)
 	p.register(r, button{field: "screen/refresh", do: e.refreshScreens})
-	x := 144
+	x := 156
 	end := p.size.X - 154
 	n := len(d.files)
 	active := slices.Index(d.files, filepath.ToSlash(d.s.Path()))
 	start, count := 0, max(1, (end-x)/158)
 	if n > count {
 		start = max(0, active/count*count)
-		p.button(image.Rect(end, top+3, end+32, bottom-3), action{label: "‹"}, button{field: "screen/prev", do: func() { e.nextScreen(-1) }})
-		p.button(image.Rect(end+34, top+3, end+66, bottom-3), action{label: "›"}, button{field: "screen/next", do: func() { e.nextScreen(1) }})
+		p.button(image.Rect(end, top+5, end+32, bottom-5), action{label: "‹"}, button{field: "screen/prev", do: func() { e.nextScreen(-1) }})
+		p.button(image.Rect(end+38, top+5, end+70, bottom-5), action{label: "›"}, button{field: "screen/next", do: func() { e.nextScreen(1) }})
 	}
 	for i := start; i < min(n, start+count); i++ {
 		file := d.files[i]
@@ -130,7 +130,7 @@ func (e *studio) paintScreenTabs(p painter) {
 		if d.names[name] > 1 {
 			name = file
 		}
-		w := min(max(126, p.width(name, theme.Small, true)+52), (end-x)/max(1, min(n, start+count)-i))
+		w := min(max(134, p.width(name, theme.Small, true)+58), (end-x)/max(1, min(n, start+count)-i))
 		tab := image.Rect(x, top, x+w, bottom-1)
 		fg, icon := uint32(theme.Soft), uint32(theme.Quiet)
 		switch {
@@ -142,8 +142,8 @@ func (e *studio) paintScreenTabs(p painter) {
 			p.fill(tab, theme.Raised)
 			fg = theme.Bright
 		}
-		p.icon("screen", x+18, mid, 14, icon)
-		p.text(image.Rect(x+32, top, x+w-10, bottom), name, theme.Small, fg, i == active)
+		p.icon("screen", x+22, mid, 14, icon)
+		p.text(image.Rect(x+38, top, x+w-14, bottom), name, theme.Small, fg, i == active)
 		p.register(tab, button{field: "screen/" + file, do: func() { e.chooseScreen(file) }})
 		x += w
 	}
