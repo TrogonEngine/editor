@@ -138,6 +138,7 @@ func (e *studio) paintSettings(p painter) {
 	pitch := 72 + 4*room
 	width, height := min(952, p.size.X-80), 548+settingsRows*(pitch-72)
 	x, y := (p.size.X-width)/2, (p.size.Y-height)/2
+	e.paintWindowControls(p, min(topH, y))
 	right, bottom, split := x+width, y+height, x+222
 	inset := min(32, 26+(width-872)/8)
 	left, edge := split+inset, right-inset

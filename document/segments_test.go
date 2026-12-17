@@ -166,3 +166,46 @@ func TestSaveAllSealsCleanUndo(t *testing.T) {
 	}
 	must(t, d.Close())
 }
+
+func TestDiscardChangesRollback(t *testing.T) {
+	a, root, _ := fixture(t)
+	first := openRoom(t, a, root, false)
+	other, dir, _ := fixture(t)
+	second := openRoom(t, other, dir, false)
+	must(t, first.Edit("save", move(2)))
+	must(t, first.Save())
+	must(t, first.Edit("discard", move(3)))
+	must(t, second.Edit("discard", move(4)))
+	tail := first.journal.path + partSuffix(first.journal.tail())
+	pending := readPart(t, tail)
+	changing := second.journal.path
+	before := readPart(t, changing)
+	beforePublish = func(path string) {
+		if path == changing {
+			must(t, os.WriteFile(path, []byte("another writer"), 0600))
+		}
+	}
+	t.Cleanup(func() { beforePublish = nil })
+	if err := DiscardChanges(first, second); !errors.Is(err, ErrExternal) {
+		t.Fatal("did not catch concurrent modification", err)
+	}
+	beforePublish = nil
+	if !bytes.Equal(readPart(t, tail), pending) || string(readPart(t, changing)) != "another writer" {
+		t.Fatal("lost pending records or overwrote a concurrent change")
+	}
+	must(t, os.WriteFile(changing, before, 0600))
+	must(t, DiscardChanges(first, second))
+	must(t, first.Close())
+	must(t, second.Close())
+	if len(readPart(t, tail)) != 0 || len(readPart(t, changing)) != 0 {
+		t.Fatal("pending records remain")
+	}
+	archives, err := filepath.Glob(filepath.Join(filepath.Dir(tail), "archive", "*.log"))
+	must(t, err)
+	if len(archives) != 1 || !bytes.HasSuffix(readPart(t, archives[0]), pending) {
+		t.Fatal("missing archive", archives)
+	}
+	if d := openRoom(t, a, root, false); position(d) != 2 || d.Dirty() {
+		t.Fatal("discard affected the saved revision")
+	}
+}

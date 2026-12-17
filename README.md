@@ -32,6 +32,16 @@ If saving, recording the session or starting the update fails, the current edito
 
 A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it.
 
+## Window controls and unsaved work
+
+Use the buttons at the top right to minimize, maximize or restore, and close Studio. The close button and your desktop’s normal close command check all open views for unsaved work, including inactive scenes, the screen, look edits, the character preset and changes in the open Project settings panel. A clean project closes immediately.
+
+- **Save and close** (**Enter**) saves the pending edits. If a save fails, Studio stays open and shows the error. Earlier successful saves remain on disk.
+- **Cancel** (**Esc**) returns to your work. Use this to resolve a disk conflict or finish an edit.
+- **Discard** closes without writing the remaining changes to the project. Studio archives pending journal records under `.engine/journal/archive` so they won’t replay on the next launch. This archive doesn’t include unapplied settings or separate look drafts.
+
+![Studio asking whether to save a changed scene before closing](docs/images/close.png)
+
 ## Settings
 
 Click the gear next to the view switch or press **Ctrl+,**. Studio remembers these preferences for your user across projects. Changing them leaves the game configuration, exported files and project settings alone.
