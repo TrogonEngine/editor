@@ -4,11 +4,14 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/ui/core/gridview"
+	"github.com/trogonengine/ui/core/treeview"
 	"github.com/trogonengine/ui/geometry"
+	"github.com/trogonengine/ui/screen"
 	"github.com/trogonengine/ui/screen/designer"
 )
 
@@ -34,7 +37,7 @@ func demoDesigner(t *testing.T) layoutAuthor {
 func TestDesignDevices(t *testing.T) {
 	a := demoDesigner(t)
 	d := &a.s.design
-	for _, name := range []string{"ui/lists.screen", "ui/trail.screen"} {
+	for _, name := range []string{"ui/lists.screen", "ui/trail.screen", "ui/waypoint.screen"} {
 		a.clickScreenTab(name)
 		for _, tc := range []struct{ w, h, scale float32 }{
 			{1280, 720, 1}, {1280, 720, 1.25}, {1280, 720, 1.5}, {1280, 720, 1.75}, {1280, 720, 2}, {1280, 720, 2.5}, {1280, 720, 3},
@@ -49,6 +52,13 @@ func TestDesignDevices(t *testing.T) {
 			}
 			if d.s.Edited() {
 				t.Fatal("preview edited file")
+			}
+			if name == "ui/waypoint.screen" {
+				children := d.s.File().Root.Kids()[1].Kids()
+				badge, camp, title, distance := d.s.Rect(children[0]), d.s.Rect(children[1]), d.s.Rect(children[2]), d.s.Rect(children[3])
+				if camp.Min.X <= badge.Max.X || camp.Min.X != title.Min.X || title.Min.Y <= camp.Max.Y || title.Max.Y >= distance.Min.Y {
+					t.Errorf("overlap at %v: %v %v %v %v", tc, badge, camp, title, distance)
+				}
 			}
 			if name == "ui/trail.screen" && tc.w == 1280 {
 				want := map[float32]int{1: 5, 1.5: 3, 2: 2, 3: 1}[tc.scale]
@@ -110,5 +120,46 @@ func TestDesignDisplayChange(t *testing.T) {
 	a.clickScreenTab("ui/settings.screen")
 	if d.s.Text() != initial || d.s.Edited() {
 		t.Fatal("preview changed the screen")
+	}
+}
+
+func TestDesignRelativeSpacing(t *testing.T) {
+	a := demoDesigner(t)
+	a.clickScreenTab("ui/waypoint.screen")
+	d := a.s.design.s
+	trees := find[*treeview.Widget](a)
+	if len(trees) != 1 {
+		t.Fatalf("%d trees", len(trees))
+	}
+	tree := trees[0]
+	tree.CollapseAll()
+	if tree.RowCount() != 1 {
+		t.Fatal("collapse", tree.RowCount())
+	}
+	d.Select(d.File().Root.Kids()[1].Kids()[2])
+	a.step(0)
+	if tree.RowCount() < 6 || !strings.Contains(tree.AccessibilityValue(), "name") {
+		t.Fatal("selection stayed hidden", tree.AccessibilityValue())
+	}
+	before := d.Text()
+	margin, err := screen.ParseValue("[12, 2, 3, 4]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Set("margin", margin); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Set("padding", screen.NumberValue(2)); err != nil {
+		t.Fatal(err)
+	}
+	if d.Text() == before {
+		t.Fatal("spacing did not change")
+	}
+	a.key(platform.KeyLeftControl, platform.KeyS)
+	a.clickScreenTab("ui/trail.screen")
+	a.clickScreenTab("ui/waypoint.screen")
+	n := a.s.design.s.File().Root.Kids()[1].Kids()[2]
+	if n.Get("margin").String() != margin.String() || n.Get("padding").Num() != 2 || n.Get("yTarget").Text != "camp" {
+		t.Fatal("saving lost the spacing or relationship", n.Get("margin"), n.Get("padding"), n.Get("yTarget"))
 	}
 }

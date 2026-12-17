@@ -6,6 +6,8 @@ From the editor module root, run `go run ./cmd/editor -project examples/minimal`
 
 Open [trail.screen](screens/trail.screen) for the Field guide. At 1280 × 720, change the DPI selector from 100% to 150% or 200% to watch the cards reflow. Select **gear** in the inspector to adjust the minimum cell width or maximum column count.
 
+Open [waypoint.screen](screens/waypoint.screen) for a Relative layout. Select **name** to position the Moon Bay title against the camp label. Select **waypoint** to adjust the whole card’s margin and padding in the **Spacing** section.
+
 ## Headless scene edit
 
 Run from the editor module root. The example copies the marker scene, moves the marker, tests undo and redo, simulates one tick, then saves and reopens the copy.

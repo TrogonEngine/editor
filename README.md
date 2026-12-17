@@ -187,7 +187,7 @@ Choose **UI Design** or press **U** to open the [visual editor](docs/screens.md)
 
 In the [minimal project](examples/minimal), UI Design opens [Expedition](docs/screens.md#lists-for-game-screens). Try the scrolling destination list and illustrated supplies grid. Open **Add → Lists** to create your own **ListView**, **GridView** or custom **List**.
 
-Choose **trail.screen** to see [AutoGrid and Wrap](docs/screens.md#auto-layout-and-dpi). Switch from **Auto DPI** to a percentage to test the layout at another display scale. The canvas and Play use the same preview device.
+Choose **trail.screen** to see [AutoGrid and Wrap](docs/screens.md#auto-layout-and-dpi). Switch from **Auto DPI** to a percentage to test the layout at another display scale. The canvas and Play use the same preview device. In **waypoint.screen**, select **name** in the Structure tree to edit [relative placement, margin and padding](docs/screens.md#relative-layout-and-spacing).
 
 ## Characters
 

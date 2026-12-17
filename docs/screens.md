@@ -2,7 +2,7 @@
 
 Choose **UI Design** or press **U** to design a game menu, HUD or application window. Each tab opens a project `.screen` file built with [ui/screen](https://github.com/TrogonEngine/ui). Use the refresh icon beside **Screens** after adding or removing files outside Studio.
 
-With nothing selected, the inspector shows the canvas size, widget count, root and named widgets. Click a name to jump to its properties. Use **Structure** to select unnamed children. Press **Ctrl+S** before switching screens. Each screen opens with a fresh undo history. Switching tabs leaves the [project startup screen](project-settings.md) unchanged.
+With nothing selected, the inspector shows the canvas size, widget count, root and named widgets. Click a name to jump to its properties. Use **Structure** to select unnamed children. Its header shows the widget count and buttons to expand or collapse branches. Selecting a named widget reveals its row, even inside a collapsed branch. Press **Ctrl+S** before switching screens. Each screen opens with a fresh undo history. Switching tabs leaves the [project startup screen](project-settings.md) unchanged.
 
 ## Open a screen from the command line
 
@@ -60,6 +60,26 @@ For a fixed number of columns use **Add → Layout → Grid**. For repeating gam
 The resolution selector sets device pixels. **Auto DPI** follows the monitor. The percentage presets change how many pixels a layout point occupies. At 200%, a 1280 × 720 screen has 640 × 360 points. This changes the available space for text, images and controls and reevaluates `when` rules. **Fit** and zoom change only the view of the canvas.
 
 The inspector shows the resulting size in points. **F5** tests the same device. Switching tabs keeps the preview settings for this session. For games, pass the window to [game.Options.Display](https://github.com/TrogonEngine/ui/blob/main/docs/SCREENS.md#display-scale) to follow the monitor’s scale.
+
+## Relative layout and spacing
+
+Open **UI Design → waypoint.screen** in the minimal project. The [Moon Bay card](../examples/minimal/screens/waypoint.screen) uses a tent badge, a camp number, a title and a distance row. Select **name** in **Structure** or **Named widgets** to inspect the title’s links.
+
+![Moon Bay waypoint with sibling placement controls and the highlighted title in Structure](images/relative.png)
+
+1. Choose **Add → Auto layout → Relative**. Set the container’s size and give each reference widget an `id`.
+2. Select another child. In **Relative placement**, choose a sibling for `xTarget` or `yTarget`. You can choose different siblings for the two axes.
+3. Choose `xAlign` to place the child to the left or right of its target, or align their left edges, centers or right edges. Use `yAlign` for above, below, top, center or bottom. The title in the example lines up with the left edge of **camp** and sits below it.
+4. Set the parent’s `gap` for separation. Use `x` and `y` to adjust individual offsets. Axes without a target use the parent anchor. Hidden targets fall back to the parent anchor. Unknown IDs and circular links on the same axis produce a diagnostic.
+5. In **Spacing**, use `margin` for space outside the widget and `padding` for space inside. Values are in layout points. Press **Ctrl+S** to save.
+
+| Enter | Result |
+|---|---|
+| `8` | 8 points on every side |
+| `12, 6` | 12 horizontally and 6 vertically |
+| `4, 8, 12, 16` | Left, top, right and bottom, in that order |
+
+Fixed sizes include padding. Margins add to the space a fixed widget occupies. Filling widgets share the available space including their margins. The existing `SafeArea.margin` setting is a fraction of the screen.
 
 ## Lists for game screens
 
