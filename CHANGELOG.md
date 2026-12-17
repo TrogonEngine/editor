@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.0-alpha.8 - 2026-12-17
+
+### Added
+
+- feat(studio): preview responsive game screens across display scales ([#43](https://github.com/TrogonEngine/editor/pull/43))
+- feat(studio): add game list widgets, project filters and preset transfer ([#42](https://github.com/TrogonEngine/editor/pull/42))
+- feat(studio): register plugin settings and apply GPU limits per profile and platform ([#41](https://github.com/TrogonEngine/editor/pull/41))
+- feat(studio): add named project profiles, change review and 3D preview settings ([#40](https://github.com/TrogonEngine/editor/pull/40))
+- feat(studio): add shared project settings and inheritable workspace overrides ([#39](https://github.com/TrogonEngine/editor/pull/39))
+- feat(studio): expand searchable workspace, input and display preferences ([#37](https://github.com/TrogonEngine/editor/pull/37))
+
+### Changed
+
+- Give Studio controls room and reorder menu and list entries in UI Design ([#44](https://github.com/TrogonEngine/editor/pull/44))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.7...v0.1.0-alpha.8)
+
 ## v0.1.0-alpha.7 - 2026-12-16
 
 ### Added
