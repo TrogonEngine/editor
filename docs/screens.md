@@ -1,6 +1,10 @@
 # Screens
 
-Studio's screen view (U) edits a `.screen` file of [ui/screen](https://github.com/TrogonEngine/ui): the layout of any program, be it a settings window, a tool or a game's menu.
+Choose **UI Design** or press **U** to design a game menu, HUD or application window. Each tab opens a project `.screen` file built with [ui/screen](https://github.com/TrogonEngine/ui). Use the refresh icon beside **Screens** after adding or removing files outside Studio.
+
+With nothing selected, the inspector shows the canvas size, widget count, root and named widgets. Click a name to jump to its properties. Use **Structure** to select unnamed children. Press **Ctrl+S** before switching screens. Each screen opens with a fresh undo history. Switching tabs leaves the [project startup screen](project-settings.md) unchanged.
+
+## Open a screen from the command line
 
 ```qml
 // ui/settings.screen
@@ -15,17 +19,18 @@ Column {
 }
 ```
 
-Open it with `-project . -screen ui/settings.screen`. Studio only creates a missing screen when you edit and save it or explicitly save the open screen. Names such as `mail.save` are the program's; the editor shows something in their place. `uiscreen docs` in the ui module lists every widget and property.
+Open this example with `-project . -screen ui/settings.screen`. Studio only creates a missing screen when you edit and save it or explicitly save the open screen. Names such as `mail.save` are the program's; the editor shows something in their place. `uiscreen docs` in the ui module lists every widget and property.
 
 | | |
 |---|---|
 | Click, Esc | Select a widget, or its container |
-| Drag | Move it, also into another container; the corners and edges resize |
+| Drag | Move a widget between containers or drag a corner or edge to resize it |
 | Arrows | Move it in a Stack (Shift for 10), or among its siblings |
 | Ctrl+D, Del, Ctrl+C / X / V | Duplicate, delete, copy, cut and paste |
 | Ctrl+wheel | Zoom |
 | Play (F5 by default) | Try the screen with its controls. Enable **Save before Play** in [Settings](../README.md#settings) to save first. |
 | Ctrl+Z / Y, Ctrl+S | Undo, redo and save all open views |
+| Ctrl+Tab, Ctrl+Shift+Tab | Open the next or previous screen |
 | Ctrl+L | Show the next language of the project |
 | U | Back to the scene, unless you type in a field |
 
@@ -37,15 +42,38 @@ Edits go to the project journal (`.engine/journal`) after a moment without input
 
 `examples/minimal/screens/hud.screen` is a game's HUD with a health meter and an inventory. Package [uiscreen](../uiscreen) opens, checks and journals a screen without a window. Its `Picture` draws a file into an image, at the layout a game window of that size has; agent hosts use it for `viewport.capture` with a `screen`.
 
+## Auto layout and DPI
+
+Open **UI Design → trail.screen** in the minimal project. The [Field guide](../examples/minimal/screens/trail.screen) displays 15 supplies. Leave the resolution at **1280 × 720** and change **Auto DPI** to **150% DPI**. The grid goes from five columns at 100% to three at 150% and two at 200%. Scroll to the remaining cards in Play.
+
+![Field guide at 150% DPI with three columns and the Auto layout palette](images/auto-grid.png)
+
+Select a container, then choose **Add → Auto layout**.
+
+| Container | How it places children |
+|---|---|
+| **AutoGrid** | Fits equal columns to the available width. Set `minCellWidth`, `gap` and `padding`. Use `maxColumns` to limit the count. |
+| **Wrap** | Keeps each child’s width and starts a new line when the next item would overflow. Try it for labels, tags or action buttons. |
+
+For a fixed number of columns use **Add → Layout → Grid**. For repeating game records, set `minCellWidth` on a vertical **List**. Its optional `columns` value limits the number of columns.
+
+The resolution selector sets device pixels. **Auto DPI** follows the monitor. The percentage presets change how many pixels a layout point occupies. At 200%, a 1280 × 720 screen has 640 × 360 points. This changes the available space for text, images and controls and reevaluates `when` rules. **Fit** and zoom change only the view of the canvas.
+
+The inspector shows the resulting size in points. **F5** tests the same device. Switching tabs keeps the preview settings for this session. For games, pass the window to [game.Options.Display](https://github.com/TrogonEngine/ui/blob/main/docs/SCREENS.md#display-scale) to follow the monitor’s scale.
+
 ## Lists for game screens
 
-Open the [Expedition example](../examples/minimal/screens/lists.screen) from an editor checkout.
+Start the minimal project from an editor checkout. Its [startup screen](../examples/minimal/screens/lists.screen) is Expedition.
 
 ```sh
-go run ./cmd/editor -project examples/minimal -screen screens/lists.screen
+go run ./cmd/editor -project examples/minimal
 ```
 
-Press **U** to open Screen. Press **F5**, click a destination and a supply, then use the arrow keys or **End** to bring another choice into view. Stop Play to return to the saved selections.
+Choose **UI Design**. In **Named widgets**, select **places** to edit the list or **supplies** to edit the grid.
+
+![Expedition in UI Design with the Lists palette, screen tabs, canvas and inspector](images/expedition.png)
+
+Press **F5** and click a destination and a supply. A check marks each selection. Mint shows a selected item and amber shows which selection has focus. Use the arrow keys or **End** to scroll to another choice. Press **Esc** to return to the design with its original selections.
 
 To build a menu, select a container and open **Add → Lists**.
 
@@ -56,5 +84,7 @@ To build a menu, select a container and open **Add → Lists**.
 | **List** | A custom layout for each game record, such as a quest with its own button | Bind the collection and design one child as its template. |
 
 For either selectable view, size the viewport and enter comma-separated labels in `items`. For labels with commas, use `["Port, North", "Pier"]`. Set `selected` to `0` for the first choice or `-1` for none. Use `label` to give the control an accessible name. The views only draw visible rows or tiles.
+
+To illustrate grid tiles, set `icons` to an array such as `["items/key.png", "", "items/map.png"]`. Each PNG or JPEG path is relative to the screen file and matches the item at the same index. Use an empty string for a text-only tile. Keep labels short and allow at least 80 pixels of cell height for larger icons.
 
 To connect a game, enter bindings such as `{bag.names}` and `{bag.index}` in the inspector. Provide a string slice or a signal of strings and a writable integer signal in the game's screen data. The `onChange` action runs after a different item is selected. See the [screen binding example](https://github.com/TrogonEngine/ui/blob/main/docs/SCREENS.md#lists-and-grids).

@@ -16,7 +16,12 @@ import (
 
 func projectPanel(t *testing.T) (*studio, func(string)) {
 	t.Helper()
-	e := openForUpdate(t, sampleProject(t), nil)
+	// Test settings from a project without any startup overrides.
+	root := sampleProject(t)
+	if err := os.Remove(filepath.Join(root, project.SettingsFile)); err != nil {
+		t.Fatal(err)
+	}
+	e := openForUpdate(t, root, nil)
 	prefs := DefaultSettings()
 	e.prefs = &prefs
 	e.apply = func(Settings) (Feeds, error) {
