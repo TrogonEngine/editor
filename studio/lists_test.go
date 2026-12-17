@@ -50,6 +50,12 @@ func TestDesignGameLists(t *testing.T) {
 	if grid.AccessibilityValue() != "Item 15 of 15 selected" {
 		t.Fatal(grid.AccessibilityValue())
 	}
+	// The last row is now flush with the bottom edge. Clicking its first
+	// tile should select Blanket, the thirteenth item in the example.
+	click(g.X+48, grid.ScreenBounds().Max.Y-27)
+	if grid.AccessibilityValue() != "Item 13 of 15 selected" {
+		t.Fatal(grid.AccessibilityValue())
+	}
 	a.key(platform.KeyEscape)
 	data, err := os.ReadFile(path)
 	if err != nil || d.live != nil || d.s.Dirty() || d.s.Text() != before || string(data) != before {
