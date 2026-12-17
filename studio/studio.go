@@ -36,11 +36,14 @@ import (
 
 // Config names what Studio opens and the plugins to add to its own.
 type Config struct {
-	Project   string // project directory
-	Scenes    string // scenes relative to Project, separated by commas
-	Screen    string // screen file relative to Project, created when saved; empty for none
-	Character string // character preset relative to Project; empty for none
-	Recover   bool   // reopen the last session and replay unsaved edits
+	// UserSettingsDir holds personal favorites and portable presets. Leave
+	// empty for session-only favorites in embedded editors.
+	UserSettingsDir string
+	Project         string // project directory
+	Scenes          string // scenes relative to Project, separated by commas
+	Screen          string // screen file relative to Project, created when saved; empty for none
+	Character       string // character preset relative to Project; empty for none
+	Recover         bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
 	// Extensions. Use extension.Settings to add project settings pages.
@@ -64,6 +67,7 @@ func Run(ctx context.Context, cfg Config) error {
 	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
 	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
 	e.shared = cfg.ProjectSettings
+	e.userDir = cfg.UserSettingsDir
 	e.profileName = cfg.Profile
 	if e.shared != nil {
 		if err := e.shared.Values.Validate(); err != nil {

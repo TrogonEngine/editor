@@ -69,6 +69,7 @@ func (e *studio) configureProject(s project.Settings) error {
 }
 
 type projectDraft struct {
+	projectFilters
 	modules  []module.Page
 	platform string
 	profile  string
@@ -104,6 +105,9 @@ func (e *studio) openProjectPanel() {
 		d.profile = e.shared.ProfileName()
 	}
 	d.reload(e.root)
+	if err := e.loadFavorites(); err != nil && !d.failed {
+		d.info("Cannot read favorites. "+err.Error(), true)
+	}
 }
 
 func (d *projectDraft) reload(root string) {
@@ -150,7 +154,7 @@ func (d *projectDraft) reload(root string) {
 
 func (e *studio) applyProject() {
 	d := e.draft
-	if d == nil || d.file == nil || d.picker != nil {
+	if d == nil || d.file == nil || d.picker != nil || d.mode == "import" {
 		return
 	}
 	s := d.values
@@ -197,10 +201,10 @@ func (e *studio) applyProject() {
 // A project control writes into the draft. Arrow buttons move through
 // choices, while a text input points directly to its draft field.
 type projectControl struct {
-	overridden bool
 	activation string
 	text       *string
 	number     *int
+	initial    int
 	choices    []string
 	index      int
 	set        func(int)
@@ -333,6 +337,7 @@ func playerNumber(id, label, help string, field *int, initial int, choices []int
 	}
 	row := projectChoice(id, label, help, names, slices.Index(choices, *field), func(i int) { *field = choices[i] })
 	row.control.number = field
+	row.control.initial = initial
 	row.control.reset = func() { *field = initial }
 	return row
 }

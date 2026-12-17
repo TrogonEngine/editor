@@ -58,7 +58,10 @@ func (e *studio) projectChanges() []projectChange {
 		return nil
 	}
 	before, after := *d, *d
-	if d.mode == "compare" {
+	preview := d.mode == "import"
+	if preview {
+		after.values = *d.pending
+	} else if d.mode == "compare" {
 		after.values = d.values.WithProfile(d.values.Profiles[d.selected])
 	} else {
 		before.values = d.file.Values
@@ -67,7 +70,7 @@ func (e *studio) projectChanges() []projectChange {
 	original := before.sections(e)
 	// Controls bind to the real draft only when the user can revert a row.
 	target := d
-	if d.mode == "compare" {
+	if d.mode == "compare" || preview {
 		target = &after
 	}
 	for i, section := range target.sections(e) {
@@ -83,7 +86,7 @@ func (e *studio) projectChanges() []projectChange {
 		}
 	}
 	changes = append(changes, d.moduleChanges(before.values, after.values)...)
-	if d.mode == "compare" {
+	if d.mode == "compare" || preview {
 		return changes
 	}
 	names := maps.Clone(before.values.Profiles)
@@ -121,10 +124,13 @@ func (e *studio) projectChanges() []projectChange {
 func (e *studio) paintReview(p painter, y, left, edge int) {
 	d := e.draft
 	changes := e.projectChanges()
-	comparing := d.mode == "compare"
+	comparing := d.mode == "compare" || d.mode == "import"
 	from, to := "Saved", "Draft"
 	if comparing {
 		from, to = "Draft", d.selected
+		if d.mode == "import" {
+			to = "Preset"
+		}
 	}
 	last := max(0, (len(changes)-1)/settingsRows)
 	d.reviewPage = min(d.reviewPage, last)
@@ -157,6 +163,9 @@ func (e *studio) paintReview(p painter, y, left, edge int) {
 		message := "No unsaved changes"
 		if comparing {
 			message = "This profile matches your draft"
+			if d.mode == "import" {
+				message = "This preset matches your draft"
+			}
 		}
 		p.put(image.Rect(left, y+248, edge, y+304), message, theme.Title, theme.Soft, true, alignMid)
 		return
