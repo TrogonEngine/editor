@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"testing/fstest"
 	"time"
 
 	"github.com/gogpu/gpucontext"
@@ -17,7 +19,6 @@ import (
 	"github.com/trogonengine/ui/event"
 	"github.com/trogonengine/ui/geometry"
 	"github.com/trogonengine/ui/offscreen"
-	"github.com/trogonengine/ui/primitives"
 	"github.com/trogonengine/ui/screen"
 	"github.com/trogonengine/ui/screen/designer"
 	"github.com/trogonengine/ui/screen/game"
@@ -32,6 +33,8 @@ import (
 // journal. F5 shows the screen itself, with working controls.
 type design struct {
 	s      *uiscreen.Session
+	files  []string
+	names  map[string]int
 	on     bool
 	editor *surface
 	live   *surface // the running screen, during Play
@@ -131,7 +134,6 @@ func (e *studio) openScreen(a *core.App) error {
 	if e.screenPath == "" {
 		return nil
 	}
-	options := screen.Options{Files: game.Files(os.DirFS(filepath.Join(e.root, filepath.Dir(e.screenPath))))}
 	d := &e.design
 	var err error
 	if d.locales, err = uiscreen.Locales(os.DirFS(filepath.Join(e.root, uiscreen.LocaleDir))); err != nil {
@@ -144,11 +146,17 @@ func (e *studio) openScreen(a *core.App) error {
 			}
 		}
 	}
+	d.s, err = e.loadScreen(a, e.screenPath)
+	return err
+}
+
+func (e *studio) loadScreen(a *core.App, name string) (*uiscreen.Session, error) {
+	d := &e.design
+	options := screen.Options{Look: game.Look(), Files: game.Files(os.DirFS(filepath.Join(e.root, filepath.Dir(name))))}
 	if len(d.locales) > 0 {
 		options.Data.Text = func(key string) (string, bool) { return d.locales[d.locale].Text(key) }
 	}
-	d.s, err = uiscreen.Open(a, e.root, e.screenPath, options, document.Recovery{Replay: e.recover})
-	return err
+	return uiscreen.Open(a, e.root, name, options, document.Recovery{Replay: e.recover})
 }
 
 // shown is the part of the view that takes input.
@@ -161,6 +169,11 @@ func (d *design) shown() *surface {
 
 // openDesigner enters the view.
 func (e *studio) openDesigner() {
+	e.enterScreen()
+	e.refreshScreens()
+}
+
+func (e *studio) enterScreen() {
 	d := &e.design
 	d.on, e.drag = true, nil
 	if d.editor == nil {
@@ -171,6 +184,20 @@ func (e *studio) openDesigner() {
 		d.editor = newSurface(w, host{e: e}, t)
 	}
 	e.status = "Screen    /    " + d.s.Path()
+}
+
+// playFiles keeps the live screen on the current draft while allowing forms
+// and images to resolve from their usual project directories.
+type playFiles struct {
+	fs.FS
+	draft fstest.MapFS
+}
+
+func (p playFiles) Open(name string) (fs.File, error) {
+	if _, ok := p.draft[name]; ok {
+		return p.draft.Open(name)
+	}
+	return p.FS.Open(name)
 }
 
 // playDesign shows the screen with working controls, or stops it.
@@ -188,12 +215,12 @@ func (e *studio) playDesign() error {
 		return fmt.Errorf("fix the screen before Play: %w", err)
 	}
 	// A view of its own: what happens in it does not change the editor's.
-	v, err := screen.Build(d.s.Name(), d.s.File(), o)
-	if err != nil {
+	o.Files = playFiles{o.Files, fstest.MapFS{d.s.Name(): {Data: []byte(d.s.Text())}}}
+	v := screen.Open(d.s.Name(), o)
+	if err := v.Err(); err != nil {
 		return err
 	}
-	size := d.s.Size()
-	d.live = newSurface(primitives.Stack(v.Root).Width(size.Width).Height(size.Height), host{e: e}, material3.NewDark(widget.Hex(0x6750A4)))
+	d.live = newSurface(v, host{e: e}, material3.NewDark(widget.Hex(0x6750A4)))
 	e.status = "Playing the screen    /    Its controls work, without the program behind it"
 	return nil
 }
@@ -236,6 +263,13 @@ func (e *studio) designKey(key platform.Key, ctrl bool) bool {
 	case ctrl && key == platform.KeyS:
 		e.save()
 		e.redraw()
+		return true
+	case ctrl && key == platform.KeyTab:
+		dir := 1
+		if d.mods&event.ModShift != 0 {
+			dir = -1
+		}
+		e.nextScreen(dir)
 		return true
 	case ctrl && key == platform.KeyL:
 		if len(d.locales) == 0 {
@@ -320,7 +354,9 @@ func (e *studio) designEvent(ev core.InputEvent, pt image.Point) {
 		}
 		d.press(event.KeyRelease, ev.Code)
 	}
-	s.RequestRedraw()
+	if s == d.shown() {
+		s.RequestRedraw()
+	}
 }
 
 func (d *design) press(kind event.KeyEventType, key platform.Key) {
@@ -363,13 +399,24 @@ func (e *studio) stepDesign(now time.Time) {
 func (e *studio) paintDesign(p painter) {
 	d := &e.design
 	d.dirty = d.s.Dirty()
+	// A simulated display uses the host DPI independently of Studio's
+	// personal interface size and the zoom chosen for the canvas.
+	scale := e.displayScale
+	if scale == 0 {
+		scale = p.scale()
+	}
+	d.s.SetDisplayScale(float32(scale))
 	area := image.Rect(0, topH, p.size.X, p.size.Y-footH)
 	p.fill(area, theme.Edge)
 	s := d.shown()
+	if d.live == nil {
+		e.paintScreenTabs(p)
+		area.Min.Y += screenTabsHeight
+	}
 	window, at := area.Size(), area
 	if d.live != nil {
 		want := d.s.Size()
-		k := min(1, float32(area.Dx())/want.Width, float32(area.Dy())/want.Height)
+		k := min(d.s.PixelRatio(), float32(area.Dx())/want.Width, float32(area.Dy())/want.Height)
 		window = image.Pt(int(want.Width), int(want.Height))
 		fit := image.Pt(int(want.Width*k), int(want.Height*k))
 		at = image.Rectangle{Max: fit}.Add(area.Min).Add(area.Size().Sub(fit).Div(2))

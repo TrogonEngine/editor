@@ -132,7 +132,7 @@ CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scen
 
 ## Keys
 
-The switch at the top moves between the 3D, 2D, Screen and Character views. The status bar lists the keys of the view in front when shortcut hints are enabled. The table shows the defaults.
+The switch at the top moves between the 3D, 2D, UI Design and Character views. The status bar lists the keys of the view in front when shortcut hints are enabled. The table shows the defaults.
 
 | Key | What it does |
 | --- | --- |
@@ -146,9 +146,9 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | Ctrl+S | Save all open scenes, screens and character edits |
 | Ctrl+, | Open personal Studio settings |
 | Ctrl+. | Open Project settings |
-| Ctrl+Tab | Switch scenes |
+| Ctrl+Tab | Switch scenes, or switch screens in UI Design |
 | F5 | Play or stop |
-| V, U, C | 2D, screen and character views |
+| V, U, C | 2D, UI Design and Character views |
 
 ## Play
 
@@ -183,9 +183,11 @@ V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ct
 
 ## Screens
 
-U opens the [visual editor](docs/screens.md) for a `.screen` file, the layout of any program or game. Add widgets from the palette, drag them to move, reorder or resize, and set their properties in the inspector. Changes show at once, also those that a text editor makes to the file. F5 tries the screen with working controls.
+Choose **UI Design** or press **U** to open the [visual editor](docs/screens.md). Pick a screen by its tab, then use **Structure**, the canvas or the inspector’s **Named widgets** list to select a widget. Drag to position or resize it. Press **F5** to try the controls on a copy.
 
-Open **Add → Lists** for a scrolling **ListView**, a **GridView** of tiles or a custom **List**. Try the [Expedition screen](docs/screens.md#lists-for-game-screens) with `-project examples/minimal -screen screens/lists.screen`.
+In the [minimal project](examples/minimal), UI Design opens [Expedition](docs/screens.md#lists-for-game-screens). Try the scrolling destination list and illustrated supplies grid. Open **Add → Lists** to create your own **ListView**, **GridView** or custom **List**.
+
+Choose **trail.screen** to see [AutoGrid and Wrap](docs/screens.md#auto-layout-and-dpi). Switch from **Auto DPI** to a percentage to test the layout at another display scale. The canvas and Play use the same preview device. In **waypoint.screen**, select **name** in the Structure tree to edit [relative placement, margin and padding](docs/screens.md#relative-layout-and-spacing).
 
 ## Characters
 

@@ -27,6 +27,13 @@ func TestProjectStartupPrecedence(t *testing.T) {
 		warnings := configureProject(&c, flags)
 		return c, warnings
 	}
+	demo, w := cfg(nil)
+	if len(w) > 0 || demo.Screen != "screens/lists.screen" {
+		t.Fatal(demo, w)
+	}
+	if err := os.Remove(filepath.Join(root, project.SettingsFile)); err != nil {
+		t.Fatal(err)
+	}
 	original, w := cfg(nil)
 	if len(w) > 0 || original.Scenes != "scenes/marker.scene" || original.Screen != "screens/hud.screen" {
 		t.Fatal(original, w)

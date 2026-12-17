@@ -113,6 +113,7 @@ type studio struct {
 	failed             string // the status that reports the last error
 	events             []core.InputEvent
 	pointerX, pointerY float32
+	displayScale       float64         // host pixels per point at the last paint
 	painted            image.Point     // pixels of the last paint, zero when it is out of date
 	layer              *image.RGBA     // the paint, without a gpu
 	gpu                *gpuUI          // draws the paint in the window's frame, nil for layer
@@ -176,7 +177,9 @@ func (e *studio) windowConfig(log *slog.Logger) window.Config {
 	return window.Config{
 		Title: e.windowTitle(), Width: opts.WindowWidth, Height: opts.WindowHeight, Logger: log, TextInput: true,
 		NoVSync: !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
-		NeedsDraw: func() bool { return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn },
+		NeedsDraw: func() bool {
+			return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn || e.win.ScaleFactor() != e.displayScale
+		},
 	}
 }
 
@@ -406,8 +409,9 @@ func (e *studio) pollUpdate() {
 // present draws the UI over the scene in the frame of a window of out pixels,
 // painting it first if it changed.
 func (e *studio) present(out image.Point) error {
-	if e.painted != out {
-		e.paintAt(e.displaySize(out.X, out.Y, e.win.ScaleFactor()), out)
+	if scale := e.win.ScaleFactor(); e.painted != out || e.displayScale != scale {
+		e.displayScale = scale
+		e.paintAt(e.displaySize(out.X, out.Y, scale), out)
 	}
 	e.upload, e.landDrawn = false, e.land.Uploads()
 	part := e.changed

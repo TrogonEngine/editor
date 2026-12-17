@@ -141,6 +141,9 @@ func (e *studio) hit(pt, size image.Point, ctrl bool) {
 		e.redraw()
 		return
 	}
+	if e.design.on {
+		return // Empty space in the designer cannot select scene objects.
+	}
 	pick := e.view.pick(e.nodes, e.viewRect(size), pt)
 	if e.flat {
 		pick = e.pickFlat(e.viewRect(size), pt)
@@ -287,10 +290,14 @@ func (e *studio) paintTop(p painter) {
 		case p.over(r):
 			fg, tint = theme.Bright, theme.Bright
 		}
-		tw := p.width(v.name, theme.Small, on)
+		label := v.name
+		if v.toggle == keyCanvas {
+			label = "UI Design"
+		}
+		tw := p.width(label, theme.Small, on)
 		x := r.Min.X + (r.Dx()-tw-20)/2
 		p.icon(v.icon, x+7, mid, 14, tint)
-		p.text(image.Rect(x+20, r.Min.Y, r.Max.X, r.Max.Y), v.name, theme.Small, fg, on)
+		p.text(image.Rect(x+20, r.Min.Y, r.Max.X, r.Max.Y), label, theme.Small, fg, on)
 		p.register(r, button{field: "view/" + v.name, do: func() { e.show(i) }})
 	}
 
