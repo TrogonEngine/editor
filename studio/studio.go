@@ -93,6 +93,7 @@ type studio struct {
 	core.BasePlugin
 	session
 	rooms
+	windowState
 	view                  viewport
 	win                   *window.Plugin
 	root, path            string
@@ -177,9 +178,10 @@ func (e *studio) windowConfig(log *slog.Logger) window.Config {
 	opts := e.options()
 	return window.Config{
 		Title: e.windowTitle(), Width: opts.WindowWidth, Height: opts.WindowHeight, Logger: log, TextInput: true,
-		NoVSync: !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
+		OnCloseRequest: e.deferClose,
+		NoVSync:        !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
 		NeedsDraw: func() bool {
-			return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn || e.win.ScaleFactor() != e.displayScale
+			return e.painted == (image.Point{}) || e.upload || e.land.Uploads() != e.landDrawn || e.win.ScaleFactor() != e.displayScale || e.win.IsMaximized() != e.maximized
 		},
 	}
 }
@@ -305,6 +307,12 @@ func (e *studio) Build(a *core.App) error {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
 			}
+			if e.closing != nil || e.quitApproved {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.closeInput(ev, x, y) })
+				moved = false
+				continue
+			}
 			if ev.Device == core.DeviceKeyboard && ev.Code >= platform.KeyF1 && ev.Code <= platform.KeyF12 && (ev.Kind == core.InputPress || ev.Kind == core.InputRelease) {
 				if ev.Kind == core.InputPress {
 					post(func() { e.functionShortcut(ev.Code) })
@@ -370,6 +378,11 @@ func (e *studio) Build(a *core.App) error {
 			post(func() { e.pointer(x, y) })
 		}
 		// Decide only after processing the entire frame, including its last input.
+		post(func() {
+			if e.finishClose() {
+				a.RequestQuit()
+			}
+		})
 		if e.restart != nil || e.prefs != nil {
 			hadInput := len(events) > 0
 			post(func() {
@@ -410,7 +423,7 @@ func (e *studio) pollUpdate() {
 // present draws the UI over the scene in the frame of a window of out pixels,
 // painting it first if it changed.
 func (e *studio) present(out image.Point) error {
-	if scale := e.win.ScaleFactor(); e.painted != out || e.displayScale != scale {
+	if scale := e.win.ScaleFactor(); e.painted != out || e.displayScale != scale || e.win.IsMaximized() != e.maximized {
 		e.displayScale = scale
 		e.paintAt(e.displaySize(out.X, out.Y, scale), out)
 	}
@@ -436,6 +449,10 @@ func (e *studio) Shutdown(*core.App) error {
 }
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.closing != nil || e.quitApproved {
+		e.closeKey(key)
+		return
+	}
 	if ctrl && key == platform.KeyPeriod {
 		e.openProjectPanel()
 		return

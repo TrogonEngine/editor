@@ -103,8 +103,8 @@ func (e *studio) hover(pt image.Point) {
 // hit acts on a click. With ctrl, a hierarchy row or a marker joins or
 // leaves the selection instead of replacing it.
 func (e *studio) hit(pt, size image.Point, ctrl bool) {
-	if e.panelOpen {
-		if e.draft != nil {
+	if e.panelOpen || e.closing != nil {
+		if e.draft != nil && e.closing == nil {
 			e.draft.input = nil
 		}
 		for _, b := range e.buttons {
@@ -183,6 +183,10 @@ func (e *studio) paintAt(size, out image.Point) {
 	e.buttons = e.buttons[:0]
 	e.labels.begin()
 	p := painter{e: e, dst: e.target(), size: size, out: out}
+	if e.closing != nil {
+		e.paintClose(p)
+		return
+	}
 	if e.panelOpen {
 		e.paintSettings(p)
 		return
@@ -272,12 +276,23 @@ func (e *studio) paintTop(p painter) {
 	p.fill(image.Rect(0, 0, w, topH), theme.Rail)
 	p.icon("trogon-logo", pad+14, mid, 28, 0)
 
+	edge := e.paintWindowControls(p, topH)
+	playWidth, saveWidth := 108, 82
+	playKey, playLabel, saveLabel := functionKey(e.options().PlayKey), "Play", "Save"
+	if w < 1160 {
+		playWidth, saveWidth, playKey, saveLabel = 80, 38, "", ""
+	}
+	if w < 1030 {
+		playWidth, playLabel = 38, ""
+	}
 	// The view switch keeps the middle; the title and commands take the sides.
 	// Give the longer view names space even at the minimum window width.
 	cell := min(100, 88+max(0, w-960)/8)
 	const inset, gap = 4, 2
 	group := image.Rect(0, 0, cell*len(views)+2*inset+gap*(len(views)-1), 40)
-	group = group.Add(image.Pt((w-group.Dx())/2-16, mid-group.Dy()/2))
+	commands := playWidth + 12 + saveWidth + 12 + 2*36
+	left := min((w-group.Dx())/2-16, edge-commands-12-group.Dx())
+	group = group.Add(image.Pt(left, mid-group.Dy()/2))
 	next := group.Min.X + inset
 	p.box(group, 7, theme.Coal, theme.Seam)
 	for i, v := range views {
@@ -361,17 +376,16 @@ func (e *studio) paintTop(p painter) {
 		p.box(image.Rect(x+7, mid-3, x+13, mid+3), 3, theme.Warn, theme.Warn)
 	}
 
-	edge := w - pad
 	if e.play != nil || e.design.live != nil {
 		r := image.Rect(edge-108, mid-17, edge, mid+17)
 		p.button(r, action{icon: "stop", label: "Stop", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
 		p.put(image.Rect(group.Max.X+8, 0, r.Min.X-12, topH), "Playing a copy", theme.Small, theme.Orange, true, alignRight)
 		return
 	}
-	r := image.Rect(edge-108, mid-17, edge, mid+17)
-	p.button(r, action{icon: "play", label: "Play", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
-	save := image.Rect(r.Min.X-12-82, r.Min.Y, r.Min.X-12, r.Max.Y)
-	p.button(save, action{icon: "save", label: "Save", off: !dirty && !e.unsaved()}, press(platform.KeyS, true))
+	r := image.Rect(edge-playWidth, mid-17, edge, mid+17)
+	p.button(r, action{icon: "play", label: playLabel, key: playKey, primary: true}, press(keyPlay, false))
+	save := image.Rect(r.Min.X-12-saveWidth, r.Min.Y, r.Min.X-12, r.Max.Y)
+	p.button(save, action{icon: "save", label: saveLabel, off: !dirty && !e.unsaved()}, press(platform.KeyS, true))
 	for i, a := range []struct {
 		icon string
 		key  platform.Key
@@ -394,7 +408,7 @@ func (e *studio) hints() [][2]string {
 	case e.design.live != nil:
 		return [][2]string{{functionKey(e.options().PlayKey), "Stop"}}
 	case e.design.on:
-		return [][2]string{{"Drag", "Move or resize"}, {"Arrows", "Move or reorder"}, {"Esc", "Container"}, {"Del", "Delete"}, {"Ctrl+L", "Language"}, undo, {"U", "3D view"}}
+		return [][2]string{{"Drag item", "Reorder"}, {"Shift+drag", "Move widget"}, {"Arrows", "Move or reorder"}, {"Esc", "Container"}, {"Del", "Delete"}, {"Ctrl+L", "Language"}, undo, {"U", "3D view"}}
 	case e.char.aud != nil:
 		return [][2]string{{"Space", "Pause"}, {"Left Right", "Step a frame"}, {"Home", "Restart"}, {functionKey(e.options().PlayKey), "Stop"}}
 	case e.char.on:

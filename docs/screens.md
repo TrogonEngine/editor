@@ -24,7 +24,8 @@ Open this example with `-project . -screen ui/settings.screen`. Studio only crea
 | | |
 |---|---|
 | Click, Esc | Select a widget, or its container |
-| Drag | Move a widget between containers or drag a corner or edge to resize it |
+| Drag | Reorder a row, tile or option inside a widget. Drag a corner or edge to resize the widget. |
+| Shift+drag | Move the entire list, grid or menu between containers |
 | Arrows | Move it in a Stack (Shift for 10), or among its siblings |
 | Ctrl+D, Del, Ctrl+C / X / V | Duplicate, delete, copy, cut and paste |
 | Ctrl+wheel | Zoom |
@@ -97,15 +98,17 @@ Press **F5** and click a destination and a supply. A check marks each selection.
 
 ### Reorder menu entries and list items
 
-1. Select **places** on the canvas and click **Reorder** above it. You can also press **Enter** with the canvas focused.
-2. Drag **Pine Ridge** below **Fox Hollow**. The line marks the drop position. Release to move the entry, or press **Esc** to cancel. Scroll the menu to reach more rows.
-3. Click **Done** and press **Ctrl+S** to save the screen. **Ctrl+Z** undoes one move.
+1. In **UI Design**, drag **Pine Ridge** directly down the **Destination** list. Watch for the line below **Fox Hollow**.
+2. Release to put **Pine Ridge** fourth. The selection follows it. Press **Ctrl+Z** to undo the move or **Ctrl+S** to save.
+3. Try dragging a supply tile. Its icon moves with its label. To move the entire list or grid instead, hold **Shift** when you start dragging.
 
-![Dragging Pine Ridge to fourth place in Studio’s on-canvas list editor](images/reorder.png)
+![Dragging Pine Ridge to fourth place on the Expedition canvas](images/reorder.png)
 
-To use the keyboard, choose a row with **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**. Studio keeps the selected entry and moves a grid tile’s icon with its label.
+Drag rows in a **ListView**, tiles in a **GridView** and options in a **Radio** group. For a **Dropdown**, click the field to open its menu and drag an entry there. Scroll over the list or grid to reach more items. Press **Esc** or release outside the choices to cancel.
 
-**Reorder** appears for **Dropdown**, **Radio**, **ListView** and **GridView** with two or more entries written in the screen. For a repeating **List** or an `items` binding, set the order in the data source.
+For keyboard editing, select the widget and press **Enter** with the canvas focused. Choose an entry with **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**.
+
+You can reorder two or more entries written directly in the screen. For a repeating **List** or an `items` binding, change the order in the data source.
 
 ### Build a list
 

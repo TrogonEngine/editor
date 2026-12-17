@@ -187,3 +187,26 @@ func TestDesignItemOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignDirectRowDrag(t *testing.T) {
+	a := demoDesigner(t)
+	d := a.s.design.s
+	before := d.Text()
+	for _, size := range []image.Point{{960, 600}, {1280, 800}} {
+		a.size = size
+		a.s.paint(size)
+		middle := a.middle("places")
+		zoom := find[*designer.Canvas](a)[0].Zoom()
+		// The example shows six 50-point rows. Start in the first and
+		// release past the midpoint of the fourth without opening a menu.
+		a.drag(middle.Sub(image.Pt(0, int(125*zoom))), middle.Add(image.Pt(0, int(38*zoom))))
+		n := d.Selected()
+		if n == nil || nodeID(n) != "places" || n.Get("items").List[3].Text != "Pine Ridge" || n.Get("selected").Num() != 3 {
+			t.Fatalf("%v: row or selection did not follow the drag", size)
+		}
+		a.key(platform.KeyLeftControl, platform.KeyZ)
+		if d.Text() != before || d.Edited() {
+			t.Fatal("row drag did not undo in one step")
+		}
+	}
+}
