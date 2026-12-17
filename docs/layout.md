@@ -21,7 +21,7 @@ Each room owns its pieces: its own wall on every side, a 2 m doorway where there
 
 - `layout/layout_test.go` covers 15 fixed seeds over three sizes. Both projections record the solver's checkpoints in the same order. Without key 0 both stop at its gate. The 2D pieces read as map2d tiles, goals and a player.
 - The same file moves a key and thickens the walls of a room, then locks it. It regenerates with new seeds and parameters. The room's entities stay byte-identical and everything else is replaced. Both projections still reach the objective. One undo restores the layout before each regeneration. Seeds that the solver rejects return a `worlds.Diagnostic` and leave the scene unchanged. So do too many locks and a grid without the locked room.
-- `cmd/editor/layout_test.go` does the same in Studio with keys and panel clicks. It also checks that Play changes neither the scene, its journal nor the session file, that Ctrl commands are refused during Play, and that a saved layout reopens locked in a fresh app.
+- [`studio/layout_test.go`](../studio/layout_test.go) does the same in Studio with keys and panel clicks. It also checks that Play changes neither the scene, its journal nor the session file, that Ctrl commands are refused during Play, and that a saved layout reopens locked in a fresh app.
 
 ## Not yet
 

@@ -1,79 +1,244 @@
 # Trogon Studio
 
-The scene editor: 3D and 2D scenes, screens and characters, with undo across scenes, recovery after a crash and Play on a copy.
+Use Studio to edit 3D scenes, 2D maps, game screens and character presets. **Play** runs a copy so you can try changes without changing the original.
 
 [Documentation](https://trogonengine.github.io/docs/editor/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
 
-## Install Studio with automatic updates
+## Open the example project
 
-Install the standalone editor once with Go 1.27 or later. The first command builds the current main revision. Give the installed command the path to your project.
+You need a desktop and Go 1.27 or later. Run these commands in a shell to open the [minimal project](examples/minimal) from source.
+
+```sh
+git clone https://github.com/TrogonEngine/editor.git
+cd editor
+CGO_ENABLED=0 go run ./cmd/editor
+```
+
+1. In **3D**, select the marker in **Hierarchy**. Press an arrow key to move it, then **Ctrl+Z** to put it back.
+2. Press **U** to open **UI Design**. The **lists.screen** tab shows the Expedition menu.
+3. Drag **Pine Ridge** down the **Destination** list. Release when the line appears below **Fox Hollow**. The selected destination moves to fourth place.
+4. Press **F5**, choose another destination, then press **Esc**. The preview closes and your design still has **Pine Ridge** selected.
+5. Press **Ctrl+S** to save the new order or **Ctrl+Z** to undo the drag.
+
+| What do you want to do? | Where to go |
+| --- | --- |
+| Build a menu or HUD | [Lists and grids](docs/screens.md#lists-for-game-screens) · [Layout and DPI](docs/screens.md#auto-layout-and-dpi) · [Margin and padding](docs/screens.md#relative-layout-and-spacing) |
+| Build a level | [2D maps](docs/2d.md) · [Terrain](#terrain) · [Generated rooms](docs/layout.md) · [Blender models](#models-from-blender) |
+| Edit a character | [Open the character example](#characters) |
+| Configure Studio | [Install and update](#install-studio-with-automatic-updates) · [Personal settings](#settings) · [Project settings](#project-settings) |
+| Get changes back | [Undo and save](#save-your-work) · [Recover a session](#recover) |
+
+## Open your project
+
+### Install Studio with automatic updates
+
+Install the standalone `editor` command once. It builds the current main revision. Keep Go on your PATH so Studio can build future releases. [Manage update timing and live reload](#manage-updates).
 
 ```sh
 CGO_ENABLED=0 go install github.com/trogonengine/editor/cmd/editor@main
-editor -project /path/to/project -scene scenes/marker.scene
 ```
 
-The executable goes into `GOBIN`, normally `$(go env GOPATH)/bin`. Keep Go on your PATH. From the repository root you can run `editor` without arguments to open the minimal project.
+Add the Go executable directory to your PATH if needed. Use `go env GOBIN` to find it. If that prints a blank line, use `$(go env GOPATH)/bin`. From the editor repository root, run `editor` to open the example. From any directory, pass your project's path.
 
-By default, installed copies check [Studio releases](https://github.com/TrogonEngine/editor/releases) in the background at launch and every hour. Studio follows published versions in its current major version. Stable installations skip previews. Alpha installations can take newer previews and stable releases. Studio updates independently of the SDK.
+```sh
+editor -project /path/to/project
+```
 
-Studio builds the published tag using the Go module proxy and checksum database. It verifies the executable and stages it under `Trogon/Studio` in your user cache.
+Studio reads the startup files in [Project settings](#project-settings). To choose different files for one launch, specify paths relative to the project root.
 
-- **Live changes** apply in the same window when only [the Studio theme and scripted extensions](studio/live.json) and release metadata change. Project assets already reload as you edit them.
-- **Compiled changes** switch to a new process after one minute without input. The status bar announces the pending update. Studio waits through Play, auditions, drags, unresolved conflicts and unsaved look drafts. Before restarting, Studio saves edited scenes, the screen and the character preset, flushes the journals and records the session. The new window restores your open scenes, selections, camera and active view.
+```sh
+editor -project /path/to/project -scene scenes/a.scene,scenes/b.scene -screen ui/menu.screen
+```
 
-If saving, recording the session or starting the update fails, the current editor stays open. If the new build cannot open the session, Studio tries the original build once with automatic updates off. Closing the window during a build cancels it.
-
-| Command | Result |
+| Flag | Effect |
 | --- | --- |
-| `editor -version` | Show which build would start, including an update ready to use. |
-| `editor -check-update` | Check published releases without installing anything. |
-| `editor -update` | Prepare an update now and exit. |
+| `-project` | Choose the project directory. The default is `examples/minimal` relative to your working directory. |
+| `-scene` | Open one or more scenes. Separate paths with commas. |
+| `-screen` | Open a [screen](docs/screens.md). The fallback is `screens/hud.screen`. A missing file is created on save. Use `-screen=""` to disable UI Design. |
+| `-character` | Open a [character preset](docs/characters.md). Use `-character=""` to disable the Character view. |
+| `-profile` | Open and edit an existing named setup. Omit this flag to use the default setup. |
+| `-recover` | Request the saved session and replay unsaved edits from the project journals. |
 
-A failed download or build leaves the working version available. Studio rechecks the cached executable's build information and SHA-256 digest before opening it.
+### Run from source
 
-## Window controls and unsaved work
+From the checkout in [Open the example project](#open-the-example-project), replace `editor` with `go run ./cmd/editor`. The same flags work in both builds.
 
-Use the buttons at the top right to minimize, maximize or restore, and close Studio. The close button and your desktop’s normal close command check all open views for unsaved work, including inactive scenes, the screen, look edits, the character preset and changes in the open Project settings panel. A clean project closes immediately.
+```sh
+CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scene,scenes/b.scene
+```
 
-- **Save and close** (**Enter**) saves the pending edits. If a save fails, Studio stays open and shows the error. Earlier successful saves remain on disk.
-- **Cancel** (**Esc**) returns to your work. Use this to resolve a disk conflict or finish an edit.
-- **Discard** closes without writing the remaining changes to the project. Studio archives pending journal records under `.engine/journal/archive` so they won’t replay on the next launch. This archive doesn’t include unapplied settings or separate look drafts.
+Development builds and programs that embed `studio.Run` do not update automatically.
+
+## Work in the editor
+
+### Keys
+
+The top bar switches views. The status bar shows shortcuts for the active view when hints are enabled. These are the defaults.
+
+| Action | Shortcut |
+| --- | --- |
+| Switch from 3D to 2D, UI Design or Character | **V**, **U** or **C**, respectively |
+| Select a marker | Click or **Tab** |
+| Add or remove a marker from the selection | **Ctrl+click** |
+| Move freely or snap to the grid | Drag. Release to commit one undo step or press **Esc** to cancel. |
+| Move one step | Arrow keys or **Page Up/Down** |
+| Orbit or zoom | **Q/E** or **+/−** |
+| Add a marker in 3D | **Ctrl+N** |
+| Switch scenes, or screens in UI Design | **Ctrl+Tab** |
+| Play or stop | **F5** |
+| Undo or redo | **Ctrl+Z** or **Ctrl+Y** |
+| Save all open views | **Ctrl+S** |
+| Open personal settings or Project settings | **Ctrl+,** or **Ctrl+.** |
+
+### Play
+
+Press **F5** to start a copy of the active scene. Editor preferences for nudging, snapping and navigation do not affect the copy. You can move objects during Play. Stop before using Ctrl commands.
+
+Press **F5** again to stop. Stopping or a failure in the copy discards the preview. The scene, its journal and the recovery session stay as they were.
+
+### Screens
+
+Choose **UI Design** or press **U**. Select a widget on the canvas, in **Structure**, or in the inspector's **Named widgets** list. Press **Ctrl+S** before switching to another screen.
+
+| Example tab | Try it |
+| --- | --- |
+| **lists.screen** | [Reorder destinations and supplies](docs/screens.md#reorder-menu-entries-and-list-items) or [build a list](docs/screens.md#build-a-list). |
+| **trail.screen** | Switch **Auto DPI** to **150% DPI** to see the [supply cards reflow](docs/screens.md#auto-layout-and-dpi). |
+| **waypoint.screen** | Select **name** in **Structure** to edit [relative placement and spacing](docs/screens.md#relative-layout-and-spacing). |
+| **hud.screen** | Inspect a health meter and inventory in a [game HUD](examples/minimal/screens/hud.screen). |
+
+### 2D maps
+
+From the repository root, run `editor -scene scenes/platform.scene` and press **V**. The 2D view shows the XY plane. Add a tile with **Ctrl+N**, a goal with **Ctrl+G** or a player with **Ctrl+P**. Edit the collider or character fields with the inspector's **−/+** buttons.
+
+Press **F5** to run a fixed route. The same map produces the same result after save, reload, undo or redo. See [2D maps](docs/2d.md) for the route and current physics limits.
+
+### Characters
+
+Open the example from the repository root, then press **C**.
+
+```sh
+editor -project character/testdata -scene level.scene -character guide.character
+```
+
+- Select a slot and press `[` or `]` to swap a glTF part. Each swap is one undo step. Studio explains incompatible bind poses and missing attachments.
+- Press **M** to select a morph and **−/+** to change its value.
+- Press **L** to select a line and **F5** to audition it on a copy. The face, gaze and body follow the speech timing. The preview is silent.
+
+Studio writes the [character preset](docs/characters.md) and leaves the source parts unchanged.
+
+### Models from Blender
+
+1. Put a `.blend`, `.fbx`, `.obj`, `.usd` or `.glb` file in the project's `assets` folder.
+2. Click the model under **Models** to add it to the scene. Studio runs your local Blender in the background.
+3. Save in Blender. Studio updates the shape and materials wherever the model is used. To pick up new part positions, add the model again.
+4. Commit each asset with the `.meta` file beside it. That file keeps the asset's stable ID.
+
+The [assets guide](https://github.com/TrogonEngine/assets#work-in-blender-and-other-programs) also covers Inkscape drawings, compressed audio and the Blender add-on for sending changes without saving.
+
+### Terrain
+
+Choose **Terrain** under the hierarchy. Generated ground replaces the grid, and new markers and models land on the surface. Adjust the seed, view distance and other settings with the inspector's **−/+** buttons. Each change is one undo step. The inspector explains incompatible settings.
+
+The scene stores the generation settings. Use the [terrain plugin](https://github.com/TrogonEngine/worlds) in a game to reproduce the same surface, or supply your own plugin to Studio for custom colors and trees.
+
+### Generated content
+
+From the repository root, run `editor -scene scenes/grove.scene` to inspect a [procedural graph](procgraph). The panel shows the graph's nodes and the first invalid edge, including the node IDs and pin types.
+
+- Click a node or press `[` or `]` to select one. Click an invalid edge to select its receiving node.
+- Press **R** to reread the graph and regenerate dependent content. This leaves the scene unchanged.
+- Move a generated instance like a marker to keep its position. If the graph stops producing it, press **Del** on the orphan to release the edit.
+- Stop Play and press **Ctrl+B** to bake the preview into the scene as one undo step.
+
+For an [interior layout](docs/layout.md), press **Ctrl+R** to add rooms or regenerate them with the next seed. Each regeneration is one undo step. Press **Ctrl+L** to lock the selected room's entities before regenerating. The 3D and 2D views share the rooms, keys and objective. **F5** follows the solver's route.
+
+## Save your work
+
+**Ctrl+S** saves edits across all open views, including inactive scenes, the screen, a separate look draft and the character preset. **Ctrl+Z** and **Ctrl+Y** undo and redo scene changes across open scenes. Inside the Project settings panel, **Ctrl+S** applies that panel's draft.
+
+In **Settings → Saving & recovery**, choose how often to save. The default is five minutes after the first unsaved change. Autosave waits for a pause in input and skips Play, auditions, gestures, open settings, unresolved conflicts and unfinished look drafts.
+
+**Save on focus loss** and **Save before Play** are independent of the timer and off by default. If saving before Play fails, Studio keeps your edits open.
+
+### Window controls and unsaved work
+
+Use the buttons at the top right to minimize, maximize, restore or close Studio. Both the close button and your desktop's close command check all open views and the Project settings draft. A clean project closes immediately.
+
+| Choice | Result |
+| --- | --- |
+| **Save and close** (**Enter**) | Save pending edits. If any save fails, Studio stays open with an error. Earlier successful saves remain on disk. |
+| **Cancel** (**Esc**) | Return to the editor to finish an edit or resolve a conflict. |
+| **Discard** | Close without saving the remaining edits. Studio archives pending journal records in `.engine/journal/archive` so they won't replay on the next launch. The archive excludes unapplied settings and separate look drafts. |
 
 ![Studio asking whether to save a changed scene before closing](docs/images/close.png)
 
+### Recover
+
+Reopen the same project and scene list to restore the active scene, selections and journaled edits. Choosing a different scene list with `-scene` normally takes precedence. To request the saved session even with automatic restore off, run this command with the original project path.
+
+```sh
+editor -project /path/to/project -recover
+```
+
+If a file has also changed on disk, check which kind of file Studio reports.
+
+| File | What to do |
+| --- | --- |
+| Scene | Choose **1** for your value or **2** for the disk value. Hold **Ctrl** to choose for all fields. Saving resumes after the last choice. **Esc** postpones the decision. |
+| Screen | Review the disk change. A second manual **Ctrl+S** confirms replacement. Autosave never confirms it. |
+| Character preset | Studio stops the save and preserves both versions. Keep a copy of the disk version before reconciling changes. |
+
 ## Settings
 
-Click the gear next to the view switch or press **Ctrl+,**. Studio remembers these preferences for your user across projects. Changing them leaves the game configuration, exported files and project settings alone.
+Press **Ctrl+,** or click the **gear** to change your personal preferences across projects. Use [Project settings](#project-settings) to share values with a team.
 
-Press **Ctrl+F** and type a word like `zoom` to search all 50 settings. Use the arrows beside the results count to change pages. **Esc** clears a search, then closes the panel. **Reset section** restores just the current section. **Reset all settings** restores all ten sections.
+Press **Ctrl+F** and type a term such as `zoom`. Use the arrows beside the results count to change pages. **Esc** clears the search, then closes the panel. **Reset section** restores the current group. **Reset all settings** restores all ten groups.
 
-| Section | What you can change |
+| Section | Controls |
 | --- | --- |
-| **Appearance** | Choose Studio, Midnight, Graphite or Contrast, choose an accent color and set interface scale from 80% to 200%. Show or hide status hints and button shortcuts separately. |
-| **Workspace** | Size the hierarchy and inspector panels. Show project-relative file paths, models and extension commands. Small windows reserve space for the viewport. |
-| **Startup** | Choose the opening view, window width and height, initial 3D camera distance and whether the title includes the project folder. Studio starts in 3D if the selected view needs a file you haven't opened. |
-| **Viewport** | Toggle the 3D floor, 2D grid, 2D axes and selection highlight. Set the vertical field of view for the editor camera. |
-| **Navigation** | Set orbit speed and direction, zoom step and mouse wheel zoom. Reverse the wheel independently. |
-| **Editing** | Set snapping, snap spacing, arrow and inspector move step, drag editing and automatic framing of a selected row. By default the grid follows the 25 cm move step. |
-| **Shortcuts** | Assign F1–F12 to Play or Stop and extra shortcuts for Save All, Undo, Redo and Settings. Each function key can serve one action. Standard Ctrl shortcuts stay available. |
-| **Saving & recovery** | Choose the autosave interval from 15 seconds to 30 minutes, restore sessions and optionally save on focus loss or before Play. Autosave defaults to 5 minutes. |
-| **Studio updates** | Toggle release checks, idle restarts and live reload. Checks range from 15 minutes to 24 hours and default to hourly. Idle time ranges from 15 seconds to 30 minutes and defaults to 1 minute. |
-| **Performance** | Choose vertical sync, frame limit, preferred GPU, anti-aliasing and preview shadows for Studio. GPU selection depends on available hardware. |
+| Appearance | Studio, Midnight, Graphite or Contrast theme, accent color, 80–200% interface scale, status hints and button shortcuts |
+| Workspace | Hierarchy and inspector widths, project-relative paths, models and extension commands |
+| Startup | Opening view, window dimensions, initial 3D camera distance and project folder in the title. Studio falls back to 3D if a view needs a file you haven't opened. |
+| Viewport | Floor, 2D grid and axes, selection highlight and editor camera field of view |
+| Navigation | Orbit speed and direction, zoom step, mouse wheel zoom and its direction |
+| Editing | Snapping, grid spacing, movement step, drag editing and automatic framing. By default the grid follows the 25 cm move step. |
+| Shortcuts | Assign F1–F12 to Play or Stop, Save All, Undo, Redo and Settings. Each function key serves one action. Standard Ctrl shortcuts stay available. |
+| Saving & recovery | [Autosave](#save-your-work) every 15 seconds to 30 minutes, restore sessions, save on focus loss or before Play |
+| Studio updates | [Release checks, idle restarts and live reload](#manage-updates) |
+| Performance | Vertical sync, frame limit, preferred GPU, anti-aliasing and preview shadows. GPU selection depends on the hardware. |
 
-Most changes apply immediately. Startup settings and performance changes other than preview shadows take effect when Studio next opens. The interface scale adjusts to keep the full panel accessible in small windows. A personal theme or accent takes precedence over matching colors in `studio.live.json`. Choose **Studio** and **Theme** to follow the live colors again.
+Most changes apply immediately. Startup and performance changes take effect on the next launch, except for preview shadows. Small windows reserve room for the viewport and adjust interface scale to keep the settings panel accessible.
 
-**Ctrl+S** saves edits across all open views. Autosave starts its timer with the first unsaved change and waits for a pause in input. It skips Play, auditions, gestures, open settings, unresolved conflicts and unfinished look drafts. Use Ctrl+S to save a look draft. If a screen or preset changes on disk, Studio keeps your edits open and leaves the other version alone. Only a second manual save can confirm replacing a changed screen.
+Studio saves personal preferences in `Trogon/Studio/settings.json` under the operating system's user configuration directory. If a change cannot be saved, the previous preferences stay active.
 
-**Save on focus loss** and **Save before Play** are off by default. Enable them independently of the autosave timer. A failed save before Play keeps you in the editor with your edits intact.
+### Manage updates
 
-**Studio always saves before an automatic restart**, even with autosave off. Turn off **Restart when idle** to keep working until the next launch. Turn off **Automatic updates** to stop background checks and launch the original installation without loading staged builds. Turn off **Live reload** to ignore project theme and tool overrides and use full updates for releases.
+Open **Settings → Studio updates** to change the switches and timers. Installed copies follow [Studio releases](https://github.com/TrogonEngine/editor/releases) in their current major version independently of the SDK. Stable installations skip previews. Alpha installations can take both previews and stable releases.
 
-These switches and timers are available only in Settings. Studio stores them in `Trogon/Studio/settings.json` under the operating system's user configuration directory. If a change cannot be saved, the previous preferences stay active.
+| Option | Default behavior | What happens if you turn it off |
+| --- | --- | --- |
+| **Automatic updates** | Check at launch and hourly. Set the interval from 15 minutes to 24 hours. | Stop background checks and launch the original installation without loading staged builds. |
+| **Restart when idle** | After one minute without input, switch to a prepared build. Set the delay from 15 seconds to 30 minutes. | Keep working until the next launch. |
+| **Live reload** | Apply changes to [Studio colors and scripted extensions](studio/live.json) in the same window when only those files and release metadata change. | Ignore live project overrides and use full updates for releases. |
+
+The status bar announces a pending restart. Studio waits for Play, auditions, drags, conflicts and unfinished look drafts to end. Before restarting, it saves all edited views **even with autosave off**, flushes the journals and records the session. The new window restores open scenes, selections, camera and active view.
+
+Studio builds the published tag with the Go module proxy and checksum database. It stages the executable in `Trogon/Studio` under your user cache and checks its build information and SHA-256 digest before launch.
+
+- Closing Studio cancels a build in progress. A failed download or build leaves the working version available.
+- If saving, recording the session or starting the update fails, the current editor stays open.
+- If the new build cannot open the session, Studio tries the original build once with automatic updates off.
+
+| Command | Result |
+| --- | --- |
+| `editor -version` | Show which build would start, including a ready update. |
+| `editor -check-update` | Check published releases without installing anything. |
+| `editor -update` | Prepare an update now and exit. |
 
 ### Try live reload
 
-Save this as `studio.live.json` at the root of an open project. Within a second, the status bar changes color and **Raise selection** appears under **Extensions**. Click it to move selected objects up, then press Ctrl+Z to undo the whole command.
+Save this as `studio.live.json` at the root of an open project. Within a second, the status bar changes color and **Raise selection** appears under **Extensions**. Click it to move selected objects up, then press **Ctrl+Z** to undo the command.
 
 ```json
 {
@@ -88,154 +253,51 @@ Save this as `studio.live.json` at the root of an open project. Within a second,
 }
 ```
 
-The file overrides the built-in settings. Delete it to restore them. Invalid changes leave the last working settings in place. Theme keys are `accent`, `selection`, `panel`, `status`, `text` and `muted`, each a six-digit RGB color.
+The file overrides the built-in settings. Delete it to restore them. Invalid changes leave the last working settings in place. Theme keys are `accent`, `selection`, `panel`, `status`, `text` and `muted`, each a six-digit RGB color. Personal themes and accents take precedence. Choose **Studio** and **Theme** to follow the live colors again.
 
-Up to four live tools can each run 32 steps. A step moves the selection in local XYZ coordinates or snaps it to a positive grid spacing. Scripts run only on a click. Native Go plugins and general-purpose code require a compiled update.
+Up to four tools can each run 32 steps. A step moves the selection in local XYZ coordinates or snaps it to a positive grid spacing. Scripts run only on a click. Native Go plugins and general-purpose code require a compiled update.
 
 ## Project settings
 
-Click the **folder beside the gear**, press **Ctrl+.** or choose **Project settings** from Studio settings. Use **Ctrl+F** to search the 67 project controls bundled with Studio. Plugins can add more. Click a value to filter its choices by name, or use the minus and plus buttons to step through them.
+Press **Ctrl+.** or click the **folder beside the gear**. You can also choose **Project settings** in your personal settings panel. Studio keeps changes as a draft until you apply them.
 
-| Section | What it controls |
+1. Search with **Ctrl+F**. Click a choice to filter its values by name or use **−/+** to step through them. Star frequently used fields.
+2. Choose **Modified** to find changes and **Review** to revert individual fields. **Reload** replaces the draft with the last saved values.
+3. Choose **Apply** or **Ctrl+S** to save `trogon.project.json` in the project root. Commit this file to share defaults. Choose **Cancel** to discard the draft.
+
+| Section | Controls |
 | --- | --- |
 | General | Project name, company, version and application ID |
 | Maps & startup | Game map and the separate scenes, screen, character and preview language that Studio opens |
-| Player window | Player width, height, resizing, vertical sync and frame limit |
-| Rendering | Low, Medium and High presets plus anti-aliasing, resolution scale, shadow size, sun cascades and video memory budget |
-| [Modules](docs/project-settings.md#module-settings) | GPU memory ceiling, deferred deletion, frames in flight, allocation step, probe resolution, shader variants, occlusion culling and background warmup. Choose a platform to override its values across profiles. |
+| Player window | Size, resizing, vertical sync and frame limit |
+| Rendering | Quality preset, anti-aliasing, resolution scale, shadow size, sun cascades and video memory budget |
+| [Modules](docs/project-settings.md#module-settings) | GPU memory ceiling, deferred deletion, frames in flight, allocation step, probe resolution, shader variants, occlusion culling and background warmup. Platform overrides apply across profiles. |
 | Stage lighting | Preview background, sun color and direction, ambient light and shadow distance |
-| Camera & floor | Camera elevation, initial heading, near clipping, grid spacing and 3D axes |
-| Studio overrides | 30 controls across Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
+| Camera & floor | Elevation, initial heading, near clipping, grid spacing and 3D axes |
+| Studio overrides | Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
 
-Star fields you use often, filter by **Modified** or reset a single setting. [Presets](docs/project-settings.md#transfer-settings-between-projects) let you preview and transfer a single group across projects.
+Use [Profiles](docs/project-settings.md#save-and-compare-setups) to save, compare or load named setups. Open one with `editor -project /path/to/project -profile "Art review"`. Changes apply to that profile while project identity stays shared. [Presets](docs/project-settings.md#transfer-settings-between-projects) copy one group between projects.
 
-Use **Profiles** to save a named copy, compare it with the draft or load a different setup. **Review** shows pending changes and lets you revert individual fields. Open a named setup directly with `editor -project /path/to/project -profile "Art review"`. Studio edits that profile while keeping the default setup intact. Identity is shared.
-
-**Apply** or **Ctrl+S** saves the draft to `trogon.project.json` in the project root. Commit this file to share defaults with your team. **Cancel** discards the draft. **Reload** replaces the draft with the latest saved values. Studio checks for changes on disk before replacing the file. Automatic restarts wait for the panel to close.
-
-Studio keeps the current scene open after Apply. New startup files take effect on the next normal launch. Game hosts can opt into the player defaults with `project/launch`. Studio Play still uses a copy of the active scene. See [Project settings and game integration](docs/project-settings.md) for an example, override rules and recovery steps.
-
-## Run from source
-
-Local development builds and programs embedding `studio.Run` do not update automatically.
-
-```sh
-git clone https://github.com/TrogonEngine/editor.git
-cd editor
-CGO_ENABLED=0 go run ./cmd/editor
-```
-
-It opens the [minimal project](examples/minimal). Needs Go 1.27 or later and a desktop. For your own project:
-
-```sh
-CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scene,scenes/b.scene
-```
-
-| Flag | What it does |
-| --- | --- |
-| `-project` | Project directory |
-| `-profile` | Open and edit an existing named project setup. Omit to use the default. |
-| `-scene` | Scenes to open, relative to the project, separated by commas. Overrides Studio maps for this launch. |
-| `-screen` | [Screen file](docs/screens.md) to open, created when saved. An empty value disables it. Without a project override the default is `screens/hud.screen`. |
-| `-character` | [Character preset](docs/characters.md) to open |
-| `-recover` | Reopens the last session and replays unsaved edits |
-
-## Keys
-
-The switch at the top moves between the 3D, 2D, UI Design and Character views. The status bar lists the keys of the view in front when shortcut hints are enabled. The table shows the defaults.
-
-| Key | What it does |
-| --- | --- |
-| Click, Tab | Select a marker |
-| Ctrl+click | Add a marker to the selection, or remove it |
-| Drag | Move freely or snap to the configured grid. Release is one undo step and Esc cancels. |
-| Arrows, Page Up/Down | Move by one step |
-| Q/E, +/− | Orbit and zoom |
-| Ctrl+N | Add a marker |
-| Ctrl+Z, Ctrl+Y | Undo and redo, across scenes |
-| Ctrl+S | Save all open scenes, screens and character edits |
-| Ctrl+, | Open personal Studio settings |
-| Ctrl+. | Open Project settings |
-| Ctrl+Tab | Switch scenes, or switch screens in UI Design |
-| F5 | Play or stop |
-| V, U, C | 2D, UI Design and Character views |
-
-## Play
-
-The Play key (F5 by default) starts a copy of the scene. Editor nudging, snapping and navigation preferences stay out of the controls for that copy. Moves during Play change only the copy, and Ctrl commands are refused until you stop. Stopping, or a failure in the copy, discards it. The scene, its journal and the `-recover` session stay as they were.
-
-## Recover
-
-By default, reopening the same scene list restores the active scene, selections and journaled edits. An explicit change to `-scene` takes precedence. Use `-recover` to request the saved session even if automatic restore is off. When a scene also changed on disk, each field in conflict waits for 1 (keep mine) or 2 (keep disk) before you can save.
-
-## Models from Blender
-
-Put a `.blend`, `.fbx`, `.obj`, `.usd` or `.glb` file into the project's
-`assets` folder. It appears under **Models**: click it to add it to the scene.
-Save the file in Blender, and Studio shows the new shape and materials at once,
-wherever the model is used. Positions of the parts are copied when you add a
-model; add it again to take over new ones.
-
-Studio runs your own Blender for this, in the background. Inkscape drawings and
-compressed audio work the same way. Details, and an add-on that sends changes
-without saving: [assets](https://github.com/TrogonEngine/assets#work-in-blender-and-other-programs).
-
-Studio writes a `.meta` file with a lasting ID beside each file in `assets`.
-Commit it with the file.
-
-## Terrain
-
-**Terrain** under the hierarchy gives the scene a generated world, and the viewport shows it in place of the grid. The inspector's −/+ buttons change the seed, the view distance and the rest, each as one undo step. Settings that do not go together are explained there. New markers and models land on the ground. The scene keeps the settings, not the triangles: a game draws and stands on the same ground with the [terrain plugin](https://github.com/TrogonEngine/worlds). Pass your own to Studio for your colours and trees.
-
-## 2D maps
-
-V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields. F5 plays a fixed route, with the same result after save, reload and undo or redo. See [2D maps](docs/2d.md) for what is missing.
-
-## Screens
-
-Choose **UI Design** or press **U** to open the [visual editor](docs/screens.md). Pick a screen by its tab, then use **Structure**, the canvas or the inspector’s **Named widgets** list to select a widget. Drag to position or resize it. Press **F5** to try the controls on a copy.
-
-In the [minimal project](examples/minimal), UI Design opens [Expedition](docs/screens.md#lists-for-game-screens). Try the scrolling destination list and illustrated supplies grid. Open **Add → Lists** to create your own **ListView**, **GridView** or custom **List**.
-
-Choose **trail.screen** to see [AutoGrid and Wrap](docs/screens.md#auto-layout-and-dpi). Switch from **Auto DPI** to a percentage to test the layout at another display scale. The canvas and Play use the same preview device. In **waypoint.screen**, select **name** in the Structure tree to edit [relative placement, margin and padding](docs/screens.md#relative-layout-and-spacing).
-
-## Characters
-
-C opens the [character view](docs/characters.md): a `.character` preset of glTF parts (try `-project character/testdata -scene level.scene -character guide.character`).
-
-- `[` and `]` swap the part in the selected slot as one undo step. A part with another bind pose, or without its attachment, is refused with the reason.
-- M and −/+ set morph values.
-- F5 auditions a dialogue line on a copy, with speech, face, gaze and body.
-
-Source files are never written.
-
-## Generated content
-
-A scene can attach a [procedural graph](procgraph) (try `-scene scenes/grove.scene`). The panel beside the viewport lists its nodes and the first invalid edge, with both node IDs and pin types.
-
-- `[`, `]` or a click picks a node. A click on the invalid edge selects the node that takes it.
-- R reads the graph file again and regenerates only what depends on the change. It never edits the scene.
-- Generated instances move like markers. A moved one keeps its place. If the graph stops generating it, it stays as an orphan until Del releases the edit.
-- Ctrl+B bakes the preview into the scene as one undo step. Play refuses it.
-
-Ctrl+R adds an [interior layout](docs/layout.md), or regenerates it with the next seed, as one undo step. The 3D view and the 2D map show the same rooms, keys and objective. F5 walks the solver's route. Ctrl+L locks the selected room, and regeneration then keeps its entities as they are.
+Studio checks for disk changes before saving. The active scene stays open after **Apply**. Startup files change on the next normal launch. Automatic restarts wait for the panel to close. See [game integration](docs/project-settings.md#read-player-defaults-in-go) to use the player defaults with `project/launch`.
 
 ## Extend it
 
-Plugins can register [project settings pages](docs/project-settings.md#register-a-plugin-page) with `extension.Settings` and commands with `extension.Commands`. They appear under Extensions and run on the document and the selection. Start your own editor with `studio.Run`.
+Start a custom editor with `studio.Run`. Plugins register [project settings pages](docs/project-settings.md#register-a-plugin-page) with `extension.Settings` and commands with `extension.Commands`. Commands appear under **Extensions** and operate on the document and selection.
 
 - [Plugin tool example](examples/distribute)
-- [Headless example](examples/minimal): edit, undo, play and save without a window
-- [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor): an editor that knows the rules of its game
+- [Headless example](examples/minimal/README.md#headless-scene-edit) for editing, undo, Play and saving without a window
+- [Waterworks tools](https://github.com/TrogonEngine/waterworks/tree/main/cmd/editor) for game-specific rules
 
-## Test
+### Test
+
+Run the editor module tests from the repository root.
 
 ```sh
 GOWORK=off CGO_ENABLED=0 go test -short ./...
 ```
 
-## Releases and license
+### Releases and license
 
-Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+Trogon is before 1.0. A release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
 
 No license has been chosen for this module yet.
