@@ -132,15 +132,20 @@ func (e *studio) paintSettings(p painter) {
 		heading, icon = "Project settings", "assets"
 	}
 	p.fill(image.Rectangle{Max: p.size}, theme.Edge)
-	const width, height = 872, 548
+	// Keep the five rows of a settings page visible at 960 × 600. On
+	// larger displays share the extra height between rows in both columns.
+	room := min(4, max(0, (p.size.Y-600)/32))
+	pitch := 72 + 4*room
+	width, height := min(952, p.size.X-80), 548+settingsRows*(pitch-72)
 	x, y := (p.size.X-width)/2, (p.size.Y-height)/2
 	right, bottom, split := x+width, y+height, x+222
-	left, edge := split+26, right-26
+	inset := min(32, 26+(width-872)/8)
+	left, edge := split+inset, right-inset
 	p.box(image.Rect(x, y, right, bottom), 12, theme.Rail, theme.Bevel)
 	p.vline(split, y+1, bottom-1, theme.Seam)
 	mid := 34
 	if e.draft != nil {
-		mid = 24
+		mid = 24 + room
 	}
 	p.icon(icon, x+31, y+mid, 20, theme.Jade)
 	p.text(image.Rect(x+52, y, split-8, y+2*mid), heading, 17, theme.Bright, true)
@@ -152,15 +157,16 @@ func (e *studio) paintSettings(p painter) {
 		if i == firstModule {
 			page.title, page.icon = "Modules", "settings"
 		}
-		top, h := y+70+i*40, 36
+		top, h := y+70+room+i*(40+2*room), 36+room
 		if e.draft != nil {
 			h = 29
 			if firstModule >= 0 {
 				h = 26
 			}
-			top = y + 62 + i*h
+			h += room
+			top = y + 62 + 3*room + i*h
 			if i >= 4 {
-				top += 20
+				top += 20 + 2*room
 			}
 			if i == 0 || i == 4 {
 				group := "PROJECT"
@@ -170,7 +176,7 @@ func (e *studio) paintSettings(p painter) {
 				p.text(image.Rect(x+26, top-19, split-10, top-1), group, theme.Caption, theme.Quiet, true)
 			}
 		}
-		r := image.Rect(x+12, top, split-12, top+h)
+		r := image.Rect(x+14, top, split-14, top+h)
 		on := (e.page == i || i == firstModule && e.page >= i) && !e.filtered() && e.query == "" && (e.draft == nil || e.draft.mode == "")
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
@@ -189,7 +195,7 @@ func (e *studio) paintSettings(p painter) {
 		}})
 	}
 	if e.draft != nil {
-		e.profileTabs(p, x, y)
+		e.profileTabs(p, x, bottom)
 		if e.draft.mode != "" && !e.picking() {
 			e.paintProfilePage(p, x, y, left, edge, bottom)
 			return
@@ -327,9 +333,9 @@ func (e *studio) paintSettings(p painter) {
 	p.text(image.Rect(left, y+70, edge-136, y+108), notice, theme.Small, theme.Quiet, false)
 	p.hline(left, edge, y+116, theme.Seam)
 	for i, row := range rows {
-		cy := y + 152 + i*72
+		cy := y + 116 + pitch/2 + i*pitch
 		if i > 0 {
-			p.hline(left, edge, cy-36, theme.Seam)
+			p.hline(left, edge, cy-pitch/2, theme.Seam)
 		}
 		if e.picking() {
 			e.paintChoice(p, row, left, edge, cy)

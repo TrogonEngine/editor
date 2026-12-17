@@ -44,10 +44,10 @@ func (e *studio) profilePage(mode string) {
 	e.painted = image.Point{}
 }
 
-func (e *studio) profileTabs(p painter, x, y int) {
+func (e *studio) profileTabs(p painter, x, bottom int) {
 	for i, item := range []struct{ id, label string }{{"profiles", "Profiles"}, {"review", "Review"}} {
 		pos := x + 12 + i*102
-		p.button(image.Rect(pos, y+436, pos+96, y+466), action{label: item.label, primary: e.draft.mode == item.id}, button{field: "project/" + item.id, do: func() { e.profilePage(item.id) }})
+		p.button(image.Rect(pos, bottom-82-ctlH, pos+96, bottom-82), action{label: item.label, primary: e.draft.mode == item.id}, button{field: "project/" + item.id, do: func() { e.profilePage(item.id) }})
 	}
 }
 

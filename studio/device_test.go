@@ -81,6 +81,8 @@ func TestDesignDisplayChange(t *testing.T) {
 	a := demoDesigner(t)
 	d := &a.s.design
 	initial := d.s.Text()
+	// Leave exactly enough room for a full 1280 × 720 device at native scale.
+	a.size = image.Pt(1280, topH+720+footH)
 	a.s.displayScale = 2
 	a.s.paintAt(a.size, a.size.Mul(2))
 	if d.s.Size() != geometry.Sz(640, 360) || d.editor.ScaleFactor() != 2 {
@@ -161,5 +163,27 @@ func TestDesignRelativeSpacing(t *testing.T) {
 	n := a.s.design.s.File().Root.Kids()[1].Kids()[2]
 	if n.Get("margin").String() != margin.String() || n.Get("padding").Num() != 2 || n.Get("yTarget").Text != "camp" {
 		t.Fatal("saving lost the spacing or relationship", n.Get("margin"), n.Get("padding"), n.Get("yTarget"))
+	}
+}
+
+// The canvas and its item menu receive Studio's keyboard events at both sizes.
+func TestDesignItemOrder(t *testing.T) {
+	a := demoDesigner(t)
+	d := a.s.design.s
+	before := d.Text()
+	for _, size := range []image.Point{{960, 600}, {1280, 800}} {
+		a.size = size
+		a.s.paint(size)
+		a.click(a.middle("supplies"))
+		a.key(platform.KeyEnter)
+		a.key(platform.KeyLeftAlt, platform.KeyDown)
+		n := d.Selected()
+		if n == nil || nodeID(n) != "supplies" || n.Get("items").List[1].Text != "Water" || !strings.HasSuffix(n.Get("icons").List[1].Text, "water.png") || n.Get("selected").Num() != 0 {
+			t.Fatalf("%v: menu did not move Water and its icon together", size)
+		}
+		a.key(platform.KeyLeftControl, platform.KeyZ)
+		if d.Text() != before || d.Edited() {
+			t.Errorf("%v: undo did not restore the screen", size)
+		}
 	}
 }

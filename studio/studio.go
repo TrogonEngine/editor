@@ -128,6 +128,7 @@ type studio struct {
 	fieldTop           int    // first row of the 2D inspector's page
 	ticks              int    // simulation ticks since the last preview step
 	commands           *extension.Registry
+	commandPage        int // first extension in the hierarchy menu
 	modules            []module.Page
 	library            *library // the project's assets; nil in tests
 	plugins            []core.Plugin

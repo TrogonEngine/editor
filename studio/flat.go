@@ -327,7 +327,7 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 // time: PgUp and PgDn scroll it.
 func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
 	rows := e.rows()
-	const step = 30
+	const step = ctlH + 6
 	fits := max(1, (bottom-y)/step)
 	e.fieldTop = max(0, min(e.fieldTop, len(rows)-fits))
 	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
@@ -341,11 +341,11 @@ func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
 				owner, name = "", r.heading
 			}
 			p.hline(dock.Min.X, dock.Max.X, y, theme.Seam)
-			p.heading(dock, y+3, humanize(name), owner)
+			p.heading(dock, y+6, humanize(name), owner)
 			y += step
 			continue
 		}
-		p.text(image.Rect(x0, y, split-6, y+26), humanize(r.name()), theme.Small, theme.Quiet, false)
+		p.text(image.Rect(x0, y, split-6, y+ctlH), humanize(r.name()), theme.Small, theme.Quiet, false)
 		var pair [2]button
 		for i, dir := range []int{-1, 1} {
 			pair[i] = button{field: r.component + "/" + r.name(), step: dir, do: func() {
@@ -358,7 +358,7 @@ func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
 				e.remember()
 			}}
 		}
-		p.stepper(image.Rect(split, y, x1, y+26), "", tidy(r.value()), 0, &pair)
+		p.stepper(image.Rect(split, y, x1, y+ctlH), "", tidy(r.value()), 0, &pair)
 		y += step
 	}
 	p.scroll(dock.Max.X, top, bottom, e.fieldTop, fits, len(rows))

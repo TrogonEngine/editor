@@ -199,3 +199,40 @@ func screenStudio(t testing.TB, root, name, src string, recover bool) (*studio, 
 	s := &studio{root: root, path: "marker.scene", screenPath: name, recover: recover}
 	return s, s.Init(app)
 }
+
+// A taller settings window should put its space between rows, without
+// pushing the bottom section of either sidebar under the commands.
+func TestSettingsSpacing(t *testing.T) {
+	s, _ := projectPanel(t)
+	for _, key := range []platform.Key{platform.KeyComma, platform.KeyPeriod} {
+		s.execute(key, true)
+		previous := 0
+		for _, size := range []image.Point{{960, 600}, {1088, 664}, {1280, 800}} {
+			s.paint(size)
+			fields := map[string]image.Rectangle{}
+			for i, b := range s.buttons {
+				if b.bounds.Empty() || !b.bounds.In(image.Rectangle{Max: size}) {
+					t.Errorf("%v: %s is outside the window", size, b.field)
+				}
+				for _, other := range s.buttons[:i] {
+					if b.bounds.Overlaps(other.bounds) {
+						t.Errorf("%v: %s overlaps %s", size, b.field, other.field)
+					}
+				}
+				fields[b.field] = b.bounds
+			}
+			if s.draft != nil {
+				if fields["project/profiles"].Empty() || fields["project/review"].Empty() {
+					t.Error("project commands missing")
+				}
+				continue
+			}
+			gap := fields["settings/button-keys"].Min.Y - fields["settings/hints"].Max.Y
+			if gap <= previous || gap < 20 {
+				t.Errorf("%v: only %d points between switches", size, gap)
+			}
+			previous = gap
+		}
+		s.execute(platform.KeyEscape, false)
+	}
+}

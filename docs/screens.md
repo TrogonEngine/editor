@@ -95,7 +95,21 @@ Choose **UI Design**. In **Named widgets**, select **places** to edit the list o
 
 Press **F5** and click a destination and a supply. A check marks each selection. Mint shows a selected item and amber shows which selection has focus. Use the arrow keys or **End** to scroll to another choice. Press **Esc** to return to the design with its original selections.
 
-To build a menu, select a container and open **Add → Lists**.
+### Reorder menu entries and list items
+
+1. Select **places** on the canvas and click **Reorder** above it. You can also press **Enter** with the canvas focused.
+2. Drag **Pine Ridge** below **Fox Hollow**. The line marks the drop position. Release to move the entry, or press **Esc** to cancel. Scroll the menu to reach more rows.
+3. Click **Done** and press **Ctrl+S** to save the screen. **Ctrl+Z** undoes one move.
+
+![Dragging Pine Ridge to fourth place in Studio’s on-canvas list editor](images/reorder.png)
+
+To use the keyboard, choose a row with **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**. Studio keeps the selected entry and moves a grid tile’s icon with its label.
+
+**Reorder** appears for **Dropdown**, **Radio**, **ListView** and **GridView** with two or more entries written in the screen. For a repeating **List** or an `items` binding, set the order in the data source.
+
+### Build a list
+
+Select a container and open **Add → Lists**.
 
 | Widget | Use it for | Inspector |
 |---|---|---|
