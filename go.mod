@@ -1,24 +1,24 @@
 module github.com/trogonengine/editor
 
-go 1.27
+go 1.27.0
 
 toolchain go1.27.1
 
 require (
 	github.com/go-gl/mathgl v1.2.0
-	github.com/gogpu/gpucontext v0.32.1
-	github.com/gogpu/gputypes v0.9.2
+	github.com/gogpu/gpucontext v0.32.3
+	github.com/gogpu/gputypes v0.9.3
 	github.com/qmuntal/gltf v0.29.0
 	github.com/trogonengine/assets v0.1.0-alpha.4.0.20261216114718-b7ca8b5510f9
 	github.com/trogonengine/canvas v0.1.0-alpha.1.0.20261215163708-199d1b9a6aa6
 	github.com/trogonengine/characters v0.1.0-alpha.3
-	github.com/trogonengine/core v0.1.0-alpha.4.0.20261216120851-501dde87679f
-	github.com/trogonengine/gpu v0.0.0-20261215163710-fbc50f2bd0f4
+	github.com/trogonengine/core v0.1.0-alpha.4.0.20261216123509-3a0911f51cd9
+	github.com/trogonengine/gpu v0.0.0-20261216011559-cb526fb349e3
 	github.com/trogonengine/procedural v0.1.0-alpha.2
-	github.com/trogonengine/render v0.1.0-alpha.5.0.20261215163741-0061457d5736
+	github.com/trogonengine/render v0.1.0-alpha.8
 	github.com/trogonengine/text v0.1.0-alpha.6.0.20261215195605-fd97099c0e03
-	github.com/trogonengine/ui v0.0.0-20261216012015-01c27dee8dd2
-	github.com/trogonengine/ui/style v0.0.0-20261216012015-01c27dee8dd2
+	github.com/trogonengine/ui v0.0.0-20261217001311-82aff0347770
+	github.com/trogonengine/ui/style v0.0.0-20261217001311-82aff0347770
 	github.com/trogonengine/worlds v0.1.0-alpha.4.0.20261216121726-1d3e83814f5d
 	golang.org/x/mod v0.38.0
 )
@@ -30,9 +30,9 @@ require (
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.6.0 // indirect
 	github.com/mlange-42/ark v0.8.3 // indirect
-	github.com/trogonengine/goffi v0.6.9-0.20261215015804-0008ff855f52 // indirect
-	github.com/trogonengine/platform v0.56.1-0.20261215210603-f1a72efccca9 // indirect
-	github.com/trogonengine/shader v0.22.9-0.20261215015804-fb6441f0084b // indirect
+	github.com/trogonengine/goffi v0.6.9-0.20261216030932-c763cf27edd2 // indirect
+	github.com/trogonengine/platform v0.56.1-0.20261216084106-7e55f2b6836e // indirect
+	github.com/trogonengine/shader v0.22.9-0.20261216015028-63dc5f82193c // indirect
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.41.0 // indirect

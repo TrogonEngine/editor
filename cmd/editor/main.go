@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -55,6 +56,9 @@ func run() error {
 		return err
 	}
 	cfg := studio.Config{Resume: resume, Settings: &prefs}
+	if pathErr == nil {
+		cfg.UserSettingsDir = filepath.Dir(path)
+	}
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
 	flag.StringVar(&cfg.Profile, "profile", "", "named project configuration to open and edit")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")

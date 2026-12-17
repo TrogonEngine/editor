@@ -1,0 +1,41 @@
+// Press F5 in Studio to try each selection without changing the saved layout.
+Stack {
+    Column {
+        anchor: center
+        style: panel
+        padding: 24
+        gap: 16
+        Text { text: "Expedition"; style: heading }
+        Row {
+            gap: 22
+            Column {
+                gap: 8
+                Text { text: "Destination"; style: title }
+                ListView {
+                    id: places
+                    label: "Destination"
+                    width: 240
+                    height: 242
+                    rowHeight: 40
+                    items: ["Pine Ridge", "Moon Bay", "High Pass", "Fox Hollow", "North Gate", "Ice Lake", "Twin Peaks", "Old Port"]
+                    selected: 1
+                }
+            }
+            Column {
+                gap: 8
+                Text { text: "Supplies"; style: title }
+                GridView {
+                    id: supplies
+                    label: "Supplies"
+                    width: 318
+                    height: 242
+                    cellWidth: 96
+                    cellHeight: 54
+                    gap: 6
+                    items: ["Water", "Rope", "Map", "Flint", "Torch", "Tent", "Gloves", "Boots", "Lantern", "Bread", "Tea", "Compass", "Blanket", "Flask", "Candle"]
+                    selected: 2
+                }
+            }
+        }
+    }
+}

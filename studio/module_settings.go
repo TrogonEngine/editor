@@ -106,7 +106,6 @@ func (d *projectDraft) moduleRows(page module.Page, target string) []setting {
 			}
 		})
 		row.disabled = locked || !v.Enabled
-		row.control.overridden = overridden
 		row.control.activation = page.ApplyAt
 		rows = append(rows, row)
 	}

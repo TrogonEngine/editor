@@ -115,8 +115,12 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int) {
 	d, c := e.draft, row.control
 	r := image.Rect(edge-268, cy-18, edge, cy+18)
-	end := p.text(image.Rect(left, cy-23, r.Min.X-12, cy), row.label, theme.Body, theme.Bright, true)
-	if d.values.Studio[row.id] != nil || c.overridden {
+	labelEnd := r.Min.X - 12
+	if d.mode == "" && c.modified() {
+		labelEnd -= 38
+	}
+	end := p.text(image.Rect(left, cy-23, labelEnd, cy), row.label, theme.Body, theme.Bright, true)
+	if d.mode == "" && c.modified() {
 		b := image.Rect(end+8, cy-25, end+36, cy+1)
 		if p.over(b) {
 			p.box(b, 4, theme.Raised, theme.Raised)
@@ -145,6 +149,8 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 			value, fg = "Optional", theme.Quiet
 			if row.id == "profile-name" {
 				value = "e.g. Lighting review"
+			} else if row.id == "preset-name" {
+				value = "e.g. Low power"
 			}
 		}
 		p.box(r, 6, bg, line)
@@ -198,7 +204,8 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 func (e *studio) projectFooter(p painter, x, left, edge, bottom int) {
 	d := e.draft
 	rect := func(x, w int) image.Rectangle { return image.Rect(x, bottom-52, x+w, bottom-20) }
-	p.button(rect(x+20, 180), action{icon: "refresh", label: "Reload from disk"}, button{field: "project/reload", do: func() { d.reload(e.root) }})
+	p.button(rect(x+12, 96), action{icon: "refresh", label: "Reload"}, button{field: "project/reload", do: func() { d.reload(e.root) }})
+	p.button(rect(x+114, 96), action{icon: "import-asset", label: "Presets", primary: d.mode == "presets" || d.mode == "import", off: d.file == nil}, button{field: "project/presets", do: e.openPresets})
 	message, fg := d.message, uint32(theme.Quiet)
 	if d.failed {
 		fg = theme.Danger
@@ -208,6 +215,12 @@ func (e *studio) projectFooter(p painter, x, left, edge, bottom int) {
 		if missing := d.absentModules(d.values.Modules, d.values.Platforms[d.platform]); len(missing) > 0 {
 			message = d.target() + " · Unavailable modules: " + strings.Join(missing, ", ")
 		}
+	}
+	if d.mode == "import" {
+		p.paragraph(left, edge-236, bottom-52, message, fg, 2)
+		p.button(rect(edge-222, 90), action{label: "Discard"}, button{field: "project/preset/discard", do: e.openPresets})
+		p.button(rect(edge-126, 126), action{label: "Use in draft", primary: true, off: len(e.projectChanges()) == 0}, button{field: "project/preset/stage", do: e.stagePreset})
+		return
 	}
 	p.paragraph(left, edge-208, bottom-52, message, fg, 2)
 	p.button(rect(edge-194, 90), action{label: "Cancel"}, button{field: "project/cancel", do: e.toggleSettings})

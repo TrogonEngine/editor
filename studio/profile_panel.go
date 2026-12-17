@@ -13,6 +13,7 @@ import (
 )
 
 type profilePanel struct {
+	presetPanel
 	mode, confirm  string
 	name, selected string
 	reviewPage     int
@@ -30,7 +31,14 @@ func (e *studio) profilePage(mode string) {
 	if d.confirm != "" {
 		d.info("", false)
 	}
+	if mode != "import" {
+		d.pending = nil
+	}
+	if d.mode == "import" || d.mode == "presets" {
+		d.info("", false)
+	}
 	d.mode, d.confirm, d.reviewPage = mode, "", 0
+	d.projectFilters = projectFilters{}
 	d.picker, d.input = nil, nil
 	e.searching, e.query, e.resultPage = false, "", 0
 	e.painted = image.Point{}
@@ -57,6 +65,8 @@ func (e *studio) profileKey(key platform.Key, ctrl bool) bool {
 		if d.confirm != "" {
 			d.confirm = ""
 			d.info("", false)
+		} else if d.mode == "import" {
+			e.openPresets()
 		} else if d.mode == "compare" {
 			e.profilePage("profiles")
 		} else {
@@ -76,16 +86,20 @@ func (e *studio) profileKey(key platform.Key, ctrl bool) bool {
 
 func (e *studio) paintProfilePage(p painter, x, y, left, edge, bottom int) {
 	d := e.draft
-	title := map[string]string{"profiles": "Project profiles", "review": "Review changes", "compare": "Compare profile"}[d.mode]
+	title := map[string]string{"presets": "Settings presets", "import": "Preview import", "profiles": "Project profiles", "review": "Review changes", "compare": "Compare profile"}[d.mode]
 	p.text(image.Rect(left, y, edge-120, y+68), title, 17, theme.Bright, true)
 	p.button(image.Rect(edge-94, y+18, edge, y+50), action{label: "Back"}, button{field: "project/back", do: func() {
-		if d.mode == "compare" {
+		if d.mode == "import" {
+			e.openPresets()
+		} else if d.mode == "compare" {
 			e.profilePage("profiles")
 		} else {
 			e.profilePage("")
 		}
 	}})
-	if d.mode == "profiles" {
+	if d.mode == "presets" {
+		e.paintPresets(p, y, left, edge)
+	} else if d.mode == "profiles" {
 		e.paintProfiles(p, y, left, edge)
 	} else {
 		e.paintReview(p, y, left, edge)

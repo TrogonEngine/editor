@@ -97,9 +97,11 @@ Click the **folder beside the gear**, press **Ctrl+.** or choose **Project setti
 | Camera & floor | Camera elevation, initial heading, near clipping, grid spacing and 3D axes |
 | Studio overrides | 30 controls across Workspace, Startup, Viewport, Navigation, Editing and Performance. **Inherit** follows your personal preference. |
 
+Star fields you use often, filter by **Modified** or reset a single setting. [Presets](docs/project-settings.md#transfer-settings-between-projects) let you preview and transfer a single group across projects.
+
 Use **Profiles** to save a named copy, compare it with the draft or load a different setup. **Review** shows pending changes and lets you revert individual fields. Open a named setup directly with `editor -project /path/to/project -profile "Art review"`. Studio edits that profile while keeping the default setup intact. Identity is shared.
 
-**Apply** or **Ctrl+S** saves the draft to `trogon.project.json` in the project root. Commit this file to share defaults with your team. **Cancel** discards the draft. **Reload from disk** replaces the draft with the latest saved values. Studio checks for changes on disk before replacing the file. Automatic restarts wait for the panel to close.
+**Apply** or **Ctrl+S** saves the draft to `trogon.project.json` in the project root. Commit this file to share defaults with your team. **Cancel** discards the draft. **Reload** replaces the draft with the latest saved values. Studio checks for changes on disk before replacing the file. Automatic restarts wait for the panel to close.
 
 Studio keeps the current scene open after Apply. New startup files take effect on the next normal launch. Game hosts can opt into the player defaults with `project/launch`. Studio Play still uses a copy of the active scene. See [Project settings and game integration](docs/project-settings.md) for an example, override rules and recovery steps.
 
@@ -182,6 +184,8 @@ V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ct
 ## Screens
 
 U opens the [visual editor](docs/screens.md) for a `.screen` file, the layout of any program or game. Add widgets from the palette, drag them to move, reorder or resize, and set their properties in the inspector. Changes show at once, also those that a text editor makes to the file. F5 tries the screen with working controls.
+
+Open **Add → Lists** for a scrolling **ListView**, a **GridView** of tiles or a custom **List**. Try the [Expedition screen](docs/screens.md#lists-for-game-screens) with `-project examples/minimal -screen screens/lists.screen`.
 
 ## Characters
 

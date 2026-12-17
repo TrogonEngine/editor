@@ -68,6 +68,11 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 	}
 	switch {
 	case key == platform.KeyEscape:
+		if e.query == "" && !e.searching && e.filtered() {
+			e.draft.projectFilters = projectFilters{}
+			e.resultPage = 0
+			break
+		}
 		if e.query == "" && !e.searching {
 			e.toggleSettings()
 			return
@@ -79,9 +84,9 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		r := []rune(e.query)
 		e.query = string(r[:len(r)-1])
 		e.resultPage = 0
-	case (e.query != "" || e.picking()) && key == platform.KeyRight:
+	case (e.query != "" || e.picking() || e.filtered()) && key == platform.KeyRight:
 		e.resultPage++
-	case (e.query != "" || e.picking()) && key == platform.KeyLeft:
+	case (e.query != "" || e.picking() || e.filtered()) && key == platform.KeyLeft:
 		e.resultPage = max(0, e.resultPage-1)
 	case key == platform.KeyEnter:
 		e.searching = false
@@ -95,6 +100,7 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		if e.draft != nil {
 			n = len(e.draft.sections(e))
 			e.draft.picker = nil
+			e.draft.projectFilters = projectFilters{}
 		}
 		e.page = (e.page + dir + n) % n
 		e.query, e.searching, e.resultPage = "", false, 0
@@ -165,7 +171,7 @@ func (e *studio) paintSettings(p painter) {
 			}
 		}
 		r := image.Rect(x+12, top, split-12, top+h)
-		on := (e.page == i || i == firstModule && e.page >= i) && e.query == "" && (e.draft == nil || e.draft.mode == "")
+		on := (e.page == i || i == firstModule && e.page >= i) && !e.filtered() && e.query == "" && (e.draft == nil || e.draft.mode == "")
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
 			p.box(r, 6, theme.Selected, theme.Selected)
@@ -194,12 +200,16 @@ func (e *studio) paintSettings(p painter) {
 	if isModule(page) {
 		title = "Module settings"
 	}
-	if e.query != "" || e.picking() {
+	projectSearch := e.draft != nil && !e.picking()
+	if projectSearch {
+		e.paintFilters(p, left, y)
+	}
+	if e.query != "" || e.picking() || e.filtered() {
 		var matches []setting
 		if e.picking() {
 			matches = e.draft.pickRows(e.query)
 		} else {
-			matches = matchingSettings(pages, e.query)
+			matches = e.projectMatches(pages)
 		}
 		e.resultPage = min(e.resultPage, max(0, (len(matches)-1)/settingsRows))
 		from := e.resultPage * settingsRows
@@ -208,15 +218,22 @@ func (e *studio) paintSettings(p painter) {
 		if e.picking() {
 			title = e.draft.picker.label
 		}
+		if e.filtered() && !e.picking() {
+			title = fmt.Sprintf("Filtered (%d)", len(matches))
+		}
 		if len(matches) > settingsRows {
-			p.put(image.Rect(left+199, y+14, left+260, y+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
+			px, py := left+170, y
+			if projectSearch {
+				px, py = edge-120, y+55
+			}
+			p.put(image.Rect(px+29, py+14, px+90, py+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
 			for i, label := range []string{"‹", "›"} {
 				next := e.resultPage + i*2 - 1
 				if next < 0 || next*settingsRows >= len(matches) {
 					continue
 				}
-				l := left + 170 + i*89
-				p.button(image.Rect(l, y+20, l+30, y+48), action{label: label}, button{field: fmt.Sprintf("settings/results/%d", next), do: func() { e.resultPage = next }})
+				l := px + i*89
+				p.button(image.Rect(l, py+20, l+30, py+48), action{label: label}, button{field: fmt.Sprintf("settings/results/%d", next), do: func() { e.resultPage = next }})
 			}
 		}
 	} else {
@@ -265,8 +282,11 @@ func (e *studio) paintSettings(p painter) {
 	if e.picking() {
 		notice = "Type to filter, then select a value. Esc goes back."
 		p.button(image.Rect(edge-92, y+75, edge, y+103), action{label: "Back"}, button{field: "project/back", do: e.closePicker})
-	} else if e.query != "" {
+	} else if e.query != "" || e.filtered() {
 		notice = "Choose a section or press Esc to clear the search."
+		if e.filtered() {
+			notice = "Star a row to keep it in your personal favorites."
+		}
 		if e.draft != nil && e.draft.platform != "" {
 			notice = "Module target · " + targetLabel(e.draft.platform)
 		}
@@ -314,14 +334,19 @@ func (e *studio) paintSettings(p painter) {
 		if e.picking() {
 			e.paintChoice(p, row, left, edge, cy)
 		} else if e.draft != nil {
-			e.paintProjectControl(p, row, left, edge, cy)
+			e.paintFavorite(p, row, left, cy)
+			e.paintProjectControl(p, row, left+28, edge, cy)
 		} else {
 			e.paintSetting(p, &opts, row, left, edge, cy)
 		}
 	}
 	if len(rows) == 0 {
 		p.put(image.Rect(left, y+240, edge, y+290), "No matches found", theme.Title, theme.Soft, true, alignMid)
-		p.put(image.Rect(left, y+282, edge, y+318), "Try a shorter search or choose a section.", theme.Body, theme.Quiet, false, alignMid)
+		hint := "Try a shorter search or choose a section."
+		if e.filtered() {
+			hint = "Clear a filter or choose a section to see more settings."
+		}
+		p.put(image.Rect(left, y+282, edge, y+318), hint, theme.Body, theme.Quiet, false, alignMid)
 	}
 	p.hline(x+1, right-1, bottom-70, theme.Seam)
 	if e.picking() {

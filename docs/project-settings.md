@@ -12,6 +12,21 @@ Use **Ctrl+.** in Studio to set up one project. The **folder beside the gear** o
 
 **Ctrl+F** searches across sections. Click the middle of a choice to search its values. The arrow buttons beside the page count move through longer lists. **Esc** leaves a choice list or cancels the current text edit. **Cancel** closes the panel without writing the draft.
 
+## Find changed settings
+
+Click a star next to a field to pin it. The star button above the settings shows only favorites. **Modified** shows values that differ from their defaults, including explicit overrides of inherited settings. These filters work together with **Ctrl+F** across sections. Click the reset arrow on a row to restore the default or inheritance. To return to the last saved value instead, use **Review → Revert**.
+
+Favorites follow you across projects. Studio stores them in `project-favorites.json` beside your personal `settings.json`. Starring a field takes effect immediately, even if you cancel the project draft.
+
+## Transfer settings between projects
+
+Use **Presets** to copy one group from the current draft. Choose **Rendering**, **Player window**, **Maps & startup**, **3D preview**, **Studio overrides** or a registered module page. Project identity, other profiles and personal preferences stay out of the export.
+
+1. In the source project, open **Presets** and choose the export group. For a module, first select its platform in **Modules**. Use **Copy JSON**, or enter a unique name and choose **Export preset**. Studio saves a JSON file under `presets` beside your personal settings. Names accept 1–48 letters, numbers, spaces, hyphens or underscores. Existing files are never overwritten.
+2. In the destination project, open the intended setup and choose **Presets**. Select a saved preset and click **Preview import**, or use **Preview clipboard**. Studio checks the data, installed module fields and project-relative paths before showing changes. Presets are limited to 64 KiB.
+3. Check the differences. The preset replaces the group's known settings, so omitted fields can return to defaults. A platform-specific module preset affects that platform across all profiles. Unrecognized settings already in the destination module survive.
+4. **Discard** returns to the preset picker. **Use in draft** stages the changes and opens **Review**. Revert any individual changes you want to skip. **Apply** saves to the destination project. **Cancel** discards the draft.
+
 ## Save and compare setups
 
 Use a named profile for a recurring task such as level editing, presentation or testing on a smaller display. Each profile captures the game map, player window and renderer, Studio startup files, preview and project overrides. An inherited preference continues to use each developer’s own value. The project name, company, version and application ID stay shared.
@@ -149,7 +164,7 @@ This example uses files in the minimal project. Omitted fields use their default
 }
 ```
 
-If someone changes the file while you edit it, Studio keeps your draft open and reports the conflict. **Reload from disk** discards the draft and loads the other version. Reapply the edits you want to keep. For invalid JSON or unsupported fields, fix the file first, then reload. For a missing scene or sidecar, supply a valid `-scene` path to reopen Studio and update the selection.
+If someone changes the file while you edit it, Studio keeps your draft open and reports the conflict. **Reload** discards the draft and loads the other version. Reapply the edits you want to keep. For invalid JSON or unsupported fields, fix the file first, then reload. For a missing scene or sidecar, supply a valid `-scene` path to reopen Studio and update the selection.
 
 ## Read player defaults in Go
 
