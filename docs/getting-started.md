@@ -1,8 +1,8 @@
-# Trogon Studio
+# Set up Studio and edit a project
 
 Use Studio to edit 3D scenes, 2D maps, game screens and character presets. **Play** runs a copy so you can try changes without changing the original.
 
-[Documentation](https://trogonengine.github.io/docs/editor/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](../CHANGELOG.md)
+[Documentation](https://trogonengine.github.io/docs/editor/) · [All modules](https://trogonengine.github.io/docs/modules/) · [Changelog](https://trogonengine.github.io/docs/changelogs/editor/)
 
 ## Open the example project
 
@@ -298,6 +298,6 @@ GOWORK=off CGO_ENABLED=0 go test -short ./...
 
 ### Releases and license
 
-Trogon is before 1.0. A release can change an API or a file format in place. Each module has its own [version](../VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+Trogon is before 1.0. A release can change an API or a file format in place. Each module has its own [version](../VERSION) and tag. The [SDK](https://trogonengine.github.io/docs/trogon/) tests updates before it adopts them. See the [release policy](https://trogonengine.github.io/docs/trogon/versions/).
 
 No license has been chosen for this module yet.
