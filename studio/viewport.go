@@ -9,6 +9,7 @@ import (
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/project"
 	"github.com/trogonengine/render/testscene"
 )
 
@@ -36,6 +37,7 @@ type viewport struct {
 	meshes                  meshes
 	focus                   vec
 	distance, yaw           float32
+	pitch, near             float32
 }
 
 func spawn(st world.Store, t world.Transform, kind core.ComponentID) (world.Entity, any, error) {
@@ -77,38 +79,13 @@ func (v *viewport) init(a *core.App) error {
 		return err
 	}
 	v.camera = e
-	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV, Near: .05, Clear: mgl32.Vec4{.014, .016, .018, 1}}
-	t.Rotation = mgl32.QuatBetweenVectors(vec{0, 0, -1}, vec{-.5, -1, -.3}.Normalize())
-	light, sun, err := spawn(st, t, gfx.SunComponentID)
+	*c.(*gfx.Camera) = gfx.Camera{FovY: verticalFOV}
+	light, _, err := spawn(st, t, gfx.SunComponentID)
 	if err != nil {
 		return err
 	}
 	v.light = light
-	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
-	floor := func(pos, scale vec, tint mgl32.Vec4) error {
-		e, err := cube(st, pos, scale, tint)
-		v.grid = append(v.grid, e)
-		return err
-	}
-	if err = floor(vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.036, .040, .044, 1}); err != nil {
-		return err
-	}
-	for i := -10; i <= 10; i++ {
-		color := mgl32.Vec4{.12, .13, .14, 1}
-		if i == 0 {
-			color = mgl32.Vec4{.16, .34, .62, 1}
-		}
-		if err = floor(vec{float32(i), -.504, 0}, vec{.006, .003, 10}, color); err != nil {
-			return err
-		}
-		if i == 0 {
-			color = mgl32.Vec4{.62, .17, .14, 1}
-		}
-		if err = floor(vec{0, -.503, float32(i)}, vec{10, .003, .006}, color); err != nil {
-			return err
-		}
-	}
-	return nil
+	return v.preview(project.PreviewSettings{}, true)
 }
 
 func (v *viewport) angle() float32 {
@@ -125,7 +102,11 @@ func (v *viewport) configure(opts Settings) {
 }
 
 func (v *viewport) rotation() mgl32.Quat {
-	return mgl32.QuatRotate(v.yaw, vec{0, 1, 0}).Mul(mgl32.QuatRotate(-.48, vec{1, 0, 0}))
+	pitch := v.pitch
+	if pitch == 0 {
+		pitch = .48
+	}
+	return mgl32.QuatRotate(v.yaw, vec{0, 1, 0}).Mul(mgl32.QuatRotate(-pitch, vec{1, 0, 0}))
 }
 
 func (v *viewport) sync(s *session) error {
@@ -218,6 +199,13 @@ func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
 		return -1
 	}
 	eye, dir := v.ray(r, pt)
+	clip := v.near
+	if clip == 0 {
+		clip = .05
+	}
+	// The camera clips along its forward axis, not the length of an
+	// oblique ray through the edge of the viewport.
+	clip /= dir.Dot(v.rotation().Rotate(vec{0, 0, -1}))
 	best, hit := float32(math.MaxFloat32), -1
 	for i, n := range nodes {
 		if n.land != nil {
@@ -225,7 +213,7 @@ func (v *viewport) pick(nodes []node, r image.Rectangle, pt image.Point) int {
 		}
 		q := n.pose.Rotation.Conjugate()
 		d, p := q.Rotate(dir), q.Rotate(eye.Sub(n.pose.Position))
-		near, far := float32(.05), best
+		near, far := clip, best
 		center, size := vec{}, vec{.5, .5, .5}
 		if s := v.meshes.loaded[n.mesh.Mesh]; s != nil && s.ok {
 			center, size = s.center, s.half

@@ -19,10 +19,10 @@ require (
 	github.com/trogonengine/mixer v0.1.0-alpha.5
 	github.com/trogonengine/physics v0.1.0-alpha.5
 	github.com/trogonengine/procedural v0.1.0-alpha.2
-	github.com/trogonengine/render v0.1.0-alpha.8
+	github.com/trogonengine/render v0.1.0-alpha.8.0.20261217073632-49201926c2b4
 	github.com/trogonengine/text v0.1.0-alpha.6.0.20261215195605-fd97099c0e03
-	github.com/trogonengine/ui v0.0.0-20261216121340-232c0dc6ff4e
-	github.com/trogonengine/ui/style v0.0.0-20261216121340-232c0dc6ff4e
+	github.com/trogonengine/ui v0.0.0-20261217074126-28d173433c3e
+	github.com/trogonengine/ui/style v0.0.0-20261217074126-28d173433c3e
 	github.com/trogonengine/worlds v0.1.0-alpha.4.0.20261216121726-1d3e83814f5d
 	golang.org/x/mod v0.38.0
 )

@@ -3,6 +3,8 @@
 package launch
 
 import (
+	"runtime"
+
 	"github.com/trogonengine/editor/project"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/window"
@@ -11,6 +13,10 @@ import (
 // Config constructs the initial player window and renderer. Hosts may apply
 // device and player preferences afterward, before constructing plugins.
 func Config(s project.Settings) (window.Config, render.Config, error) {
+	return ConfigFor(s, runtime.GOOS, nil)
+}
+
+func baseConfig(s project.Settings) (window.Config, render.Config, error) {
 	if err := s.Validate(); err != nil {
 		return window.Config{}, render.Config{}, err
 	}

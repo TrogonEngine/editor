@@ -332,7 +332,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 	if e.play == nil {
 		bottom -= ctlH
 		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "check", label: "Bake into scene", key: "Ctrl+B"}, press(platform.KeyB, true))
-		bottom -= ctlH + 6
+		bottom -= ctlH + 10
 		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "refresh", label: "Re-run branch", key: "R"}, press(platform.KeyR, false))
 		bottom -= 12
 	}
@@ -448,7 +448,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		if g.issue != nil && (g.issue.From == n.ID || g.issue.To == n.ID) {
 			it.icon, it.tint = "warning", theme.Danger
 		}
-		r := image.Rect(dock.Min.X+6, y, dock.Max.X-8, y+rowH-2)
+		r := image.Rect(dock.Min.X+rowInset, y, dock.Max.X-rowInset, y+rowH-2)
 		g.rows[n.ID] = r
 		p.row(r, it, button{field: "graph/node/" + n.ID, do: func() {
 			g.node = n.ID

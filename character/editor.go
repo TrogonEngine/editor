@@ -255,3 +255,6 @@ func (e *Editor) Close() error { return e.journal.Document().Close() }
 
 // FlushJournal makes pending preset edits durable without saving the preset.
 func (e *Editor) FlushJournal() error { return e.journal.Document().RetryJournal() }
+
+// JournalDocument returns the recovery document for a coordinated discard on exit.
+func (e *Editor) JournalDocument() *document.Document { return e.journal.Document() }

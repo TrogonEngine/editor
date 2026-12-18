@@ -352,7 +352,7 @@ func (e *studio) paintCharacter(p painter) {
 				it.icon, it.tint = "panel", partTint(part.ID)
 			}
 		}
-		p.row(image.Rect(6, y, dock.Max.X-8, y+rowH-2), it, button{field: "slot/" + s.ID, do: func() { c.slot, c.problem = i, "" }})
+		p.row(image.Rect(rowInset, y, dock.Max.X-rowInset, y+rowH-2), it, button{field: "slot/" + s.ID, do: func() { c.slot, c.problem = i, "" }})
 		y += rowH
 	}
 	bottom := dock.Max.Y
@@ -388,7 +388,7 @@ func (e *studio) paintCharacter(p painter) {
 		case c.problem != "" && c.pick[slot] == i:
 			it.icon, it.tint = "warning", theme.Danger
 		}
-		r := image.Rect(6, y, dock.Max.X-8, y+rowH-2)
+		r := image.Rect(rowInset, y, dock.Max.X-rowInset, y+rowH-2)
 		p.row(r, it, button{field: "part/" + cand.ID, do: func() {
 			if e.play != nil {
 				return
@@ -429,9 +429,9 @@ func (e *studio) paintMorphs(p painter, dock image.Rectangle, slot string) {
 		}
 	}
 	part, worn := asm.Slot(slot)
-	p.text(image.Rect(x0, y+10, x1, y+34), humanize(slot), theme.Title, theme.Bright, true)
-	p.text(image.Rect(x0, y+33, x1, y+51), attach, theme.Caption, theme.Quiet, false)
-	y += 58
+	p.text(image.Rect(x0, y+14, x1, y+38), humanize(slot), theme.Title, theme.Bright, true)
+	p.text(image.Rect(x0, y+40, x1, y+58), attach, theme.Caption, theme.Quiet, false)
+	y += 66
 	if worn {
 		for _, s := range []string{part.ID, part.Rights} {
 			p.text(image.Rect(x0, y, x1, y+17), s, theme.Caption, theme.Quiet, false)
@@ -465,7 +465,7 @@ func (e *studio) paintMorphs(p painter, dock image.Rectangle, slot string) {
 			fg = theme.Bright
 		}
 		name := strings.Replace(wt.Morph, "viseme.", "viseme ", 1)
-		p.text(image.Rect(x0, y, split-6, y+26), humanize(name), theme.Small, fg, i == c.morph)
+		p.text(image.Rect(x0, y, split-6, y+rowH-2), humanize(name), theme.Small, fg, i == c.morph)
 		var pair *[2]button
 		if e.play == nil {
 			pair = new([2]button)
@@ -478,8 +478,8 @@ func (e *studio) paintMorphs(p painter, dock image.Rectangle, slot string) {
 				}}
 			}
 		}
-		p.stepper(image.Rect(split, y, x1, y+26), "", fmt.Sprintf("%.2f", wt.Value), 0, pair)
-		y += 31
+		p.stepper(image.Rect(split, y, x1, y+rowH-2), "", fmt.Sprintf("%.2f", wt.Value), 0, pair)
+		y += rowH + 4
 	}
 }
 
@@ -517,7 +517,7 @@ func (e *studio) paintDialogue(p painter, dock image.Rectangle) {
 		if i < first || i >= first+rows {
 			continue
 		}
-		r := image.Rect(dock.Min.X+6, y, dock.Max.X-8, y+rowH-2)
+		r := image.Rect(dock.Min.X+rowInset, y, dock.Max.X-rowInset, y+rowH-2)
 		p.row(r, entryRow{icon: "speech", label: humanize(l.ID), note: clock(l.Length), selected: i == c.line}, button{field: "line/" + l.ID, do: func() {
 			if e.play == nil {
 				c.line = i

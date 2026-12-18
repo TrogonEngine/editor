@@ -13,7 +13,13 @@ import (
 )
 
 func (e *studio) toggleSettings() {
-	if e.apply == nil || e.play != nil || e.design.live != nil || e.drag != nil || e.design.button {
+	if e.apply != nil || e.draft != nil {
+		e.togglePanel()
+	}
+}
+
+func (e *studio) togglePanel() {
+	if e.play != nil || e.design.live != nil || e.drag != nil || e.design.button {
 		return
 	}
 	if e.draft != nil {
@@ -62,6 +68,11 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 	}
 	switch {
 	case key == platform.KeyEscape:
+		if e.query == "" && !e.searching && e.filtered() {
+			e.draft.projectFilters = projectFilters{}
+			e.resultPage = 0
+			break
+		}
 		if e.query == "" && !e.searching {
 			e.toggleSettings()
 			return
@@ -73,9 +84,9 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		r := []rune(e.query)
 		e.query = string(r[:len(r)-1])
 		e.resultPage = 0
-	case (e.query != "" || e.picking()) && key == platform.KeyRight:
+	case (e.query != "" || e.picking() || e.filtered()) && key == platform.KeyRight:
 		e.resultPage++
-	case (e.query != "" || e.picking()) && key == platform.KeyLeft:
+	case (e.query != "" || e.picking() || e.filtered()) && key == platform.KeyLeft:
 		e.resultPage = max(0, e.resultPage-1)
 	case key == platform.KeyEnter:
 		e.searching = false
@@ -89,6 +100,7 @@ func (e *studio) settingsKey(key platform.Key, ctrl bool) {
 		if e.draft != nil {
 			n = len(e.draft.sections(e))
 			e.draft.picker = nil
+			e.draft.projectFilters = projectFilters{}
 		}
 		e.page = (e.page + dir + n) % n
 		e.query, e.searching, e.resultPage = "", false, 0
@@ -120,31 +132,53 @@ func (e *studio) paintSettings(p painter) {
 		heading, icon = "Project settings", "assets"
 	}
 	p.fill(image.Rectangle{Max: p.size}, theme.Edge)
-	const width, height = 872, 548
+	// Keep the five rows of a settings page visible at 960 × 600. On
+	// larger displays share the extra height between rows in both columns.
+	room := min(4, max(0, (p.size.Y-600)/32))
+	pitch := 72 + 4*room
+	width, height := min(952, p.size.X-80), 548+settingsRows*(pitch-72)
 	x, y := (p.size.X-width)/2, (p.size.Y-height)/2
+	e.paintWindowControls(p, min(topH, y))
 	right, bottom, split := x+width, y+height, x+222
-	left, edge := split+26, right-26
+	inset := min(32, 26+(width-872)/8)
+	left, edge := split+inset, right-inset
 	p.box(image.Rect(x, y, right, bottom), 12, theme.Rail, theme.Bevel)
 	p.vline(split, y+1, bottom-1, theme.Seam)
-	p.icon(icon, x+31, y+34, 20, theme.Jade)
-	p.text(image.Rect(x+52, y, split-8, y+68), heading, 17, theme.Bright, true)
+	mid := 34
+	if e.draft != nil {
+		mid = 24 + room
+	}
+	p.icon(icon, x+31, y+mid, 20, theme.Jade)
+	p.text(image.Rect(x+52, y, split-8, y+2*mid), heading, 17, theme.Bright, true)
+	firstModule := slices.IndexFunc(pages, isModule)
 	for i, page := range pages {
-		top := y + 70 + i*40
+		if firstModule >= 0 && i > firstModule {
+			break
+		}
+		if i == firstModule {
+			page.title, page.icon = "Modules", "settings"
+		}
+		top, h := y+70+room+i*(40+2*room), 36+room
 		if e.draft != nil {
-			top = y + 80 + i*36
+			h = 29
+			if firstModule >= 0 {
+				h = 26
+			}
+			h += room
+			top = y + 62 + 3*room + i*h
 			if i >= 4 {
-				top += 24
+				top += 20 + 2*room
 			}
 			if i == 0 || i == 4 {
 				group := "PROJECT"
 				if i == 4 {
-					group = "STUDIO OVERRIDES"
+					group = "STUDIO"
 				}
-				p.text(image.Rect(x+26, top-23, split-10, top-1), group, theme.Caption, theme.Quiet, true)
+				p.text(image.Rect(x+26, top-19, split-10, top-1), group, theme.Caption, theme.Quiet, true)
 			}
 		}
-		r := image.Rect(x+12, top, split-12, top+36)
-		on := e.page == i && e.query == ""
+		r := image.Rect(x+14, top, split-14, top+h)
+		on := (e.page == i || i == firstModule && e.page >= i) && !e.filtered() && e.query == "" && (e.draft == nil || e.draft.mode == "")
 		tint, fg := uint32(theme.Quiet), uint32(theme.Soft)
 		if on {
 			p.box(r, 6, theme.Selected, theme.Selected)
@@ -152,23 +186,37 @@ func (e *studio) paintSettings(p painter) {
 		} else if p.over(r) {
 			p.box(r, 6, theme.Steel, theme.Steel)
 		}
-		p.icon(page.icon, r.Min.X+20, top+18, 16, tint)
-		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+36), page.title, theme.Body, fg, on)
+		p.icon(page.icon, r.Min.X+20, top+h/2, 16, tint)
+		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+h), page.title, theme.Body, fg, on)
 		p.register(r, button{role: "tab", name: page.title, selected: on, field: "settings/" + page.icon, do: func() {
 			if e.draft != nil {
-				e.draft.picker = nil
+				e.profilePage("")
 			}
 			e.page, e.query, e.resultPage, e.searching = i, "", 0, false
 		}})
 	}
+	if e.draft != nil {
+		e.profileTabs(p, x, bottom)
+		if e.draft.mode != "" && !e.picking() {
+			e.paintProfilePage(p, x, y, left, edge, bottom)
+			return
+		}
+	}
 	page := pages[e.page]
 	title, rows := page.title, page.rows
-	if e.query != "" || e.picking() {
+	if isModule(page) {
+		title = "Module settings"
+	}
+	projectSearch := e.draft != nil && !e.picking()
+	if projectSearch {
+		e.paintFilters(p, left, y)
+	}
+	if e.query != "" || e.picking() || e.filtered() {
 		var matches []setting
 		if e.picking() {
 			matches = e.draft.pickRows(e.query)
 		} else {
-			matches = matchingSettings(pages, e.query)
+			matches = e.projectMatches(pages)
 		}
 		e.resultPage = min(e.resultPage, max(0, (len(matches)-1)/settingsRows))
 		from := e.resultPage * settingsRows
@@ -177,15 +225,22 @@ func (e *studio) paintSettings(p painter) {
 		if e.picking() {
 			title = e.draft.picker.label
 		}
+		if e.filtered() && !e.picking() {
+			title = fmt.Sprintf("Filtered (%d)", len(matches))
+		}
 		if len(matches) > settingsRows {
-			p.put(image.Rect(left+199, y+14, left+260, y+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
+			px, py := left+170, y
+			if projectSearch {
+				px, py = edge-120, y+55
+			}
+			p.put(image.Rect(px+29, py+14, px+90, py+54), fmt.Sprintf("%d / %d", e.resultPage+1, (len(matches)+settingsRows-1)/settingsRows), theme.Small, theme.Soft, true, alignMid)
 			for i, label := range []string{"‹", "›"} {
 				next := e.resultPage + i*2 - 1
 				if next < 0 || next*settingsRows >= len(matches) {
 					continue
 				}
-				l := left + 170 + i*89
-				p.button(image.Rect(l, y+20, l+30, y+48), action{label: label}, button{field: fmt.Sprintf("settings/results/%d", next), do: func() { e.resultPage = next }})
+				l := px + i*89
+				p.button(image.Rect(l, py+20, l+30, py+48), action{label: label}, button{field: fmt.Sprintf("settings/results/%d", next), do: func() { e.resultPage = next }})
 			}
 		}
 	} else {
@@ -234,15 +289,27 @@ func (e *studio) paintSettings(p painter) {
 	if e.picking() {
 		notice = "Type to filter, then select a value. Esc goes back."
 		p.button(image.Rect(edge-92, y+75, edge, y+103), action{label: "Back"}, button{field: "project/back", do: e.closePicker})
-	} else if e.query != "" {
+	} else if e.query != "" || e.filtered() {
 		notice = "Choose a section or press Esc to clear the search."
+		if e.filtered() {
+			notice = "Star a row to keep it in your personal favorites."
+		}
+		if e.draft != nil && e.draft.platform != "" {
+			notice = "Module target · " + targetLabel(e.draft.platform)
+		}
 	} else {
-		if e.draft != nil {
+		if isModule(page) {
+			e.moduleBar(p, pages, left, y+75)
+			notice = ""
+			p.text(image.Rect(left+370, y+70, edge-130, y+108), rows[0].control.activation, theme.Caption, theme.Quiet, false)
+		} else if e.draft != nil {
 			switch page.icon {
 			case "flag":
 				notice = "Shared project information. Apply to save your changes."
 			case "assets":
 				notice = "Studio defaults apply on next open. Explicit flags win."
+			case "light", "grid":
+				notice = "Studio preview only. Changes take effect on Apply."
 			case "play":
 				notice = "Player defaults for games that read project settings."
 			case "shaded-cube":
@@ -267,21 +334,26 @@ func (e *studio) paintSettings(p painter) {
 	p.text(image.Rect(left, y+70, edge-136, y+108), notice, theme.Small, theme.Quiet, false)
 	p.hline(left, edge, y+116, theme.Seam)
 	for i, row := range rows {
-		cy := y + 152 + i*72
+		cy := y + 116 + pitch/2 + i*pitch
 		if i > 0 {
-			p.hline(left, edge, cy-36, theme.Seam)
+			p.hline(left, edge, cy-pitch/2, theme.Seam)
 		}
 		if e.picking() {
 			e.paintChoice(p, row, left, edge, cy)
 		} else if e.draft != nil {
-			e.paintProjectControl(p, row, left, edge, cy)
+			e.paintFavorite(p, row, left, cy)
+			e.paintProjectControl(p, row, left+28, edge, cy)
 		} else {
 			e.paintSetting(p, &opts, row, left, edge, cy)
 		}
 	}
 	if len(rows) == 0 {
 		p.put(image.Rect(left, y+240, edge, y+290), "No matches found", theme.Title, theme.Soft, true, alignMid)
-		p.put(image.Rect(left, y+282, edge, y+318), "Try a shorter search or choose a section.", theme.Body, theme.Quiet, false, alignMid)
+		hint := "Try a shorter search or choose a section."
+		if e.filtered() {
+			hint = "Clear a filter or choose a section to see more settings."
+		}
+		p.put(image.Rect(left, y+282, edge, y+318), hint, theme.Body, theme.Quiet, false, alignMid)
 	}
 	p.hline(x+1, right-1, bottom-70, theme.Seam)
 	if e.picking() {
