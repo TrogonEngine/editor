@@ -120,6 +120,8 @@ CGO_ENABLED=0 go run ./cmd/editor -project /path/to/project -scene scenes/a.scen
 | `-scene` | Scenes to open, relative to the project, separated by commas. Overrides Studio maps for this launch. |
 | `-screen` | [Screen file](docs/screens.md) to open, created when saved. An empty value disables it. Without a project override the default is `screens/hud.screen`. |
 | `-character` | [Character preset](docs/characters.md) to open |
+| `-atspi` | Expose visible controls for reading on the [Linux accessibility bus](docs/accessibility.md) |
+| `-atspi-actions` | Also allow bus clients to activate enabled controls, including edits and saves |
 | `-recover` | Reopens the last session and replays unsaved edits |
 
 ## Keys
@@ -141,6 +143,7 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | Ctrl+Tab | Switch scenes |
 | F5 | Play or stop |
 | V, U, C | 2D, screen and character views |
+| Ctrl+Enter | [Focus Studio controls](docs/accessibility.md), then Tab through actions and press Enter to activate |
 
 ## Play
 
@@ -171,7 +174,11 @@ Commit it with the file.
 
 ## 2D maps
 
-V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. The inspector's −/+ buttons edit their fields. F5 plays a fixed route, with the same result after save, reload and undo or redo. See [2D maps](docs/2d.md) for what is missing.
+V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. Select Player and choose **Record route**. Move with Left and Right, jump with Space and use Down to drop through [one-way platforms](docs/2d.md#one-way-platforms). Keep the route with F5 or discard it with Esc. The inspector edits individual inputs and durations. F5 replays the route through 2D physics. See [2D maps](docs/2d.md) for saving, undo and replay checks.
+
+Try `-scene scenes/slope.scene` to [edit a convex collider](docs/2d.md#convex-polygons). Select the ramp and adjust its vertices. F5 runs the player up the slope.
+
+Try `-scene scenes/push-crate.scene` to [push a rigid body](docs/2d.md#dynamic-rigid-bodies). Select the crate in 2D and press F5 to track its velocity as it falls and slides.
 
 ## Screens
 
@@ -179,11 +186,17 @@ U opens the [visual editor](docs/screens.md) for a `.screen` file, the layout of
 
 ## Characters
 
-C opens the [character view](docs/characters.md): a `.character` preset of glTF parts (try `-project character/testdata -scene level.scene -character guide.character`).
+Press C for the [character view](docs/characters.md). Try the [skinned robot](docs/character-preview.md) with `-project character/testdata -scene level.scene -character mesh.character`.
 
 - `[` and `]` swap the part in the selected slot as one undo step. A part with another bind pose, or without its attachment, is refused with the reason.
 - M and −/+ set morph values.
-- F5 auditions a dialogue line on a copy, with speech, face, gaze and body.
+- R opens the [rig editor](docs/characters.md#edit-the-rig) for slots, attachments and the base pose.
+- H opens [preview lighting](docs/character-preview.md#adjust-preview-lighting) on a visible mesh. Changes last for the session.
+- F opens the [face timeline](docs/characters.md#edit-face-keys) for speech cues, gaze targets, blinks and expressions.
+- Enter edits the selected dialogue line. Ctrl+N adds one. Each applied change is one undo step.
+- I opens the [motion clip picker](docs/characters.md#import-motion). F5 previews a clip and stops playback. Enter applies it.
+- K opens the [body key editor](docs/characters.md#edit-body-keys). Select a joint, drag the time bar and adjust its rotation. Press I in the timeline to edit [translation and scale](docs/clip-edit.md) on imported tracks.
+- F5 auditions a dialogue line on a copy, with Ogg Vorbis speech, face, gaze and body.
 
 Source files are never written.
 

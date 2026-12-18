@@ -31,6 +31,8 @@ type Preset struct {
 	// left empty, such as glasses, is an attachment not worn. BindPose is
 	// the skeleton every part must share; empty adopts the first source's.
 	Rig characters.Rig `json:"rig"`
+	// Offsets adjust the shared base pose without rebinding any part.
+	Offsets map[string]JointOffset `json:"joint_offsets,omitempty"`
 	// Library is the project-relative folder of part sources the editor
 	// offers for a swap.
 	Library string `json:"library"`
@@ -46,14 +48,14 @@ type Preset struct {
 type Line struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
-	// Audio is the project-relative speech clip, for reference only:
-	// Studio auditions without an audio device.
+	// Audio is the project-relative Ogg Vorbis clip for Studio playback.
 	Audio string `json:"audio,omitempty"`
 	// FPS is the authored animation frame rate. Seek and pause keep the
 	// lips within one such frame of the audio cursor.
 	FPS    int               `json:"fps"`
 	Length time.Duration     `json:"length_ns"`
 	Script characters.Script `json:"script"`
+	Clip   *BodyClip         `json:"clip,omitempty"`
 	Body   []JointTrack      `json:"body,omitempty"`
 }
 

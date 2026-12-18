@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/trogonengine/editor/internal/atspi"
 	"github.com/trogonengine/editor/internal/studioupdate"
 	"github.com/trogonengine/editor/studio"
 	"golang.org/x/mod/semver"
@@ -47,6 +48,8 @@ func run() error {
 		os.Args[1] = resumeArg
 		installed = false
 	}
+	access := flag.Bool("atspi", false, "publish Studio controls to Linux screen readers over AT-SPI")
+	actions := flag.Bool("atspi-actions", false, "allow Linux accessibility bus clients to activate visible Studio controls (enables -atspi)")
 	check := flag.Bool("check-update", false, "check for a newer Studio release and exit")
 	update := flag.Bool("update", false, "prepare the latest compatible Studio release and exit")
 	showVersion := flag.Bool("version", false, "print the Studio version and exit")
@@ -102,7 +105,15 @@ func run() error {
 	if bg.installed {
 		cfg.PrepareRestart = h.prepare
 	}
+	stopAccess := func() {}
+	if *actions {
+		cfg.AccessibilityActions = new(studio.AccessibilityActions)
+	}
+	if *access || *actions {
+		stopAccess = atspi.Start(&cfg)
+	}
 	err = studio.Run(context.Background(), cfg)
+	stopAccess()
 	bg.stop()
 	bg.workers.Wait()
 	if err != nil && resume != nil && !resume.Opened {

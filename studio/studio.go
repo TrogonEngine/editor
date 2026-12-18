@@ -35,11 +35,16 @@ import (
 
 // Config names what Studio opens and the plugins to add to its own.
 type Config struct {
-	Project   string // project directory
-	Scenes    string // scenes relative to Project, separated by commas
-	Screen    string // screen file relative to Project, created when saved; empty for none
-	Character string // character preset relative to Project; empty for none
-	Recover   bool   // reopen the last session and replay unsaved edits
+	// Accessibility receives an owned snapshot on the UI thread after
+	// each overlay repaint. A slow adapter should queue it and return.
+	Accessibility func(AccessibilitySnapshot)
+	// AccessibilityActions optionally accepts UI actions from a trusted adapter.
+	AccessibilityActions *AccessibilityActions
+	Project              string // project directory
+	Scenes               string // scenes relative to Project, separated by commas
+	Screen               string // screen file relative to Project, created when saved; empty for none
+	Character            string // character preset relative to Project; empty for none
+	Recover              bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
 	// Extensions.
@@ -59,6 +64,8 @@ type Config struct {
 // goroutine after runtime.LockOSThread.
 func Run(ctx context.Context, cfg Config) error {
 	e := &studio{root: cfg.Project, path: cfg.Scenes, screenPath: cfg.Screen, charPath: cfg.Character, recover: cfg.Recover, plugins: cfg.Plugins, updateReady: cfg.UpdateReady}
+	e.access.publish = cfg.Accessibility
+	e.access.actions = cfg.AccessibilityActions
 	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
 	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
 	e.shared = cfg.ProjectSettings
@@ -84,6 +91,7 @@ type studio struct {
 	session
 	rooms
 	view                  viewport
+	mapLayer              mapLayer
 	win                   *window.Plugin
 	root, path            string
 	screenPath            string // of the screen view
@@ -111,11 +119,15 @@ type studio struct {
 	mouse              image.Point     // the pointer, in logical points
 	labels             labels
 	buttons            []button
+	access             accessibility
 	drag               *drag
 	land               *terrain.Plugin
 	landDrawn          uint64 // land's uploads when the window last drew
-	fieldTop           int    // first row of the 2D inspector's page
-	ticks              int    // simulation ticks since the last preview step
+	recording          *recording
+	holdIndex          int // selected input hold in the 2D inspector
+	fieldTop           int // first row of the 2D inspector's page
+	fieldPage          int // rows visible below the route inspector
+	ticks              int // simulation ticks since the last preview step
 	commands           *extension.Registry
 	library            *library // the project's assets; nil in tests
 	plugins            []core.Plugin
@@ -150,7 +162,11 @@ func (e *studio) run(ctx context.Context) error {
 	// boundary so that a slow frame cannot swallow a click. All editor
 	// work stays outside the simulation, in Update and the next safe point.
 	if err := app.SetTickObserver(func(time.Duration) {
-		e.events = append(e.events, app.Input().Snapshot().Events()...)
+		snap := app.Input().Snapshot()
+		if e.recording != nil {
+			e.recording.sample(snap)
+		}
+		e.events = append(e.events, snap.Events()...)
 		e.ticks++
 	}); err != nil {
 		return errors.Join(err, e.library.close())
@@ -262,6 +278,12 @@ func (e *studio) Build(a *core.App) error {
 				a.RequestQuit()
 			}
 		}
+		// Local input (especially window focus changes) takes priority. Run
+		// the request against the displayed controls before advancing Play.
+		accessInput := len(events) == 0 && e.access.actions != nil && e.access.actions.pending.Load() != nil
+		if accessInput {
+			post(e.pollAccessibility)
+		}
 		// The running copy steps between frames, where a failure may
 		// destroy it.
 		if ticks > 0 {
@@ -291,10 +313,28 @@ func (e *studio) Build(a *core.App) error {
 				post(func() { e.searchText(rune(ev.X)) })
 				continue
 			}
+			if ev.Kind == core.InputFocus {
+				post(func() { e.access.inactive = ev.X == 0 })
+			}
 			blur := ev.Kind == core.InputFocus && ev.X == 0
+			if blur || ev.Kind == core.InputReset {
+				post(func() { e.access.shift = false; e.leaveControls() })
+			}
 			if e.design.on && !e.panelOpen {
 				x, y := e.pointerX, e.pointerY
-				post(func() { e.designInput(ev, x, y) })
+				post(func() {
+					if ev.Kind == core.InputPress && ev.Device == core.DeviceKeyboard && modifiers[ev.Code] == 0 &&
+						e.design.on && !e.panelOpen && e.controlKey(ev.Code, e.design.mods.IsCtrl(), e.design.mods.IsShift()) {
+						return
+					}
+					if e.access.focus != "" && ev.Kind == core.InputText {
+						return
+					}
+					if ev.Kind == core.InputPress && ev.Device == core.DeviceMouse {
+						e.leaveControls()
+					}
+					e.designInput(ev, x, y)
+				})
 				if blur {
 					post(e.lostFocus)
 				}
@@ -319,10 +359,15 @@ func (e *studio) Build(a *core.App) error {
 				moved = false
 			}
 			if ev.Kind == core.InputText {
-				continue // only the screen view has text fields
+				post(func() { e.dialogueText(rune(ev.X)) })
+				continue
 			}
 			if ev.Kind == core.InputReset || ev.Kind == core.InputFocus && ev.X == 0 {
 				e.ctrl = false
+			}
+			if ev.Device == core.DeviceKeyboard && (ev.Code == platform.KeyLeftShift || ev.Code == platform.KeyRightShift) {
+				post(func() { e.access.shift = ev.Kind == core.InputPress })
+				continue
 			}
 			if ev.Device == core.DeviceKeyboard && (ev.Code == platform.KeyLeftControl || ev.Code == platform.KeyRightControl) {
 				e.ctrl = ev.Kind == core.InputPress
@@ -347,7 +392,7 @@ func (e *studio) Build(a *core.App) error {
 		}
 		// Decide only after processing the entire frame, including its last input.
 		if e.restart != nil || e.prefs != nil {
-			hadInput := len(events) > 0
+			hadInput := len(events) > 0 || accessInput
 			post(func() {
 				now := time.Now()
 				e.autoSave(now, hadInput)
@@ -356,6 +401,17 @@ func (e *studio) Build(a *core.App) error {
 				}
 			})
 		}
+	}}); err != nil {
+		return err
+	}
+	if err := a.AddSystem(core.Render, core.System{Name: "editor.map", Before: []string{render.SystemDraw}, WritesRes: core.Types(core.T[gfx.Renderer]()), Run: func(ctx *core.SystemCtx) {
+		w, h := e.win.FramebufferSize()
+		if w < 1 || h < 1 {
+			return
+		}
+		renderer, _ := ctx.Resource[gfx.Renderer]()
+		r, _ := renderer.(*render.Renderer)
+		e.prepareMap(r, image.Pt(w, h))
 	}}); err != nil {
 		return err
 	}
@@ -403,14 +459,34 @@ func (e *studio) present(out image.Point) error {
 
 // Shutdown runs once the GPU is idle, before its device closes.
 func (e *studio) Shutdown(*core.App) error {
+	e.mapLayer.close()
 	if e.gpu != nil {
 		e.gpu.close()
 		e.gpu = nil
 	}
-	return nil
+	return e.char.closeSpeech()
 }
 
+var (
+	errNoScreen    = errors.New("no screen: pass -screen screens/name.screen")
+	errNoCharacter = errors.New("no character: pass -character name.character")
+)
+
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.char.draft != nil {
+		e.leaveControls()
+		e.dialogueKey(key, ctrl)
+		return
+	}
+	if e.controlKey(key, ctrl, e.access.shift) {
+		return
+	}
+	if e.recording != nil {
+		if key == keyPlay || key == platform.KeyEscape {
+			e.stopRecording(key == keyPlay)
+		}
+		return
+	}
 	if ctrl && key == platform.KeyPeriod {
 		e.openProjectPanel()
 		return
@@ -455,8 +531,12 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 		if e.play == nil {
 			e.route = nil
 			err = e.startWalk()
-			if e.walk == nil && e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
-				e.route = map2d.NewRun(map2d.DefaultRoute)
+			if err == nil && e.walk == nil && e.flat && slices.ContainsFunc(e.nodes, func(n node) bool { return n.role == map2d.Player }) {
+				var route map2d.Route
+				route, err = map2d.ReadRoute(e.scene.Document)
+				if err == nil {
+					e.route = map2d.NewRun(route)
+				}
 			}
 		}
 		if err != nil {
@@ -475,7 +555,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case key == keyCanvas:
 		switch {
 		case e.design.s == nil:
-			err = errors.New("no screen: pass -screen screens/name.screen")
+			err = errNoScreen
 		case e.play != nil:
 			err = errors.New("stop Play before opening the screen")
 		default:
@@ -484,7 +564,7 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case key == keyCharacter:
 		switch {
 		case e.char.ed == nil:
-			err = errors.New("no character: pass -character name.character")
+			err = errNoCharacter
 		case e.play != nil:
 			err = errors.New("stop Play before opening the character")
 		default:
@@ -547,9 +627,9 @@ func (e *studio) execute(key platform.Key, ctrl bool) {
 	case key == platform.KeyF:
 		e.view.focus = e.current().pose.Position
 	case e.flat && key == platform.KeyPageUp:
-		e.fieldTop -= 6
+		e.fieldTop -= max(1, min(6, e.fieldPage))
 	case e.flat && key == platform.KeyPageDown:
-		e.fieldTop += 6
+		e.fieldTop += max(1, min(6, e.fieldPage))
 	case e.flat && (key == platform.KeyUp || key == platform.KeyDown || key == platform.KeyLeft || key == platform.KeyRight):
 		for axis, pair := range flatDirections {
 			if key == pair[0] {
@@ -613,9 +693,19 @@ func (e *studio) advance(ticks int) {
 	if e.play == nil || ticks == 0 {
 		return
 	}
-	for range ticks {
+	rec := e.recording
+	if rec != nil {
+		ticks = min(ticks, len(rec.samples))
+		defer func() { rec.samples = rec.samples[:0] }()
+	}
+	for i := range ticks {
+		if rec != nil && (e.route.Done() || !rec.capture(rec.samples[i])) {
+			break
+		}
 		if err := e.play.Step(); err != nil {
+			_ = e.char.closeSpeech()
 			e.play, e.drag, e.char.aud = nil, nil, nil
+			e.recording = nil
 			fmt.Fprintln(os.Stderr, err)
 			cause, _, _ := strings.Cut(err.Error(), "\n")
 			e.status = "Play failed    /    " + cause + "    /    Play changes discarded"
@@ -628,11 +718,21 @@ func (e *studio) advance(ticks int) {
 	}
 	if e.route != nil {
 		e.status = "Playing a copy    /    Route " + e.route.Result().String()
+		if rec != nil {
+			e.status = fmt.Sprintf("Recording    /    %d ticks", rec.holds.Len())
+			if rec.full {
+				e.status = "Hold limit reached    /    Keep or discard the route"
+			}
+			if e.route.Done() {
+				e.status = "Recorded    /    " + e.route.Result().String()
+			}
+		}
 	}
 	if e.walk != nil {
 		e.status = "Playing a copy    /    " + e.walkStatus()
 	}
 	if e.char.aud != nil {
+		e.char.syncSpeech(false)
 		e.status = e.auditionStatus()
 	}
 	if e.script != nil || e.route != nil || e.walk != nil || e.char.aud != nil {

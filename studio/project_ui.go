@@ -118,7 +118,7 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 			p.box(b, 4, theme.Raised, theme.Raised)
 		}
 		p.icon("undo", end+22, cy-12, 14, theme.Jade)
-		p.register(b, button{field: "project/" + row.id + "/inherit", do: c.reset})
+		p.register(b, button{name: "Inherit " + row.label, field: "project/" + row.id + "/inherit", do: c.reset})
 	}
 	p.text(image.Rect(left, cy, r.Min.X-12, cy+23), row.help, theme.Small, theme.Quiet, false)
 	id := "project/" + row.id
@@ -142,7 +142,7 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 		}
 		p.box(r, 6, bg, line)
 		p.text(r.Inset(10), value, theme.Small, fg, false)
-		p.register(r, button{field: id, do: func() {
+		p.register(r, button{role: "textbox", name: row.label, value: *c.text, editing: d.input == c.text, field: id, do: func() {
 			e.searching = false
 			d.input, d.original, d.cursor, d.selectAll = c.text, *c.text, len([]rune(*c.text)), true
 		}})
@@ -159,7 +159,7 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 		if p.over(mid) {
 			p.box(mid.Inset(2), 4, theme.Raised, theme.Raised)
 		}
-		p.register(mid, button{field: id + "/choose", do: func() {
+		p.register(mid, button{role: "combobox", name: row.label, value: value, field: id + "/choose", do: func() {
 			d.picker = &row
 			e.searching, e.resultPage, e.query = true, c.index/settingsRows, ""
 		}})
@@ -178,7 +178,7 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 				p.box(b.Inset(2), 4, theme.Raised, theme.Raised)
 				tint = theme.Bright
 			}
-			p.register(b, button{field: id + "/" + icon, do: func() { c.set(next) }})
+			p.register(b, button{name: stepLabel(row.label, j), value: value, field: id + "/" + icon, do: func() { c.set(next) }})
 		}
 		p.icon(icon, x+16, cy, 14, tint)
 	}
@@ -230,7 +230,7 @@ func (e *studio) paintChoice(p painter, row setting, left, edge, cy int) {
 		p.box(r, 6, theme.Steel, theme.Steel)
 	}
 	p.text(image.Rect(left+40, r.Min.Y, edge-10, r.Max.Y), row.label, theme.Body, theme.Bright, selected)
-	p.register(r, button{field: "project/choose/" + row.label, do: func() {
+	p.register(r, button{role: "option", name: row.label, selected: selected, field: "project/choose/" + row.label, do: func() {
 		c.set(row.control.index)
 		e.closePicker()
 	}})
@@ -248,6 +248,6 @@ func (e *studio) paintQuality(p painter, left, y int) {
 		{"High", project.Rendering{AntiAliasing: "auto", Scale: 100, ShadowSize: 2048, Cascades: 4}},
 	} {
 		x := left + 106 + i*96
-		p.button(image.Rect(x, y, x+88, y+28), action{label: item.name, primary: e.draft.values.Rendering == item.values}, button{field: "project/quality/" + item.name, do: func() { e.draft.values.Rendering = item.values }})
+		p.button(image.Rect(x, y, x+88, y+28), action{label: item.name, primary: e.draft.values.Rendering == item.values}, button{role: "radio", selected: e.draft.values.Rendering == item.values, field: "project/quality/" + item.name, do: func() { e.draft.values.Rendering = item.values }})
 	}
 }

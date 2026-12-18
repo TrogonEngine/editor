@@ -77,15 +77,15 @@ var (
 )
 
 func TestRouteStopsAtWallsAndLands(t *testing.T) {
-	// A wall 1.5 m higher than the jump stops the runner at its face.
+	// The controller leaves 5 mm between the player and each surface.
 	wall := piece{at: mgl32.Vec2{3, 2}, half: mgl32.Vec2{.5, 2}}
 	res := run(t, build(t, player, floor, wall), Route{{120, Right | Jump}, {60, Right}})
-	if res.Reached || res.Fell || res.Ticks != 180 || !strings.HasPrefix(res.String(), "ended at tick 180") || abs(res.X-2.2) > 1e-4 || res.Y != 0 {
-		t.Fatal("wall", res)
+	if res.Reached || res.Fell || res.Ticks != 180 || !strings.HasPrefix(res.String(), "ended at tick 180") || abs(res.X-2.195) > 1e-4 || abs(res.Y-.005) > 1e-4 {
+		t.Fatalf("wall %+v x=%g y=%g", res, res.X, res.Y)
 	}
 	// Without input the player stands on the floor; past its edge it falls.
-	if res := run(t, build(t, player, floor), Route{{30, 0}}); res.Y != 0 || res.X != 0 {
-		t.Fatal("stand", res)
+	if res := run(t, build(t, player, floor), Route{{30, 0}}); abs(res.Y-.005) > 1e-4 || res.X != 0 {
+		t.Fatalf("stand %+v x=%g y=%g", res, res.X, res.Y)
 	}
 	if res := run(t, build(t, player, floor), Route{{600, Left}}); !res.Fell || res.X >= -2 || !strings.HasPrefix(res.String(), "fell at tick") {
 		t.Fatal("fall", res)
@@ -101,14 +101,14 @@ func TestRouteStopsAtWallsAndLands(t *testing.T) {
 		}
 		high = max(high, r.Result().Y)
 	}
-	if abs(high-.2) > 1e-4 {
+	if abs(high-.195) > 1e-4 {
 		t.Fatal("ceiling", high)
 	}
 }
 
 func TestRouteReachesGoalDeterministically(t *testing.T) {
 	goal := piece{at: mgl32.Vec2{8, 1}, half: mgl32.Vec2{.5, 1}, trigger: true}
-	ignored := piece{at: mgl32.Vec2{4, .5}, half: mgl32.Vec2{.5, .5}, shape: physics.ShapeSphere}
+	ignored := piece{at: mgl32.Vec2{4, .5}, half: mgl32.Vec2{.5, .5}, shape: physics.ShapeMesh}
 	a := run(t, build(t, floor, goal, player, ignored), DefaultRoute)
 	b := run(t, build(t, player, goal, ignored, floor), DefaultRoute)
 	if !a.Reached || !a.Done || a.GoalTick != a.Ticks || a != b || !strings.HasPrefix(a.String(), fmt.Sprintf("goal at tick %d", a.Ticks)) {

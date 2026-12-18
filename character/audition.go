@@ -53,6 +53,8 @@ const TickRate = 60
 // the preset, its journal or a source. Frames depend only on the cursor:
 // a replay, seek or pause samples the same weights for the same time.
 type Audition struct {
+	offsets   map[string]JointOffset
+	clip      *clipPlayer
 	line      Line
 	frame     time.Duration // one authored animation frame
 	performer characters.Performer[Pose]
@@ -66,20 +68,26 @@ type Audition struct {
 
 // StartAudition assembles the preset from fsys and starts the line at 0.
 func StartAudition(fsys fs.FS, p *Preset, line string) (*Audition, error) {
+	// Validate imported binary keys (including non-finite floats) before
+	// making the JSON copy for the audition.
+	asm, err := Assemble(fsys, p)
+	if err != nil {
+		return nil, err
+	}
 	p = p.Clone()
 	l, ok := p.Line(line)
 	if !ok {
 		return nil, fmt.Errorf("no line %q", line)
 	}
-	asm, err := Assemble(fsys, p)
-	if err != nil {
-		return nil, err
-	}
 	perf, err := asm.perform(l)
 	if err != nil {
 		return nil, err
 	}
-	a := &Audition{line: l, frame: time.Second / time.Duration(l.FPS), performer: perf}
+	clip, err := l.Clip.compile(asm.Joints)
+	if err != nil {
+		return nil, err
+	}
+	a := &Audition{offsets: asm.Offsets, clip: clip, line: l, frame: time.Second / time.Duration(l.FPS), performer: perf}
 	a.sample()
 	return a, nil
 }
@@ -123,6 +131,7 @@ func (a *Audition) Step() error {
 }
 
 func (a *Audition) sample() {
+	a.clip.sample(a.Cursor())
 	a.Body = a.performer.Sample(a.Cursor(), &a.Face, a.Body)
 }
 

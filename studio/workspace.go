@@ -126,6 +126,9 @@ func (e *studio) scrollView(pt image.Point, dy float32) {
 // Physical function keys map onto regular Studio actions. Clicks already
 // carry the action, so rebinding Play cannot affect the toolbar.
 func (e *studio) functionShortcut(code platform.Key) {
+	if e.char.draft != nil {
+		return
+	}
 	n := int(code-platform.KeyF1) + 1
 	s := e.options()
 	if n == s.SettingsKey {
@@ -166,6 +169,9 @@ func (e *studio) savePending(reason string) bool {
 }
 
 func (e *studio) lostFocus() {
+	if e.char.pose != nil {
+		e.char.pose.scrubbing = false
+	}
 	e.ctrl = false
 	if e.drag != nil {
 		e.drag = nil

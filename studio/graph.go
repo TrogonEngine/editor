@@ -406,7 +406,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		p.icon("warning", x0+16, y+16, 14, theme.Danger)
 		p.text(image.Rect(x0+30, y+6, x1-8, y+26), line1, theme.Body, theme.Bright, true)
 		p.paragraph(x0+30, x1-8, y+26, line2, theme.Soft, 2)
-		e.buttons = append(e.buttons, button{bounds: g.issueAt, do: e.selectIssue})
+		e.buttons = append(e.buttons, button{field: "graph/issue", name: line1, value: line2, bounds: g.issueAt, do: e.selectIssue})
 	case g.problem != "":
 		bottom -= 82
 		y = p.verdict(x0, x1, bottom+4, "warning", "Graph not run", theme.Danger)
@@ -426,7 +426,11 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		key  platform.Key
 	}{{"]", platform.KeyRightBracket}, {"[", platform.KeyLeftBracket}} {
 		left := p.keycap(x, top+17, k.name, theme.Soft, theme.Bevel)
-		p.register(image.Rect(left, top+8, x, top+26), press(k.key, false))
+		name := "Next graph node"
+		if k.key == platform.KeyLeftBracket {
+			name = "Previous graph node"
+		}
+		p.register(image.Rect(left, top+8, x, top+26), button{name: name, key: k.key, shortcut: k.name})
 		x = left - 4
 	}
 	top += 34
@@ -446,7 +450,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		}
 		r := image.Rect(dock.Min.X+6, y, dock.Max.X-8, y+rowH-2)
 		g.rows[n.ID] = r
-		p.row(r, it, button{do: func() {
+		p.row(r, it, button{field: "graph/node/" + n.ID, do: func() {
 			g.node = n.ID
 			e.status = "Branch    /    " + n.ID + "    /    R re-runs it"
 		}})

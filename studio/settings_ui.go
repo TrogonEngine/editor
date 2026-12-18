@@ -154,7 +154,7 @@ func (e *studio) paintSettings(p painter) {
 		}
 		p.icon(page.icon, r.Min.X+20, top+18, 16, tint)
 		p.text(image.Rect(r.Min.X+38, top, r.Max.X-4, top+36), page.title, theme.Body, fg, on)
-		p.register(r, button{field: "settings/" + page.icon, do: func() {
+		p.register(r, button{role: "tab", name: page.title, selected: on, field: "settings/" + page.icon, do: func() {
 			if e.draft != nil {
 				e.draft.picker = nil
 			}
@@ -221,15 +221,15 @@ func (e *studio) paintSettings(p painter) {
 	if e.query != "" {
 		clear := image.Rect(search.Max.X-31, y+18, search.Max.X-1, y+50)
 		p.icon("close", clear.Min.X+15, y+34, 14, theme.Quiet)
-		p.register(clear, button{field: "settings/clear", do: func() { e.query, e.resultPage = "", 0 }})
+		p.register(clear, button{name: "Clear search", field: "settings/clear", do: func() { e.query, e.resultPage = "", 0 }})
 	}
-	p.register(search, button{field: "settings/search", do: func() { e.searching = true }})
+	p.register(search, button{name: "Search settings", role: "searchbox", value: e.query, editing: e.searching, shortcut: "Ctrl+F", field: "settings/search", do: func() { e.searching = true }})
 	close := image.Rect(edge-24, y+19, edge+6, y+49)
 	if p.over(close) {
 		p.box(close, 5, theme.Raised, theme.Raised)
 	}
 	p.icon("close", edge-9, y+34, 16, theme.Soft)
-	p.register(close, button{field: "settings/close", do: e.toggleSettings})
+	p.register(close, button{name: "Close settings", shortcut: "Esc", field: "settings/close", do: e.toggleSettings})
 	notice := "Applies to Studio across all your projects."
 	if e.picking() {
 		notice = "Type to filter, then select a value. Esc goes back."
@@ -316,20 +316,7 @@ func (e *studio) paintSetting(p painter, opts *Settings, row setting, left, edge
 	p.text(image.Rect(left, cy, edge-176, cy+23), row.help, theme.Small, theme.Quiet, false)
 	if row.flag != nil {
 		r := image.Rect(left, cy-25, edge, cy+25)
-		bg, fg, knob := uint32(theme.Raised), uint32(theme.Soft), edge-31
-		if *row.flag {
-			bg, fg, knob = theme.Jade, theme.Coal, edge-11
-		}
-		if row.disabled {
-			bg, fg = theme.Steel, theme.Quiet
-		} else {
-			if p.over(r) {
-				p.box(image.Rect(edge-46, cy-15, edge+4, cy+15), 14, theme.Bevel, theme.Bevel)
-			}
-			p.register(r, button{field: "settings/" + row.id, do: func() { *row.flag = !*row.flag; e.change(*opts) }})
-		}
-		p.box(image.Rect(edge-42, cy-11, edge, cy+11), 11, bg, bg)
-		p.box(image.Rect(knob-8, cy-8, knob+8, cy+8), 8, fg, fg)
+		p.switchControl(r, button{name: row.label, selected: *row.flag, disabled: row.disabled, field: "settings/" + row.id, do: func() { *row.flag = !*row.flag; e.change(*opts) }})
 		return
 	}
 	r := image.Rect(edge-164, cy-17, edge, cy+17)
@@ -352,7 +339,7 @@ func (e *studio) paintSetting(p painter, opts *Settings, row setting, left, edge
 				p.box(b.Inset(2), 4, theme.Raised, theme.Raised)
 				tint = theme.Bright
 			}
-			p.register(b, button{field: "settings/" + row.id + "/" + icon, do: func() { *row.number = row.choices[next]; e.change(*opts) }})
+			p.register(b, button{name: stepLabel(row.label, j), value: row.format(*row.number), field: "settings/" + row.id + "/" + icon, do: func() { *row.number = row.choices[next]; e.change(*opts) }})
 		}
 		p.icon(icon, b.Min.X+16, cy, 14, tint)
 	}

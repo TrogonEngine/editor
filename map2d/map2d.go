@@ -3,26 +3,26 @@
 // time the same map and route run.
 //
 // The map is the engine's physics components seen on the XY plane (X
-// right, Y up, Z ignored): a box [physics.Collider] is a solid tile, or a
+// right, Y up, Z ignored): a [physics.Collider] is a solid tile, or a
 // goal when it is a trigger, and the first [physics.CharacterBody] by
-// stable ID is the player, its origin at the feet. Nothing here is a new
-// scene format: the map saves, reloads, undoes and merges like any scene.
+// stable ID is the player, its origin at the feet. A [Body] can turn
+// a solid tile into a movable box, circle, capsule or convex [Polygon].
 //
-// The engine has no 2D physics (see docs/2d.md), so [Run] moves the player
-// itself: an axis-aligned box swept along X, then Y, against the solids,
-// with gravity and jumps as gameplay code. It runs as a Play step on the
-// running copy and never touches the authored scene.
+// [Run] applies route input and gravity to an upright box in physics/flat.
+// It runs as a Play step on the copy and never touches the authored scene.
 package map2d
 
 import (
-	"bytes"
 	"errors"
-	"slices"
+	"fmt"
 	"uuid"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/physics"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/core/exact"
+	"github.com/trogonengine/physics/flat"
 )
 
 // Plugin registers the physics components a map is authored with, for an
@@ -35,11 +35,15 @@ func (Plugin) ID() string { return "map2d.types" }
 // Requires implements [core.Plugin].
 func (Plugin) Requires() []core.Capability { return []core.Capability{world.Capability} }
 
-// Build registers [physics.Collider] and [physics.CharacterBody].
+// Build registers physics, map and layout projection components.
 func (Plugin) Build(a *core.App) error {
 	return world.Register(a,
 		world.Define[physics.Collider](physics.DefaultCollider()),
-		world.Define[physics.CharacterBody](physics.DefaultCharacterBody()))
+		world.Define[physics.CharacterBody](physics.DefaultCharacterBody()),
+		world.Define[Platform](Platform{}),
+		world.Define[Body](DefaultBody()),
+		world.Define[Projection](Projection{}),
+		world.Define[Polygon](DefaultPolygon(mgl32.Vec2{.5, .5})))
 }
 
 // Role is what an entity is in the map.
@@ -48,10 +52,10 @@ type Role uint8
 // Roles.
 const (
 	Marker      Role = iota // no collider or character: drawn, ignored by the route
-	Solid                   // a box collider that blocks the player
-	Goal                    // a box trigger the route must reach
+	Solid                   // a collider that blocks the player
+	Goal                    // a trigger the route must reach
 	Player                  // a character body
-	Unsupported             // a sphere, capsule or mesh collider: no 2D shape yet
+	Unsupported             // a mesh has no 2D shape
 )
 
 // Box is a rectangle on the XY plane, in metres.
@@ -60,39 +64,104 @@ type Box struct {
 	MinX, MinY, MaxX, MaxY float32
 }
 
-func (b Box) overlaps(o Box) bool {
-	return b.MinX < o.MaxX-eps && b.MaxX > o.MinX+eps && b.MinY < o.MaxY-eps && b.MaxY > o.MinY+eps
+// Bounds returns the axis-aligned rectangle around e and its role. A
+// marker is a half-metre square at its position.
+func Bounds(st world.Store, e world.Entity) (Box, Role) {
+	b, role, _ := Project(st, e)
+	return b, role
 }
 
-// Bounds returns e's rectangle and role. A marker is a half-metre square
-// at its position. Rotation is ignored: there are no slopes.
-func Bounds(st world.Store, e world.Entity) (Box, Role) {
+// Silhouette describes the part of a projected rectangle covered by a
+// collider. Its zero value fills the rectangle. A positive Count selects
+// a polygon. Otherwise it is a box with the given half extents, turned
+// around its centre by the angle with
+// sine Sin and cosine Cos. A positive Radius adds round caps at the two
+// ends of its local Y axis. A zero-length capsule is a circle.
+type Silhouette struct {
+	HalfWidth, HalfHeight, Radius float32
+	Sin, Cos                      float32
+	// When Count is positive, Vertices[:Count] are offsets from the
+	// bounding box centre in world metres, Y up, in authored order.
+	Count    int
+	Vertices [MaxVertices]mgl32.Vec2
+}
+
+// Project returns the bounds, role and silhouette of e on the XY plane.
+func Project(st world.Store, e world.Entity) (Box, Role, Silhouette) {
 	g, _ := world.WorldTransform(st, e)
-	p, s := g.Position, g.Scale
-	b := Box{ID: st.ID(e)}
-	half := func(cx, cy, hx, hy float32) {
-		b.MinX, b.MaxX = cx-hx, cx+hx
-		b.MinY, b.MaxY = cy-hy, cy+hy
-	}
+	id := st.ID(e)
 	if c, ok := st.Get(e, physics.CharacterBodyComponentID).(*physics.CharacterBody); ok {
-		hw, h := c.Radius*abs(s[0]), (c.Height+2*c.Radius)*abs(s[1])
-		b.MinX, b.MaxX, b.MinY, b.MaxY = p[0]-hw, p[0]+hw, p[1], p[1]+h
-		return b, Player
+		return playerBounds(id, g, c), Player, Silhouette{}
 	}
 	if c, ok := st.Get(e, physics.ColliderComponentID).(*physics.Collider); ok {
-		cx, cy := p[0]+float32(c.Center[0]*s[0]), p[1]+float32(c.Center[1]*s[1])
-		if c.Shape != physics.ShapeBox {
-			half(cx, cy, .25, .25)
-			return b, Unsupported
-		}
-		half(cx, cy, c.HalfExtents[0]*abs(s[0]), c.HalfExtents[1]*abs(s[1]))
-		if c.Trigger {
-			return b, Goal
-		}
-		return b, Solid
+		p, _ := st.Get(e, PolygonComponentID).(*Polygon)
+		_, b, role, shape, _ := tile(id, g, c, p)
+		return b, role, shape
 	}
-	half(p[0], p[1], .25, .25)
-	return b, Marker
+	return rectangle(id, g.Position[0], g.Position[1], .25, .25), Marker, Silhouette{}
+}
+
+func rectangle(id uuid.UUID, x, y, hx, hy float32) Box {
+	return Box{ID: id, MinX: x - hx, MaxX: x + hx, MinY: y - hy, MaxY: y + hy}
+}
+
+func playerBounds(id uuid.UUID, g world.GlobalTransform, c *physics.CharacterBody) Box {
+	hw := c.Radius * abs(g.Scale[0])
+	h := (c.Height + 2*c.Radius) * abs(g.Scale[1])
+	x, y := g.Position[0], g.Position[1]
+	return Box{ID: id, MinX: x - hw, MaxX: x + hw, MinY: y, MaxY: y + h}
+}
+
+// tile projects only the twist around Z. The same rotation and scaled
+// offset drive the inspector bounds and the shape in the simulation.
+func tile(id uuid.UUID, g world.GlobalTransform, c *physics.Collider, p *Polygon) (flat.Collider, Box, Role, Silhouette, error) {
+	f := flat.Collider{ID: id, Layer: c.Layer, Mask: c.Mask, Trigger: c.Trigger, Motion: flat.Motion(c.Motion)}
+	z, w := float64(g.Rotation.V[2]), float64(g.Rotation.W)
+	f.Rotation = float32(exact.Atan2(2*z*w, float64(w*w)-float64(z*z)))
+	s, co := exact.Sincos(float64(f.Rotation))
+	sn, cs := float32(s), float32(co)
+	dx, dy := float32(c.Center[0]*g.Scale[0]), float32(c.Center[1]*g.Scale[1])
+	x := g.Position[0] + (float32(dx*cs) - float32(dy*sn))
+	y := g.Position[1] + (float32(dx*sn) + float32(dy*cs))
+	f.Position = mgl32.Vec2{x, y}
+	if p != nil && p.Enabled {
+		if c.Shape != physics.ShapeBox {
+			return invalidPolygon(f, errors.New("requires a box collider"))
+		}
+		return projectPolygon(p, g.Scale, f, sn, cs)
+	}
+	sx, sy := abs(g.Scale[0]), abs(g.Scale[1])
+	var shape Silhouette
+	var hx, hy float32
+	switch c.Shape {
+	case physics.ShapeBox:
+		a, b := float32(c.HalfExtents[0]*sx), float32(c.HalfExtents[1]*sy)
+		f.Shape = flat.Box(mgl32.Vec2{a, b})
+		if sn != 0 && cs != 0 {
+			shape = Silhouette{HalfWidth: a, HalfHeight: b, Sin: sn, Cos: cs}
+		}
+		hx, hy = abs(a*cs)+abs(b*sn), abs(a*sn)+abs(b*cs)
+	case physics.ShapeSphere, physics.ShapeCapsule:
+		scale := max(sx, sy)
+		r := float32(c.Radius * scale)
+		hx, hy = r, r
+		f.Shape = flat.Circle(r)
+		shape = Silhouette{HalfWidth: r, Radius: r, Sin: sn, Cos: cs}
+		if c.Shape == physics.ShapeCapsule {
+			h := float32(c.Height*scale) / 2
+			shape.HalfHeight = h
+			f.Shape = flat.Capsule(mgl32.Vec2{0, -h}, mgl32.Vec2{0, h}, r)
+			hx += abs(float32(h * sn))
+			hy += abs(float32(h * cs))
+		}
+	default:
+		return f, rectangle(id, x, y, .25, .25), Unsupported, Silhouette{}, nil
+	}
+	role := Solid
+	if f.Trigger {
+		role = Goal
+	}
+	return f, rectangle(id, x, y, hx, hy), role, shape, nil
 }
 
 func abs(v float32) float32 { return max(v, -v) }
@@ -104,61 +173,114 @@ type Map struct {
 	Feet          [2]float32 // the player's origin
 	Mask          uint32
 	Solids, Goals []Box
-	Unsupported   int // colliders without a 2D shape, left out
+	Bodies        []uuid.UUID // dynamic bodies, including those outside the player mask
+	Unsupported   int         // colliders without a 2D shape, left out
 }
 
 // ErrNoPlayer is returned by [Read] for a map without a character body.
 var ErrNoPlayer = errors.New("the map has no player: add one with Ctrl+P")
 
-// Read collects the map from st, propagating transforms first.
+// Read collects the XY map from st, excluding the 3D projection.
 func Read(st world.Store) (Map, error) {
-	st.Propagate()
 	var m Map
-	var solids []Box
-	var masks []uint32
-	found := false
+	err := m.read(st, XYView, nil)
+	return m, err
+}
+
+// read reuses the caller's slices. Store.At already walks in stable ID
+// order. Find the player first so the same mask applies to every solid.
+func (m *Map) read(st world.Store, view View, tiles *[]flat.Collider) error {
+	st.Propagate()
+	*m = Map{Solids: m.Solids[:0], Goals: m.Goals[:0], Bodies: m.Bodies[:0]}
+	var bodyMask uint32
 	for i := range st.Len() {
 		e := st.At(i)
-		b, role := Bounds(st, e)
-		switch role {
-		case Player:
-			if !found || bytes.Compare(b.ID[:], m.Player[:]) < 0 {
-				g, _ := world.WorldTransform(st, e)
-				m.Player, m.Body, m.Feet, found = b.ID, b, [2]float32{g.Position[0], g.Position[1]}, true
-				m.Mask = st.Get(e, physics.CharacterBodyComponentID).(*physics.CharacterBody).Mask
+		if !view.Includes(st, e) {
+			continue
+		}
+		if b, ok := st.Get(e, BodyComponentID).(*Body); ok && b.Dynamic {
+			col, _ := st.Get(e, physics.ColliderComponentID).(*physics.Collider)
+			if err := checkBody(st, e, col); err != nil {
+				return err
 			}
+			m.Bodies = append(m.Bodies, st.ID(e))
+			bodyMask |= col.Mask
+		}
+		if c, ok := st.Get(e, physics.CharacterBodyComponentID).(*physics.CharacterBody); ok && m.Player == (uuid.UUID{}) {
+			g, ok := st.Get(e, world.GlobalTransformComponentID).(*world.GlobalTransform)
+			if !ok || !st.Has(e, world.TransformComponentID) {
+				return fmt.Errorf("player %s has no transform", st.ID(e))
+			}
+			m.Player, m.Mask = st.ID(e), c.Mask
+			m.Feet = [2]float32{g.Position[0], g.Position[1]}
+			m.Body = playerBounds(m.Player, *g, c)
+		}
+	}
+	if m.Player == (uuid.UUID{}) {
+		return ErrNoPlayer
+	}
+	for i := range st.Len() {
+		e := st.At(i)
+		if !view.Includes(st, e) {
+			continue
+		}
+		c, ok := st.Get(e, physics.ColliderComponentID).(*physics.Collider)
+		p, _ := st.Get(e, PolygonComponentID).(*Polygon)
+		if !ok || st.Has(e, physics.CharacterBodyComponentID) {
+			if p != nil && p.Enabled {
+				return fmt.Errorf("polygon %s needs a box collider without a character", st.ID(e))
+			}
+			continue
+		}
+		g, ok := st.Get(e, world.GlobalTransformComponentID).(*world.GlobalTransform)
+		if !ok || !st.Has(e, world.TransformComponentID) {
+			return fmt.Errorf("collider %s has no transform", st.ID(e))
+		}
+		f, b, role, _, err := tile(st.ID(e), *g, c, p)
+		if err != nil {
+			return err
+		}
+		switch role {
+		case Unsupported:
+			m.Unsupported++
+			continue
 		case Goal:
 			m.Goals = append(m.Goals, b)
 		case Solid:
-			solids = append(solids, b)
-			masks = append(masks, st.Get(e, physics.ColliderComponentID).(*physics.Collider).Layer)
-		case Unsupported:
-			m.Unsupported++
+			if c.Layer&m.Mask != 0 {
+				m.Solids = append(m.Solids, b)
+			} else if c.Layer&bodyMask == 0 && !GetBody(st, e).Dynamic {
+				continue
+			}
+			f.OneWay = OneWay(st, e)
+		}
+		if tiles != nil {
+			*tiles = append(*tiles, f)
 		}
 	}
-	if !found {
-		return m, ErrNoPlayer
-	}
-	for i, b := range solids {
-		if masks[i]&m.Mask != 0 {
-			m.Solids = append(m.Solids, b)
-		}
-	}
-	byID := func(a, b Box) int { return bytes.Compare(a.ID[:], b.ID[:]) }
-	slices.SortFunc(m.Solids, byID)
-	slices.SortFunc(m.Goals, byID)
-	return m, nil
+	return nil
 }
 
-// Floor returns the lowest solid edge: below it by [FallDepth] the player
-// has fallen off the map. Without solids it is the player's feet.
+// Floor returns the lowest edge of the level or the player's feet when
+// there is no level geometry. A falling body cannot lower the fall boundary.
 func (m Map) Floor() float32 {
-	if len(m.Solids) == 0 {
-		return m.Body.MinY
-	}
-	y := m.Solids[0].MinY
-	for _, s := range m.Solids[1:] {
-		y = min(y, s.MinY)
-	}
+	y, _ := m.floor()
 	return y
+}
+
+func (m Map) floor() (float32, bool) {
+	y, found := m.Body.MinY, false
+	j := 0
+	for _, s := range m.Solids {
+		for j < len(m.Bodies) && m.Bodies[j].Compare(s.ID) < 0 {
+			j++
+		}
+		if j < len(m.Bodies) && m.Bodies[j] == s.ID {
+			continue
+		}
+		if !found || s.MinY < y {
+			y, found = s.MinY, true
+		}
+	}
+	return y, found
 }

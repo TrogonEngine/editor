@@ -24,7 +24,8 @@ type Assembly struct {
 	// Sources are the SHA-256 digests of the source files as read.
 	Sources map[string][32]byte
 	// Joints are the skeleton's joint names, for body tracks.
-	Joints []string
+	Joints  []string
+	Offsets map[string]JointOffset
 }
 
 // Controls are the character's morph controls with the preset's values,
@@ -124,12 +125,24 @@ func Assemble(fsys fs.FS, p *Preset) (*Assembly, error) {
 		}
 	}
 	a.Joints = slices.Sorted(maps.Keys(joints))
+	for _, name := range slices.Sorted(maps.Keys(p.Offsets)) {
+		if _, ok := slices.BinarySearch(a.Joints, name); !ok || name == "" {
+			return nil, fmt.Errorf("base pose: joint %q is not in the skeleton", name)
+		}
+		if !p.Offsets[name].valid() {
+			return nil, fmt.Errorf("base pose: invalid offset for joint %q", name)
+		}
+	}
+	a.Offsets = maps.Clone(p.Offsets)
 	actor, err := characters.Assemble(a.Rig, catalog, characters.Preset{ID: p.ID, Parts: p.Parts, Weights: p.Weights})
 	if err != nil {
 		return nil, err
 	}
 	a.Character, a.Parts = actor, actor.Parts()
 	for _, l := range p.Lines {
+		if _, err := l.Clip.compile(a.Joints); err != nil {
+			return nil, fmt.Errorf("line %q: %w", l.ID, err)
+		}
 		if _, err := a.perform(l); err != nil {
 			return nil, err
 		}
@@ -169,13 +182,27 @@ func Candidates(fsys fs.FS, p *Preset, slot string) ([]Candidate, error) {
 	if p.Rig.Slots[i].Optional {
 		out = append(out, Candidate{})
 	}
+	err := visitLibrary(fsys, p, func(name string, n node) {
+		if n.slot == slot {
+			out = append(out, Candidate{ID: name + "#" + n.name, Source: name})
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	// "none" has the empty ID, so it stays first.
+	slices.SortFunc(out, func(a, b Candidate) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func visitLibrary(fsys fs.FS, p *Preset, visit func(string, node)) error {
 	dir := p.Library
 	if dir == "" {
 		dir = "."
 	}
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, en := range entries {
 		name := path.Join(dir, en.Name())
@@ -187,14 +214,10 @@ func Candidates(fsys fs.FS, p *Preset, slot string) ([]Candidate, error) {
 			continue // a broken file offers no parts
 		}
 		for _, n := range s.nodes {
-			if n.slot == slot {
-				out = append(out, Candidate{ID: name + "#" + n.name, Source: name})
-			}
+			visit(name, n)
 		}
 	}
-	// "none" has the empty ID, so it stays first.
-	slices.SortFunc(out, func(a, b Candidate) int { return strings.Compare(a.ID, b.ID) })
-	return out, nil
+	return nil
 }
 
 // noFS refuses external buffers: sources must be self-contained.
