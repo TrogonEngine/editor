@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"github.com/gogpu/ui/primitives"
 	"github.com/gogpu/ui/widget"
 	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/editor/extension"
 )
 
 const keyPlay = platform.KeyF1 + 4
@@ -21,6 +22,7 @@ type button struct {
 	key    platform.Key
 	ctrl   bool
 	index  int
+	extend *extension.Command
 }
 
 func logical(w, h int, scale float64) image.Point {
@@ -42,30 +44,35 @@ func (e *studio) panel(w, h int) image.Rectangle {
 	return image.Rectangle{Min: physical(r.Min), Max: physical(r.Max)}
 }
 
-func (e *studio) click(x, y float32) {
+func (e *studio) click(x, y float32, ctrl bool) {
 	w, h := e.win.FramebufferSize()
 	if w < 1 || h < 1 || e.layer == nil {
 		return
 	}
 	size := e.layer.Rect.Size()
-	e.hit(image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size)
+	e.hit(image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, ctrl)
 }
 
-func (e *studio) hit(pt, size image.Point) {
+// hit acts on a click. With ctrl, a row or a marker joins or leaves the
+// selection instead of replacing it.
+func (e *studio) hit(pt, size image.Point, ctrl bool) {
 	for _, b := range e.buttons {
 		if !pt.In(b.bounds) {
 			continue
 		}
-		if b.key != 0 {
+		switch {
+		case b.extend != nil:
+			e.extend(*b.extend)
+		case b.key != 0:
 			e.execute(b.key, b.ctrl)
-			return
+		default:
+			e.pick(b.index, ctrl)
+			e.redraw()
 		}
-		e.selected = b.index
-		e.redraw()
 		return
 	}
 	if i := e.view.pick(e.nodes, viewportRect(size), pt); i >= 0 {
-		e.selected = i
+		e.pick(i, ctrl)
 		e.redraw()
 	}
 }
@@ -130,12 +137,30 @@ func (e *studio) paint(size image.Point) {
 	fill(image.Rect(0, 55, w, 57), line)
 	fill(image.Rect(0, 57, 221, h-56), rail)
 	heading(6, 77, fmt.Sprintf("HIERARCHY    /    %d", len(e.nodes)))
-	nrows := (h - 249) / 34
+	// Extension commands take their rows from the bottom of the hierarchy.
+	var tools []extension.Command
+	if e.play == nil {
+		tools = e.commands.List()
+	}
+	top := h - 136
+	if len(tools) > 0 {
+		top -= 30 + 38*len(tools)
+		heading(6, top, "EXTENSIONS")
+		for i := range tools {
+			y := top + 30 + 38*i
+			buttonAt(13, y, 194, tools[i].Label, 0, false, white, field)
+			e.buttons[len(e.buttons)-1].extend = &tools[i]
+		}
+	}
+	nrows := max(1, (top-113)/34)
 	start := e.selected / nrows * nrows
 	for i := start; i < min(len(e.nodes), start+nrows); i++ {
 		y := 112 + 34*(i-start)
 		r := image.Rect(10, y, 211, y+32)
 		fg, bg := uint32(white), uint32(rail)
+		if e.marked(e.nodes[i].id) {
+			bg = 0x14393e
+		}
 		if i == e.selected {
 			fg, bg = cyan, 0x14393e
 			fill(image.Rect(7, y, 10, y+32), cyan)
@@ -169,5 +194,5 @@ func (e *studio) paint(size image.Point) {
 	}
 	fill(image.Rect(0, h-56, w, h-55), line)
 	text(image.Rect(8, h-52, w-8, h-27), e.status, 13, cyan, ink, false)
-	text(image.Rect(8, h-27, w-8, h-3), "Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       Ctrl+Z / Ctrl+Y   Undo / Redo", 12, muted, ink, false)
+	text(image.Rect(8, h-27, w-8, h-3), "Arrows   Move X/Z       PgUp / PgDn   Move Y       Q / E   Orbit       - / +   Zoom       Ctrl+Z / Ctrl+Y   Undo / Redo       Ctrl+Click   Add to selection", 12, muted, ink, false)
 }

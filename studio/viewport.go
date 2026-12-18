@@ -1,4 +1,4 @@
-package main
+package studio
 
 import (
 	"image"
@@ -115,6 +115,9 @@ func (v *viewport) sync(s *session) error {
 		tr.Position, tr.Rotation, tr.Scale = n.pose.Position, n.pose.Rotation, n.pose.Scale.Mul(.5)
 		m := st.Get(v.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
 		m.Color = mgl32.Vec4{.44, .55, .68, 1}
+		if s.marked(n.id) {
+			m.Color = mgl32.Vec4{.02, .42, .47, 1}
+		}
 		if i == s.selected {
 			m.Color = mgl32.Vec4{.025, .71, .77, 1}
 		}
