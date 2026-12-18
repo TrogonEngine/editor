@@ -50,7 +50,7 @@ A missing profile name stops a normal launch. Explicit file flags still win over
 
 These controls affect the Studio preview only. A finer floor grid leaves snapping unchanged. Use **Editing → Snap spacing** to change movement. The floor is hidden on terrain and when **Viewport → 3D floor grid** is off.
 
-For planned settings, delivery order and plugin ownership, see the [Studio settings roadmap](https://github.com/TrogonEngine/trogon/blob/main/docs/settings-roadmap.md).
+For planned settings, delivery order and plugin ownership, see the [Studio settings roadmap](https://trogonengine.github.io/docs/trogon/settings-roadmap/).
 
 ## Module settings
 
