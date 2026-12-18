@@ -101,23 +101,34 @@ func (b *meshBudget) textureImage(d *gltf.Document, im *gltf.Image) (*image.NRGB
 	if img := b.images[im]; img != nil {
 		return img, nil
 	}
-	const limit = 16 << 20
-	if len(b.images) >= 128 {
-		return nil, errors.New("too many preview images")
+	if err := meshLimit("images", len(b.images)+1, maxMeshImages); err != nil {
+		return nil, err
 	}
 	mime := im.MimeType
 	var data []byte
 	var err error
 	if im.BufferView != nil {
 		i := *im.BufferView
-		if im.URI != "" || i < 0 || i >= len(d.BufferViews) {
+		if im.URI != "" || i < 0 || i >= len(d.BufferViews) || d.BufferViews[i] == nil {
 			return nil, errors.New("invalid image buffer view")
 		}
 		data, err = modeler.ReadBufferView(d, d.BufferViews[i])
 	} else {
 		header, enc, ok := strings.Cut(im.URI, ",")
-		if !ok || (header != "data:image/png;base64" && header != "data:image/jpeg;base64") || len(enc) > base64.StdEncoding.EncodedLen(limit) {
+		if !ok || (header != "data:image/png;base64" && header != "data:image/jpeg;base64") {
 			return nil, errors.New("expected embedded PNG or JPEG")
+		}
+		if len(enc) > base64.StdEncoding.EncodedLen(maxImageBytes) {
+			n := base64.StdEncoding.DecodedLen(len(enc))
+			if strings.HasSuffix(enc, "==") {
+				n -= 2
+			} else if strings.HasSuffix(enc, "=") {
+				n--
+			}
+			if err := meshLimit("image bytes", n, maxImageBytes); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("invalid encoded image size")
 		}
 		mime = strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
 		data, err = base64.StdEncoding.DecodeString(enc)
@@ -125,8 +136,11 @@ func (b *meshBudget) textureImage(d *gltf.Document, im *gltf.Image) (*image.NRGB
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > limit || b.compressed+len(data) > 32<<20 {
-		return nil, errors.New("oversized preview image data")
+	if err := meshLimit("image bytes", len(data), maxImageBytes); err != nil {
+		return nil, err
+	}
+	if err := meshLimit("total image bytes", b.compressed+len(data), maxTextureBytes); err != nil {
+		return nil, err
 	}
 	config, decode := png.DecodeConfig, png.Decode
 	switch mime {
@@ -141,8 +155,14 @@ func (b *meshBudget) textureImage(d *gltf.Document, im *gltf.Image) (*image.NRGB
 		return nil, err
 	}
 	w, h := cfg.Width, cfg.Height
-	if w <= 0 || h <= 0 || w > 4096 || h > 4096 || b.pixels+w*h > 4096*4096 {
-		return nil, errors.New("oversized preview texture")
+	if w <= 0 || h <= 0 {
+		return nil, errors.New("invalid image size")
+	}
+	if err := meshLimit("image side", max(w, h), maxTextureSide); err != nil {
+		return nil, err
+	}
+	if err := meshLimit("texture pixels", b.pixels+w*h, maxTexturePixels); err != nil {
+		return nil, err
 	}
 	src, err := decode(bytes.NewReader(data))
 	if err != nil {

@@ -77,6 +77,46 @@ func (d *Document) held(ids []uuid.UUID) ([]byte, error) {
 	return world.MarshalScene(sc, st.Types())
 }
 
+// Source entities stay sorted on parse and after structural edits.
+func (d *Document) sourceComponent(id uuid.UUID, name string) *world.SceneComponent {
+	if d.original == nil {
+		return nil
+	}
+	index, ok := slices.BinarySearchFunc(d.original.Entities, id, func(e world.SceneEntity, id uuid.UUID) int { return e.ID.Compare(id) })
+	if !ok {
+		return nil
+	}
+	components := d.original.Entities[index].Components
+	for j := range components {
+		if components[j].Name == name && components[j].Known() {
+			return &components[j]
+		}
+	}
+	return nil
+}
+
+func hasSourceField(c *world.SceneComponent, id core.FieldID) bool {
+	return slices.ContainsFunc(c.Fields, func(f world.SceneField) bool { return f.ID == id })
+}
+
+// After a save and reopen the source contains the edited value. Restore
+// the original omission policy only after the command batch succeeded.
+// sparse always writes non-default values, including on redo.
+func (d *Document) restoreOmissions(writes []write) {
+	for _, w := range writes {
+		if !w.Omitted {
+			continue
+		}
+		schema, ok := d.w.App().Schemas().Component(w.Ref.Component)
+		if !ok {
+			continue
+		}
+		if c := d.sourceComponent(w.Ref.Entity, schema.Name); c != nil {
+			c.Fields = slices.DeleteFunc(c.Fields, func(f world.SceneField) bool { return f.ID == w.Ref.Field })
+		}
+	}
+}
+
 // sparse makes a capture of the document's entities read like their scene:
 // it adds back components the runtime store never held, leaves out
 // defaults the scene leaves out, and qualifies references to other scenes.
@@ -111,7 +151,7 @@ func (d *Document) sparse(sc *world.Scene, types *world.Types) {
 			current := &dst.Components[i]
 			current.Fields = slices.DeleteFunc(current.Fields, func(f world.SceneField) bool {
 				v, ok := ct.GetField(defaults[c.Name], f.ID)
-				return ok && f.Value == v && !slices.ContainsFunc(c.Fields, func(orig world.SceneField) bool { return orig.ID == f.ID })
+				return ok && f.Value == v && !hasSourceField(&c, f.ID)
 			})
 		}
 	}

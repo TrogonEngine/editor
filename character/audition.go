@@ -53,7 +53,11 @@ const TickRate = 60
 // the preset, its journal or a source. Frames depend only on the cursor:
 // a replay, seek or pause samples the same weights for the same time.
 type Audition struct {
+	// MuteBody previews the embedded clip without the authored additive
+	// joint track. Speech, gaze and the original key data are unchanged.
+	MuteBody  bool
 	offsets   map[string]JointOffset
+	sources   map[string]string
 	clip      *clipPlayer
 	line      Line
 	frame     time.Duration // one authored animation frame
@@ -74,6 +78,10 @@ func StartAudition(fsys fs.FS, p *Preset, line string) (*Audition, error) {
 	if err != nil {
 		return nil, err
 	}
+	return assembledAudition(asm, p, line)
+}
+
+func assembledAudition(asm *Assembly, p *Preset, line string) (*Audition, error) {
 	p = p.Clone()
 	l, ok := p.Line(line)
 	if !ok {
@@ -88,6 +96,10 @@ func StartAudition(fsys fs.FS, p *Preset, line string) (*Audition, error) {
 		return nil, err
 	}
 	a := &Audition{offsets: asm.Offsets, clip: clip, line: l, frame: time.Second / time.Duration(l.FPS), performer: perf}
+	a.sources = map[string]string{}
+	for _, j := range asm.Joints {
+		a.sources[j] = p.jointRole(j)
+	}
 	a.sample()
 	return a, nil
 }
@@ -139,8 +151,11 @@ func (a *Audition) sample() {
 // gaze's head offset.
 func (a *Audition) Head() characters.Angles {
 	h := a.Face.Head
+	if a.MuteBody {
+		return h
+	}
 	for i, tr := range a.line.Body {
-		if tr.Joint == "head" && i < len(a.Body) {
+		if a.role(tr.Joint) == "head" && i < len(a.Body) {
 			h.Yaw += a.Body[i].Yaw
 			h.Pitch += a.Body[i].Pitch
 		}

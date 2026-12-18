@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -12,33 +13,44 @@ import (
 // Keep decoded parts, the bind-pose framing and raster storage across
 // ticks. A new assembly replaces them, including after undo or a swap.
 type characterMesh struct {
-	assembly       *character.Assembly
-	sources        []*meshSource
-	center, extent vec
-	img            *image.RGBA
-	depth          []float32
-	blend          meshBlend
-	lighting       *meshLighting
-	lastLighting   meshLighting
-	version        int
-	aud            *character.Audition
-	cursor         time.Duration
+	assembly               *character.Assembly
+	sources                []*meshSource
+	center, extent, target vec
+	camera, lastCamera     meshCamera
+	issue                  error
+	panelErr               error
+	img                    *image.RGBA
+	depth                  []float32
+	blend                  meshBlend
+	lighting               *meshLighting
+	lastLighting           meshLighting
+	version                int
+	aud                    *character.Audition
+	cursor                 time.Duration
 }
 
 func (m *characterMesh) paint(root string, asm *character.Assembly, a *character.Audition, weights map[string]float64, p painter, r image.Rectangle) bool {
 	panel := p.px(r)
 	size := panel.Size()
-	if panel.Empty() || size.X > 8192 || size.Y > 8192 || size.X*size.Y > 12000000 {
+	if m.panelErr = panelIssue(size); panel.Empty() || m.panelErr != nil {
 		return false
 	}
 	if m.assembly != asm {
-		*m = characterMesh{assembly: asm, lighting: m.lighting}
+		*m = characterMesh{assembly: asm, lighting: m.lighting, camera: m.camera}
 		src, err := readCharacterMesh(root, asm)
 		if err != nil {
+			m.issue = err
+			return false
+		}
+		if len(src) == 0 {
+			m.issue = fmt.Errorf("no worn mesh parts")
 			return false
 		}
 		m.sources = src
 		if !m.pose(nil, nil, true) {
+			if m.issue == nil {
+				m.issue = fmt.Errorf("%s: empty front bounds", src[0].parts[0].source)
+			}
 			m.sources = nil
 		}
 	}
@@ -50,20 +62,21 @@ func (m *characterMesh) paint(root string, asm *character.Assembly, a *character
 		cursor = a.Cursor()
 	}
 	lighting := m.lighting.settings()
-	if m.img == nil || size != m.img.Rect.Size() || a != m.aud || cursor != m.cursor || lighting != m.lastLighting {
-		if !m.pose(a, weights, false) {
-			return false
-		}
+	if m.img == nil || size != m.img.Rect.Size() || a != m.aud || cursor != m.cursor || lighting != m.lastLighting || m.camera != m.lastCamera {
+		// Keep the decoded mesh after a frame-specific failure. A camera change,
+		// resize or new pose can bring an overdrawn frame back within budget.
+		m.issue = nil
 		if m.img == nil || size != m.img.Rect.Size() {
 			m.img = image.NewRGBA(image.Rectangle{Max: size})
 			m.depth = make([]float32, size.X*size.Y)
 		}
-		if !m.draw() {
-			m.sources = nil
-			return false
+		if m.pose(a, weights, false) && m.draw() {
+			m.version++
 		}
-		m.aud, m.cursor, m.lastLighting = a, cursor, lighting
-		m.version++
+		m.aud, m.cursor, m.lastLighting, m.lastCamera = a, cursor, lighting, m.camera
+	}
+	if m.issue != nil {
+		return false
 	}
 	p.dst.image(panel, m.img, m.version)
 	return true
@@ -120,6 +133,7 @@ func (m *characterMesh) pose(a *character.Audition, weights map[string]float64, 
 				}
 				for k, x := range v {
 					if !(x >= -1e8 && x <= 1e8) {
+						m.issue = fmt.Errorf("%s: vertex coordinate %g outside ±1e8", part.source, x)
 						return false
 					}
 					if fit {
@@ -152,10 +166,12 @@ func (m *characterMesh) draw() bool {
 		}
 	}
 	w, h := float32(size.X), float32(size.Y)
-	scale := .84 * min(w/m.extent[0], h/m.extent[1])
+	m.target = m.pivot()
+	projection := m.projection(w, h)
 	// Bound overdraw as well as the number of triangles. A malformed
 	// stacked mesh must not freeze the editor.
-	work := max(8000000, 32*size.X*size.Y)
+	budget := max(8000000, 32*size.X*size.Y)
+	work := budget
 	lamp := m.lighting.settings().light()
 	// Complete opaque and cutout depth first, regardless of part order.
 	transparent := false
@@ -166,41 +182,46 @@ func (m *characterMesh) draw() bool {
 				continue
 			}
 			for i, v := range part.posed {
-				v = v.Sub(m.center).Mul(scale)
+				v = projection.project(v)
 				part.posed[i] = vec{w/2 + v[0], h/2 - v[1], v[2]}
 			}
 			if part.blend {
 				transparent = true
 				continue
 			}
-			if !m.drawPart(part, lamp, &work) {
+			if !m.drawPart(part, lamp, &work, budget) {
 				return false
 			}
 		}
 	}
 	if transparent {
 		// Cap sampling work even for maps whose texels are all clear.
-		work = min(work, 24000000)
+		budget = min(work, 24000000)
+		work = budget
 		m.blend.reset(len(m.depth))
 		for _, src := range m.sources {
 			for i := range src.parts {
 				part := &src.parts[i]
-				if part.blend && !part.hidden && !m.drawPart(part, lamp, &work) {
+				if part.blend && !part.hidden && !m.drawPart(part, lamp, &work, budget) {
 					return false
 				}
 			}
 		}
-		return m.blend.resolve(m.img.Pix)
+		m.blend.resolve(m.img.Pix)
 	}
 	return true
 }
 
-func (m *characterMesh) drawPart(part *meshPart, lamp meshLight, work *int) bool {
+func (m *characterMesh) drawPart(part *meshPart, lamp meshLight, work *int, budget int) bool {
 	for i := 0; i < len(part.indices); i += 3 {
 		idx := part.indices[i : i+3]
 		a, b, c := part.posed[idx[0]], part.posed[idx[1]], part.posed[idx[2]]
 		cost := m.triangle(a, b, c, part, idx, lamp)
-		if cost < 0 || cost >= *work {
+		if cost < 0 {
+			return false
+		}
+		if cost > *work {
+			m.issue = fmt.Errorf("%s: %w", part.source, meshLimit("raster samples", budget-*work+cost, budget))
 			return false
 		}
 		*work -= cost
@@ -262,8 +283,11 @@ func (m *characterMesh) triangle(a, b, c vec, part *meshPart, idx []uint32, lamp
 				col = shade(rgb, light)
 			}
 			if part.blend {
-				if alpha > 0 && !m.blend.add(i, z, col, alpha) {
-					return -1
+				if alpha > 0 {
+					if err := m.blend.add(i, z, col, alpha); err != nil {
+						m.issue = fmt.Errorf("%s: %w", part.source, err)
+						return -1
+					}
 				}
 				continue
 			}

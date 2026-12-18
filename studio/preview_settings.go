@@ -85,12 +85,15 @@ func (v *viewport) preview(s project.PreviewSettings, resetYaw bool) error {
 			return err
 		}
 		v.grid = append(v.grid, e)
+		v.gridIDs[st.ID(e)] = true
 	}
 	for len(v.grid) > count {
 		i := len(v.grid) - 1
+		id := st.ID(v.grid[i])
 		if err := st.Destroy(v.grid[i]); err != nil {
 			return err
 		}
+		delete(v.gridIDs, id)
 		v.grid = v.grid[:i]
 	}
 	half := float32(gridRadius) * spacing

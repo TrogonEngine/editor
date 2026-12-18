@@ -32,14 +32,16 @@ func (x item) hasAction() bool {
 }
 
 type tree struct {
-	revision uint64
-	items    []item
-	controls []studio.AccessibleControl
-	index    map[dbus.ObjectPath]int
+	revision  uint64
+	items     []item
+	controls  []studio.AccessibleControl
+	index     map[dbus.ObjectPath]int
+	kids      map[dbus.ObjectPath][]ref
+	objectIDs map[dbus.ObjectPath]string
 }
 
 func same(a, b studio.AccessibilitySnapshot) bool {
-	return a.Title == b.Title && a.Status == b.Status && slices.Equal(a.Controls, b.Controls)
+	return a.Title == b.Title && a.Status == b.Status && slices.Equal(a.Controls, b.Controls) && slices.Equal(a.Objects, b.Objects)
 }
 
 func clean(s string) string { return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "�") }
@@ -65,11 +67,17 @@ const (
 func (b *bridge) build(s studio.AccessibilitySnapshot) *tree {
 	app := ref{b.name, root}
 	frame := ref{b.name, window}
-	t := &tree{revision: s.Revision, controls: s.Controls, index: map[dbus.ObjectPath]int{root: 0, window: 1}}
-	t.items = make([]item, 2, 2+len(s.Controls))
+	t := &tree{revision: s.Revision, controls: slices.Clone(s.Controls), index: map[dbus.ObjectPath]int{root: 0, window: 1}}
+	t.items = make([]item, 2, 2+len(s.Controls)+len(s.Objects))
 	t.items[0] = item{app, app, b.desktop, -1, 1, []string{accessible, application}, "Trogon Studio", 75, "", []uint32{enabled | sensitive | showing | visible, 0}}
 	t.items[1] = item{frame, app, app, 0, int32(len(s.Controls)), []string{accessible}, clean("Trogon Studio " + s.Title), 23, clean(s.Status), []uint32{enabled | sensitive | showing | visible, 0}}
-	for i, c := range s.Controls {
+	for i, c := range t.controls {
+		// Protect the cache, event payloads and valuetext attributes even
+		// when a snapshot producer supplied an editable value.
+		if c.Role == "textbox" || c.Role == "searchbox" {
+			c.Value = ""
+			t.controls[i].Value = ""
+		}
 		// Hash arbitrary user IDs into fixed-size, valid, stable object paths.
 		path := base + dbus.ObjectPath(fmt.Sprintf("/ctrl_%x", sha256.Sum256([]byte(c.ID))))
 		role := roles[c.Role]
@@ -97,7 +105,9 @@ func (b *bridge) build(s studio.AccessibilitySnapshot) *tree {
 				state |= selected
 			}
 		}
-		description := clean(strings.TrimSpace(c.Value + " " + c.Shortcut))
+		// Orca already announces keyshortcuts. Repeating the shortcut in
+		// the description makes it speak each binding twice.
+		description := clean(strings.TrimSpace(c.Value))
 		t.index[path] = len(t.items)
 		interfaces := []string{accessible}
 		if b.activate != nil && !c.ReadOnly {
@@ -105,22 +115,40 @@ func (b *bridge) build(s studio.AccessibilitySnapshot) *tree {
 		}
 		t.items = append(t.items, item{ref{b.name, path}, app, frame, int32(i), 0, interfaces, clean(c.Name), role, description, []uint32{state, 0}})
 	}
+	t.objectIDs = make(map[dbus.ObjectPath]string, len(s.Objects))
+	parents := map[string]int{"": 1}
+	for _, o := range s.Objects {
+		parent, ok := parents[o.ParentID]
+		if _, dup := parents[o.ID]; !ok || dup {
+			continue
+		}
+		path := base + dbus.ObjectPath(fmt.Sprintf("/obj_%x", sha256.Sum256([]byte(o.ID))))
+		state := uint32(showing | visible | enabled | sensitive | focusable | selectable)
+		if o.Selected {
+			state |= selected
+		}
+		if o.Focused {
+			state |= focused
+			t.items[1].State[0] |= active
+		}
+		index := t.items[parent].Count
+		t.items[parent].Count++
+		t.index[path] = len(t.items)
+		parents[o.ID] = len(t.items)
+		t.objectIDs[path] = clean(o.ID)
+		desc := clean(strings.TrimSpace(o.Kind + " " + o.Position))
+		t.items = append(t.items, item{ref{b.name, path}, app, t.items[parent].Ref, index, 0, []string{accessible}, clean(o.Name), 32, desc, []uint32{state, 0}})
+	}
+	t.kids = make(map[dbus.ObjectPath][]ref)
+	for _, x := range t.items[1:] {
+		t.kids[x.Parent.Path] = append(t.kids[x.Parent.Path], x.Ref)
+	}
 	return t
 }
 
-func (t *tree) children(path dbus.ObjectPath) []ref {
-	switch path {
-	case root:
-		return []ref{t.items[1].Ref}
-	case window:
-		r := make([]ref, len(t.controls))
-		for i := range r {
-			r[i] = t.items[i+2].Ref
-		}
-		return r
-	}
-	return nil
-}
+func (t *tree) children(path dbus.ObjectPath) []ref { return t.kids[path] }
+
+func moved(a, b item) bool { return a.Parent != b.Parent || a.Index != b.Index }
 
 func (b *bridge) event(path dbus.ObjectPath, kind, detail string, n int32, v any) {
 	_ = b.conn.Emit(path, prefix+"Event."+kind, detail, n, int32(0), dbus.MakeVariant(v), map[string]dbus.Variant{})
@@ -135,18 +163,18 @@ func (b *bridge) publish(t *tree) {
 		if x.State[0]&focused != 0 && (!exists || t.items[j].State[0]&focused == 0) {
 			b.event(x.Ref.Path, "Object.StateChanged", "focused", 0, int32(0))
 		}
-		if !exists || i != j {
-			b.event(window, "Object.ChildrenChanged", "remove", x.Index, x.Ref)
+		if !exists || moved(x, t.items[j]) {
+			b.event(x.Parent.Path, "Object.ChildrenChanged", "remove", x.Index, x.Ref)
 			_ = b.conn.Emit(cachePath, cache+".RemoveAccessible", x.Ref)
 		}
 	}
-	for i, x := range t.items {
+	for _, x := range t.items {
 		path := x.Ref.Path
 		j, exists := old.index[path]
 		before := old.items[j]
-		if !exists || i != j {
+		if !exists || moved(x, before) {
 			_ = b.conn.Emit(cachePath, cache+".AddAccessible", x)
-			b.event(window, "Object.ChildrenChanged", "add", x.Index, x.Ref)
+			b.event(x.Parent.Path, "Object.ChildrenChanged", "add", x.Index, x.Ref)
 		} else {
 			if x.Name != before.Name {
 				b.event(path, "Object.PropertyChange", "accessible-name", 0, x.Name)

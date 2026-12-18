@@ -1,0 +1,433 @@
+package studio
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"math"
+	"os"
+	"slices"
+	"uuid"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/assets"
+	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/browser"
+	"github.com/trogonengine/editor/inspector"
+	"github.com/trogonengine/editor/material"
+	"github.com/trogonengine/editor/project"
+)
+
+type componentField int
+
+const (
+	positionX componentField = iota
+	positionY
+	positionZ
+	swatch
+	redChannel
+	greenChannel
+	blueChannel
+	alphaChannel
+	meshSlot
+	materialSlot
+)
+
+var fieldNames = [...]string{"Position X", "Position Y", "Position Z", "Colour", "Red", "Green", "Blue", "Alpha", "Mesh", "Material"}
+
+// Keep a snapshot for the entire press, including any background bake. Only
+// the preview nodes change before commit. Store pointers cannot survive edits.
+type fieldGesture struct {
+	scene                         *project.Scene
+	revision                      uint64
+	ids                           []uuid.UUID
+	size, out, start              image.Point
+	field                         componentField
+	transform                     *transformEdit
+	colors                        map[uuid.UUID]mgl32.Vec4
+	item                          browser.Item
+	text                          string
+	moved, typing, hover, loading bool
+	err                           error
+}
+
+func (e *studio) componentGesture() *fieldGesture {
+	if e.drag == nil {
+		return nil
+	}
+	return e.drag.field
+}
+
+func (e *studio) canShowFields() bool {
+	return e.editable3D() && e.layout == nil && e.assetPanel == nil && e.compare.run == nil &&
+		!e.panelOpen && e.game.host == nil && e.scene != nil && !e.scene.Document.IsInstance(e.current().id)
+}
+
+func (e *studio) fieldCurrent(g *fieldGesture) bool {
+	if e.win != nil {
+		w, h := e.win.FramebufferSize()
+		if w <= 0 || h <= 0 || image.Pt(w, h) != g.out || e.displaySize(w, h, e.win.ScaleFactor()) != g.size {
+			return false
+		}
+	}
+	return e.componentGesture() == g && e.componentFields && e.canShowFields() && !e.access.inactive &&
+		e.scene == g.scene && g.revision == e.scene.Document.Revision() && slices.Equal(g.ids, e.selection())
+}
+
+func (e *studio) beginField(f componentField, pt image.Point, item browser.Item, keyboard bool) {
+	if !e.componentFields || !e.canShowFields() || e.drag != nil {
+		return
+	}
+	e.painted = image.Point{}
+	g := &fieldGesture{scene: e.scene, ids: e.selection(), revision: e.scene.Document.Revision(), field: f,
+		start: pt, size: e.size, out: e.lastOutput, item: item}
+	st := e.store()
+	for _, id := range g.ids {
+		obj, ok := st.Lookup(id)
+		if !ok || e.scene.Document.IsInstance(id) {
+			e.fail(fmt.Errorf("Select authored objects outside prefab instances"))
+			return
+		}
+		if info, ok := st.Get(obj, world.EditorInfoComponentID).(*world.EditorInfo); ok && info.Locked {
+			e.fail(fmt.Errorf("Selection contains a locked object"))
+			return
+		}
+		if f >= swatch {
+			m, ok := st.Get(obj, gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
+			if !ok {
+				e.fail(fmt.Errorf("Select objects with mesh instances"))
+				return
+			}
+			if f >= meshSlot {
+				continue
+			}
+			if g.colors == nil {
+				g.colors = make(map[uuid.UUID]mgl32.Vec4)
+			}
+			g.colors[id] = m.Color
+		}
+	}
+	if f < swatch {
+		t, err := e.transformSelection()
+		if err != nil {
+			e.fail(err)
+			return
+		}
+		g.transform = t
+	}
+	e.leaveControls()
+	e.drag = &drag{id: e.current().id, field: g}
+	if f >= meshSlot {
+		e.status = "Drop " + item.Path + " on " + fieldNames[f]
+		if keyboard {
+			g.hover = true
+			e.releaseField(g)
+		}
+	} else if keyboard {
+		g.typing = true
+		e.status = "Type a value    /    Enter applies    /    Esc cancels"
+	}
+}
+
+func (e *studio) moveField(g *fieldGesture, pt, size image.Point) {
+	if !e.fieldCurrent(g) || g.size != size {
+		e.cancelDrag()
+		return
+	}
+	if g.loading || g.typing {
+		return
+	}
+	if g.field >= meshSlot {
+		g.hover = false
+		g.err = nil
+		for _, b := range e.buttons {
+			if !pt.In(b.bounds) {
+				continue
+			}
+			if b.field == slotID(g.field) {
+				g.hover = true
+			} else if b.field == slotID(meshSlot) || b.field == slotID(materialSlot) {
+				g.err = fmt.Errorf("%s needs a %s field", g.item.Path, fieldNames[g.field])
+			}
+		}
+		e.painted = image.Point{}
+		return
+	}
+	dx := pt.X - g.start.X
+	if !g.moved && dx > -3 && dx < 3 {
+		return
+	}
+	g.moved = true
+	g.err = e.previewField(g, float32(dx)/100)
+}
+
+// Numeric and swatch drags are relative to each original value. Typed
+// values are absolute. Hex edits leave HDR strength and alpha alone.
+func (e *studio) previewField(g *fieldGesture, delta float32) (err error) {
+	// An incomplete expression must not leave the previous valid preview on screen.
+	if g.typing {
+		defer func() {
+			if err != nil {
+				e.refresh(e.current().id)
+				e.redraw()
+			}
+		}()
+	}
+	e.painted = image.Point{}
+	var number float32
+	var rgb [3]float32
+	if g.typing {
+		if g.field == swatch {
+			var ok bool
+			rgb, ok = material.ParseHex(g.text)
+			if !ok {
+				return fmt.Errorf("Enter six hex digits, for example #F0A050")
+			}
+		} else {
+			lo := float32(0)
+			if g.field < swatch {
+				lo = -math.MaxFloat32
+			}
+			number, err = inspector.Number(g.text, lo, math.MaxFloat32, "")
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if t := g.transform; t != nil {
+		for i := range t.roots {
+			r := &t.roots[i]
+			r.to = r.from
+			if g.typing {
+				r.to.Position[g.field] = number
+			} else {
+				r.to.Position[g.field] += delta
+			}
+		}
+		t.show(e.nodes)
+	} else {
+		for i := range e.nodes {
+			n := &e.nodes[i]
+			c, ok := g.colors[n.id]
+			if !ok {
+				continue
+			}
+			if g.field == swatch {
+				strength := max(1, c[0], c[1], c[2])
+				for j := range 3 {
+					if !g.typing {
+						c[j] = max(0, c[j]+delta)
+					} else if material.SRGB(c[j]/strength) != material.SRGB(rgb[j]) {
+						c[j] = rgb[j] * strength
+					}
+				}
+			} else {
+				j := g.field - redChannel
+				if g.typing {
+					c[j] = number
+				} else {
+					c[j] = max(0, c[j]+delta)
+				}
+			}
+			n.mesh.Color = c
+		}
+	}
+	e.redraw()
+	return nil
+}
+
+func (e *studio) fieldText(r rune) bool {
+	g := e.componentGesture()
+	if g == nil {
+		return false
+	}
+	if g.typing && e.fieldCurrent(g) && r >= ' ' && r < 127 {
+		if len(g.text) >= inspector.MaxInput {
+			g.err = fmt.Errorf("Input exceeds %d characters", inspector.MaxInput)
+			e.fail(g.err)
+			e.painted = image.Point{}
+			return true
+		}
+		g.text += string(r)
+		g.err = e.previewField(g, 0)
+	}
+	return true
+}
+
+func (e *studio) fieldKey(key platform.Key, ctrl bool) bool {
+	g := e.componentGesture()
+	if g == nil {
+		return false
+	}
+	if key == platform.KeyEscape || !e.fieldCurrent(g) {
+		e.cancelDrag()
+		e.status = "Field edit cancelled"
+		return true
+	}
+	if !g.typing || ctrl {
+		return true
+	}
+	switch key {
+	case platform.KeyBackspace:
+		if g.text != "" {
+			g.text = g.text[:len(g.text)-1]
+			g.err = e.previewField(g, 0)
+		}
+	case platform.KeyEnter, platform.KeyNumpadEnter:
+		if g.text == "" {
+			e.cancelDrag()
+		} else if g.err != nil {
+			e.fail(g.err)
+			e.painted = image.Point{}
+		} else {
+			e.commitField(g, uuid.UUID{})
+		}
+	}
+	return true
+}
+
+func (e *studio) releaseField(g *fieldGesture) {
+	if !e.fieldCurrent(g) {
+		e.cancelDrag()
+		return
+	}
+	if g.loading || g.typing {
+		return
+	}
+	if g.err != nil {
+		e.cancelDrag()
+		e.fail(g.err)
+		return
+	}
+	if g.field >= meshSlot {
+		if !g.hover {
+			e.cancelDrag()
+			e.status = "Assignment cancelled"
+			return
+		}
+		e.bakeField(g)
+		return
+	}
+	if !g.moved {
+		g.typing = true
+		e.painted = image.Point{}
+		e.status = "Type a value    /    Enter applies    /    Esc cancels"
+		return
+	}
+	e.commitField(g, uuid.UUID{})
+}
+
+func (e *studio) commitField(g *fieldGesture, ref uuid.UUID) {
+	if !e.fieldCurrent(g) {
+		return
+	}
+	label := "Set " + fieldNames[g.field]
+	var err error
+	if g.transform != nil {
+		err = g.transform.commit(e, label)
+	} else {
+		var cmds []core.Command
+		for _, id := range g.ids {
+			n, ok := e.find(id)
+			if !ok {
+				e.cancelDrag()
+				return
+			}
+			var field core.FieldID
+			var value core.Value
+			switch g.field {
+			case meshSlot:
+				if n.mesh.Mesh == ref {
+					continue
+				}
+				field, value = 1, core.UUIDValue(ref)
+			case materialSlot:
+				if n.mesh.Material == ref {
+					continue
+				}
+				field, value = 2, core.UUIDValue(ref)
+			default:
+				if n.mesh.Color == g.colors[id] {
+					continue
+				}
+				field, value = 3, core.Vec4Value(n.mesh.Color)
+			}
+			cmds = append(cmds, core.SetField(id, gfx.MeshInstanceComponentID, field, value))
+		}
+		if len(cmds) > 0 {
+			err = g.scene.Document.Edit(label, cmds...)
+		}
+	}
+	e.drag = nil
+	e.status = label
+	if err != nil {
+		e.fail(err)
+	}
+	e.refresh(e.current().id)
+	e.remember()
+	e.redraw()
+}
+
+func (e *studio) bakeField(g *fieldGesture) {
+	lib := e.library
+	g.loading = true
+	e.status = "Checking " + g.item.Path + "    /    Esc cancels"
+	e.painted = image.Point{}
+	post := e.view.w.App().Post
+	err := lib.group.Go("inspector reference", func(ctx context.Context) error {
+		ref, err := lib.fieldReference(ctx, g.item, g.field)
+		return post(func() {
+			if e.componentGesture() != g {
+				return
+			}
+			if !e.fieldCurrent(g) || !slices.Contains(lib.items, g.item) {
+				e.cancelDrag()
+				e.status = "Selection or source changed"
+				return
+			}
+			if err != nil {
+				e.cancelDrag()
+				e.fail(err)
+				return
+			}
+			e.commitField(g, ref)
+		})
+	})
+	if err != nil {
+		e.cancelDrag()
+		e.fail(err)
+	}
+}
+
+func (l *library) fieldReference(ctx context.Context, item browser.Item, field componentField) (uuid.UUID, error) {
+	l.importMu.Lock()
+	defer l.importMu.Unlock()
+	root, err := os.OpenRoot(l.baker.WatchRoot())
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	defer root.Close()
+	items, err := browser.ListContext(ctx, root)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	if !slices.Contains(items, item) {
+		return uuid.UUID{}, fmt.Errorf("Source changed: %s", item.Path)
+	}
+	r, err := l.baker.Bake(ctx, item.Path)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	if r.GUID == item.ID {
+		for _, o := range r.Outputs {
+			if field == meshSlot && item.Importer == "gltf" && o.Kind == assets.KindMesh && o.Name == "mesh/0" ||
+				field == materialSlot && item.Importer == "material" && o.Kind == assets.KindMaterial && o.GUID == item.ID {
+				return o.GUID.UUID(), nil
+			}
+		}
+	}
+	return uuid.UUID{}, fmt.Errorf("%s has no matching %s", item.Path, fieldNames[field])
+}

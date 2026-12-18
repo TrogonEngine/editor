@@ -1,6 +1,6 @@
 # Edit a motion clip in Studio
 
-Use [Body keys](characters.md#edit-body-keys) to adjust the translation or scale of a joint in an imported clip. Edits live in the character preset. The source glTF or GLB stays unchanged.
+Use [Body keys](characters.md#edit-body-keys) to adjust the translation, rotation or scale of a joint in an imported clip. Edits live in the character preset. The source glTF or GLB stays unchanged.
 
 ## Adjust the sample hop
 
@@ -24,4 +24,13 @@ Click a key or use **Page Up** and **Page Down** to visit the original times, in
 
 Translation is an offset in the parent coordinate system, measured in metres. Scale multiplies the joint's bind scale per axis. **Linear** channels interpolate the values between keys. **Step** channels hold the previous value until the next key. Editing preserves that interpolation mode.
 
-Only translation and scale channels already present in the clip appear in **Imported motion**. To adjust rotation, select the joint above this section. Those rotation keys are applied over the imported motion and leave its quaternion data intact.
+## Edit a rotation and compare layers
+
+1. Apply **Little hop** on the greet line, open **K** and select **Head**. Press **R** for the embedded head rotation. Use **Page Down** to visit the first key after zero.
+2. Click **Yaw +** to turn one degree. The edit preserves the original fractional tick. A step between keys inserts a key at the sampled rotation.
+3. Press **B** to hide the additive body tracks, then press it again to compare. Both modes keep the base pose, imported clip, facial motion and gaze. **F5** uses the same choice while this timeline is open. The switch leaves all keys, the playhead and the journal unchanged.
+4. Select **Hips** and press **R**. Little hop has no hips rotation, so this adds a channel at the rest pose. **Ctrl+Z** removes the new channel in one step.
+
+On any joint in a line with a motion clip, **T**, **R** and **S** select translation, rotation and scale. If a channel is missing, the button reads **Add** and creates a linear track with one key at tick zero. The starting values are zero translation, identity rotation and unit scale. **I** cycles the embedded channels. To edit the additive layer, select the joint above **Imported motion**.
+
+The inspector uses degrees in local yaw, pitch and roll order. Pitch ranges from −90° to 90°. At either pole, yaw includes the equivalent roll. The preset stores unit XYZW quaternions. Neighboring orientations use consistent signs and linear rotation tracks take the short arc. A turn from 179° to −179° passes through 180°. A zero quaternion is invalid.

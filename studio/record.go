@@ -88,7 +88,7 @@ func (e *studio) stopRecording(keep bool) {
 	if err == nil && keep && len(rec.holds) > 0 {
 		err = map2d.SetRoute(e.scene.Document, rec.holds)
 		e.holdIndex = 0
-		e.status = fmt.Sprintf("Recorded %d ticks    /    %d holds", rec.holds.Len(), len(rec.holds))
+		e.status = fmt.Sprintf("Recorded %d ticks    /    %d holds    /    %s", rec.holds.Len(), len(rec.holds), e.route.Result().Profile)
 	}
 	if err != nil {
 		e.fail(err)

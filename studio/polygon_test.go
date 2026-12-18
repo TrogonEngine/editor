@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-gl/mathgl/mgl32"
+	"github.com/trogonengine/core/contracts/physics"
 	"github.com/trogonengine/core/contracts/platform"
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/map2d"
@@ -217,4 +218,112 @@ func TestPolygonLimits(t *testing.T) {
 	if a.s.current().shape.Count != 3 || a.s.scene.Document.Dirty() {
 		t.Fatal("undo insertions")
 	}
+}
+
+func TestPolygonDrag(t *testing.T) {
+	a := openPlatform(t, platformMap(t))
+	a.pick(7, 1)
+	a.nudge("polygon/enabled", 0, 1)
+	s := a.s
+	settings := s.options()
+	settings.GridSnap = false
+	s.scoped = &settings
+	st := s.store()
+	id := s.current().id
+	obj, _ := st.Lookup(id)
+	tr := st.Get(obj, world.TransformComponentID).(*world.Transform)
+	tr.Scale = mgl32.Vec3{-1.7, .8, 1}
+	tr.Rotation = mgl32.QuatRotate(.58, mgl32.Vec3{0, 0, 1})
+	col := st.Get(obj, physics.ColliderComponentID).(*physics.Collider)
+	col.Center = mgl32.Vec3{.4, -.2, 0}
+	st.Touch()
+	s.refresh(id)
+	s.view.focus, s.view.distance = tr.Position, 5
+	s.paint(a.size)
+	doc := s.scene.Document
+	before := selectedPolygon(t, a)
+	handle := func(i int) image.Point {
+		n := s.current()
+		return projectTile(s.camera2D(s.viewRect(a.size)), sprite(n).Rect, n.shape).handle(i)
+	}
+	grab := func(i int) {
+		t.Helper()
+		s.hit(handle(i), a.size, false)
+		if s.drag == nil || s.drag.vertex == nil || s.vertex.index != i {
+			t.Fatal("missed handle", i, handle(i), s.status)
+		}
+	}
+	check := func(i int, at image.Point) {
+		t.Helper()
+		d := handle(i).Sub(at)
+		if d.X*d.X+d.Y*d.Y > 1 {
+			t.Fatal("vertex missed pointer", d, s.status)
+		}
+	}
+	start := handle(1)
+	to := start.Add(image.Pt(-18, 9))
+	rev := doc.Revision()
+	grab(1)
+	s.dragTo(to, a.size)
+	check(1, to)
+	s.paint(a.size)
+	if doc.Revision() != rev || selectedPolygon(t, a) != before {
+		t.Fatal("preview changed document")
+	}
+	a.key(platform.KeyEscape, false, 1)
+	s.release()
+	if doc.Revision() != rev || handle(1) != start || s.drag != nil {
+		t.Fatal("escape changed polygon")
+	}
+	grab(1)
+	s.dragTo(to, a.size)
+	s.dragTo(start, a.size)
+	s.release()
+	if doc.Revision() != rev {
+		t.Fatal("return to starting point committed")
+	}
+	grab(1)
+	s.dragTo(to, a.size)
+	to = to.Add(image.Pt(4, -3))
+	s.dragTo(to, a.size)
+	s.release()
+	check(1, to)
+	if got := selectedPolygon(t, a); got.P1 == before.P1 || got.P0 != before.P0 || got.P2 != before.P2 {
+		t.Fatal("wrong point changed", got)
+	}
+	a.key(platform.KeyZ, true, 1)
+	if selectedPolygon(t, a) != before || handle(1) != start {
+		t.Fatal("one undo did not restore shape")
+	}
+
+	// A four-sided tile can have a concave corner even with positive area.
+	p := before
+	if err := p.SetVertices([]mgl32.Vec2{{-.5, -.75}, {.5, -.75}, {.5, .75}, {-.5, .75}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := map2d.SetPolygon(doc, id, p); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(id)
+	rev = doc.Revision()
+	grab(0)
+	bad := handle(0).Add(handle(2).Mul(2)).Div(3)
+	s.dragTo(bad, a.size)
+	if s.drag.vertex.err == nil {
+		t.Fatal("concave preview accepted")
+	}
+	s.paint(a.size)
+	s.release()
+	if selectedPolygon(t, a) != p || doc.Revision() != rev {
+		t.Fatal("concave drag committed")
+	}
+
+	settings.GridSnap, settings.SnapCM = true, 25
+	grab(1)
+	pt := handle(1).Add(image.Pt(-16, 6))
+	s.dragTo(pt, a.size)
+	pos := s.plane(s.viewRect(a.size), pt)
+	want := a.at(s.snap(pos[0]), s.snap(pos[1]))
+	s.release()
+	check(1, want)
 }

@@ -212,8 +212,12 @@ func readMotionKeys(d *gltf.Document, node *gltf.Node, property gltf.TRSProperty
 		inv := bind.Normalize().Conjugate()
 		for i, v := range rotations {
 			q := inv.Mul(quaternion(v))
-			keys[i].Value = [4]float32{q.X(), q.Y(), q.Z(), q.W}
+			if !(math.Abs(float64(q.Len())-1) <= .001) {
+				return nil, fmt.Errorf("invalid rotation key %d", i)
+			}
+			keys[i].Value = xyzw(q.Scale(1 / q.Len()))
 		}
+		alignRotations(keys)
 	case gltf.TRSTranslation, gltf.TRSScale:
 		raw, err := read(s.Output, gltf.AccessorVec3)
 		if err != nil {
@@ -263,6 +267,12 @@ func (e *Editor) loadChoice(choice *ClipChoice) (*BodyClip, error) {
 		}
 	}
 
+	if clip != nil {
+		for i := range clip.Channels {
+			ch := &clip.Channels[i]
+			ch.Joint = e.preset.ProjectJoint(ch.Joint)
+		}
+	}
 	return clip, nil
 }
 
@@ -277,6 +287,7 @@ func (e *Editor) PreviewClip(line string, choice ClipChoice) (*Audition, error) 
 	for i := range p.Lines {
 		if p.Lines[i].ID == line {
 			p.Lines[i].Clip = clip
+			p.Machine = nil // a line preview never resumes the graph
 			return StartAudition(e.fsys, &p, line)
 		}
 	}

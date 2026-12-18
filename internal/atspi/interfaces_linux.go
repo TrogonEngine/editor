@@ -81,7 +81,9 @@ func (p props) GetAll(msg dbus.Message, iface string) (map[string]dbus.Variant, 
 		return nil, &e
 	}
 	id := string(x.Ref.Path)
-	if x.Parent.Path == window {
+	if object, ok := t.objectIDs[x.Ref.Path]; ok {
+		id = object
+	} else if x.Parent.Path == window {
 		id = clean(t.controls[x.Index].ID)
 	}
 	return map[string]dbus.Variant{
@@ -166,6 +168,9 @@ func (o objects) GetRelationSet(msg dbus.Message) ([]relation, *dbus.Error) {
 func (o objects) GetAttributes(msg dbus.Message) (map[string]string, *dbus.Error) {
 	t := o.b.current.Load()
 	x, err := t.lookup(msg)
+	if id, ok := t.objectIDs[x.Ref.Path]; ok {
+		return map[string]string{"id": id}, nil
+	}
 	if err != nil || x.Parent.Path != window {
 		return nil, err
 	}

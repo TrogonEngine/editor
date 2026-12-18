@@ -13,11 +13,15 @@ import (
 // one edit, so one undo returns the marker to exactly where it was
 // picked, never to a position in between.
 type drag struct {
-	id     uuid.UUID
-	from   vec // local position when picked
-	pose   vec // world position when picked
-	anchor vec // where the pointer met the marker's plane
-	to     vec // snapped local position
+	field     *fieldGesture
+	dock      *dockDrag
+	transform *transformDrag
+	vertex    *vertexDrag // non-nil when a polygon handle owns this gesture
+	id        uuid.UUID
+	from      vec // local position when picked
+	pose      vec // world position when picked
+	anchor    vec // where the pointer met the marker's plane
+	to        vec // snapped local position
 }
 
 func (e *studio) snap(v float32) float32 {
@@ -30,10 +34,15 @@ func (e *studio) snap(v float32) float32 {
 
 // grab starts a drag of the selected marker from pt in the viewport.
 func (e *studio) grab(pt, size image.Point) {
-	if len(e.nodes) == 0 || !e.tools().DragToMove {
+	if len(e.nodes) == 0 || !e.tools().DragToMove || e.conflict != nil || e.current().land != nil {
 		return
 	}
 	n := e.current()
+	if e.editable3D() {
+		g := gizmoFrame{pivot: n.pose.Position, axes: [3]vec{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, viewport: e.viewRect(size)}
+		e.beginTransform(g, transformHandle{planeHandle, 1}, pt)
+		return
+	}
 	anchor, ok := e.view.ground(e.viewRect(size), pt, n.pose.Position[1])
 	if e.flat {
 		anchor, ok = e.plane(e.viewRect(size), pt), true
@@ -47,6 +56,22 @@ func (e *studio) grab(pt, size image.Point) {
 func (e *studio) dragTo(pt, size image.Point) {
 	d := e.drag
 	if d == nil {
+		return
+	}
+	if d.field != nil {
+		e.moveField(d.field, pt, size)
+		return
+	}
+	if d.dock != nil {
+		e.moveDock(pt, size)
+		return
+	}
+	if d.transform != nil {
+		e.dragTransform(d.transform, pt, size)
+		return
+	}
+	if d.vertex != nil {
+		e.dragVertex(d, pt, size)
 		return
 	}
 	at, ok := e.view.ground(e.viewRect(size), pt, d.pose[1])
@@ -89,6 +114,10 @@ func (e *studio) dragTo(pt, size image.Point) {
 // release ends the drag with one edit, or none if the marker is back where
 // it started.
 func (e *studio) release() {
+	if q := e.pendingPick; q != nil {
+		q.released = true
+		return
+	}
 	if e.char.pose != nil {
 		e.char.pose.scrubbing = false
 	}
@@ -96,9 +125,25 @@ func (e *studio) release() {
 	if d == nil {
 		return
 	}
+	if d.field != nil {
+		e.releaseField(d.field)
+		return
+	}
+	if d.dock != nil {
+		e.stopDock(true)
+		return
+	}
 	e.drag = nil
 	var err error
-	if d.to != d.from {
+	if x := d.transform; x != nil {
+		err = x.err
+		if err == nil {
+			err = x.edit.commit(e, x.handle.String())
+			e.status = x.handle.String()
+		}
+	} else if d.vertex != nil {
+		err = e.releaseVertex(d)
+	} else if d.to != d.from {
 		err = e.place(d.id, d.to)
 		e.status = fmt.Sprintf("Moved marker    /    X %.2f   Z %.2f", d.to[0], d.to[2])
 		if e.flat {

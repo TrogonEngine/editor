@@ -6,6 +6,7 @@ import (
 	"image"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/trogonengine/core/contracts/platform"
 	theme "github.com/trogonengine/ui/style/studio"
@@ -14,13 +15,14 @@ import (
 // AccessibilitySnapshot describes the visible Studio window and its
 // controls in keyboard order, followed by embedded Screen widgets in tree
 // order. Coordinates use logical points. The recipient
-// owns Controls and may retain the snapshot after the callback returns.
+// owns Controls and Objects and may retain the snapshot after the callback returns.
 type AccessibilitySnapshot struct {
 	// Revision identifies this paint for an optional activation request.
 	Revision      uint64
 	Title, Status string
 	Size          image.Point
 	Controls      []AccessibleControl
+	Objects       []AccessibleObject // parent before children, in navigation order
 }
 
 // AccessibleControl describes a visible control. ID remains stable
@@ -33,12 +35,23 @@ type AccessibleControl struct {
 	ReadOnly bool
 }
 
+// Two Studio windows can expose the same control ID. A cached request
+// from another project must never match the first paint of this window.
+var accessRevision atomic.Uint64
+
+type modalReturn struct {
+	parent, child, id string
+}
+
 type accessibility struct {
+	returns  []modalReturn
 	publish  func(AccessibilitySnapshot)
 	actions  *AccessibilityActions
 	revision uint64
 	inactive bool
 	focus    string
+	browsing bool
+	canvas   canvasIdentity
 	shift    bool
 	order    []int
 }
@@ -112,7 +125,8 @@ func (e *studio) moveFocus(from, dir int) {
 }
 
 func (e *studio) leaveControls() {
-	if e.access.focus != "" {
+	if e.access.focus != "" || e.access.browsing {
+		e.access.browsing = false
 		e.access.focus = ""
 		e.painted = image.Point{}
 	}
@@ -122,7 +136,7 @@ func (e *studio) leaveControls() {
 // next entity, and the arrows keep their scene and text editing meanings.
 func (e *studio) controlKey(key platform.Key, ctrl, shift bool) bool {
 	enter := key == platform.KeyEnter || key == platform.KeyNumpadEnter
-	if e.access.focus == "" && !(ctrl && enter) {
+	if !e.access.browsing && e.access.focus == "" && !(ctrl && enter) {
 		return false
 	}
 	if e.drag != nil || e.recording != nil || e.conflict != nil || e.char.draft != nil ||
@@ -130,6 +144,23 @@ func (e *studio) controlKey(key platform.Key, ctrl, shift bool) bool {
 		e.design.on && !e.panelOpen && (e.design.button || e.design.live != nil || e.design.shown().App.Window().TextInputFocused()) {
 		e.leaveControls()
 		return false
+	}
+	if ctrl && shift && enter && e.canBrowse() {
+		was := e.access.browsing
+		e.leaveControls()
+		if !was {
+			e.access.browsing = true
+			e.browseKey(platform.KeyEnter, false)
+		}
+		return true
+	}
+	if e.access.browsing {
+		if ctrl || key == keyPlay || !e.canBrowse() {
+			e.leaveControls()
+		} else {
+			e.browseKey(key, shift)
+			return true
+		}
 	}
 	if ctrl && enter {
 		if e.access.focus != "" {
@@ -173,8 +204,43 @@ func (e *studio) controlKey(key platform.Key, ctrl, shift bool) bool {
 	return true
 }
 
+func (e *studio) accessScope() string {
+	switch {
+	case e.char.draft != nil:
+		return "dialogue"
+	case e.panelOpen:
+		return "settings"
+	case e.char.machine != nil:
+		return "machine"
+	case e.char.reimport != nil:
+		return "reimport"
+	case e.compare.run != nil:
+		return "comparison"
+	case e.assetPanel != nil:
+		return "assets"
+	}
+	return ""
+}
+
 func (e *studio) paintAccess(p painter) {
 	a := &e.access
+	if a.browsing && !e.canBrowse() {
+		a.browsing = false
+	}
+	// Only keyboard and assistive activations record an invoker. On
+	// return, resolve its ID against the new visible controls below.
+	for len(a.returns) > 0 {
+		last := a.returns[len(a.returns)-1]
+		scope := e.accessScope()
+		if scope == last.child {
+			break
+		}
+		a.returns = a.returns[:len(a.returns)-1]
+		if scope == last.parent && !a.inactive {
+			a.focus = last.id
+			break
+		}
+	}
 	if a.focus == "" && a.publish == nil {
 		return
 	}
@@ -197,19 +263,18 @@ func (e *studio) paintAccess(p painter) {
 // Also used after a partial repaint of the embedded Screen window.
 func (e *studio) publishAccess(size image.Point) {
 	a := &e.access
-	a.revision++
+	a.revision = accessRevision.Add(1)
 	s := AccessibilitySnapshot{Revision: a.revision, Size: size, Status: e.status}
 	var designer bool
 	switch {
+	case e.assetPanel != nil:
+		s.Title, s.Status = "Asset links", e.assetPanel.note
 	case e.panelOpen && e.draft != nil:
 		s.Title, s.Status = "Project settings", e.draft.message
 	case e.panelOpen:
 		s.Title, s.Status = "Studio settings", e.prefsMessage
 	case e.char.draft != nil:
-		s.Title, s.Status = "Edit dialogue", e.char.draft.problem
-		if e.char.draft.index < 0 {
-			s.Title = "New dialogue"
-		}
+		s.Title, s.Status = e.char.draft.title(), e.char.draft.problem
 	case e.conflict != nil:
 		s.Title = "Resolve scene conflict"
 	case e.recording != nil:
@@ -220,8 +285,15 @@ func (e *studio) publishAccess(size image.Point) {
 		if e.design.live != nil {
 			s.Title = "Screen preview"
 		}
+	case e.char.machine != nil:
+		s.Title, s.Status = "Animation graph", e.char.machine.status()
+	case e.char.reimport != nil:
+		s.Title, s.Status = "Review reimport", e.char.reimport.note
 	case e.char.on && e.play == nil && e.char.rig != nil:
 		s.Title = "Edit rig / " + e.char.slotID() + " / " + e.char.rig.joint
+		if e.char.rig.hierarchy != nil {
+			s.Title = "Skeleton / " + e.char.rig.joint
+		}
 	case e.char.on && e.play == nil && e.char.pose != nil:
 		v := e.char.pose
 		s.Title = v.title() + " / " + v.sample.Line().ID + " / " + v.name()
@@ -229,6 +301,15 @@ func (e *studio) publishAccess(size image.Point) {
 		s.Title = "Motion clips"
 	default:
 		s.Title = views[e.viewIndex()].name
+	}
+	if e.char.on && !e.panelOpen && e.char.draft == nil && e.conflict == nil {
+		mesh := &e.char.mesh
+		if e.char.reimport != nil {
+			mesh = &e.char.reimport.mesh
+		}
+		if err := mesh.problem(); err != nil {
+			s.Status = strings.TrimSpace(s.Status + "  Schematic preview / " + err.Error())
+		}
 	}
 	s.Controls = make([]AccessibleControl, 0, len(a.order))
 	for _, i := range a.order {
@@ -238,10 +319,16 @@ func (e *studio) publishAccess(size image.Point) {
 		if role == "" {
 			role = "button"
 		}
-		s.Controls = append(s.Controls, AccessibleControl{ID: id, Name: b.name, Role: role, Value: b.value, Shortcut: b.shortcut, Bounds: b.bounds, Disabled: b.disabled, Selected: b.selected, Focused: id == a.focus || b.editing})
+		if role == "textbox" || role == "searchbox" {
+			b.value = ""
+		}
+		s.Controls = append(s.Controls, AccessibleControl{ID: id, Name: b.name, Role: role, Value: b.value, Shortcut: b.shortcut, Bounds: b.bounds, Disabled: b.disabled, Selected: b.selected, Focused: !a.inactive && (id == a.focus || b.editing)})
 	}
 	if designer {
 		e.appendDesignerAccess(&s)
+	}
+	if e.canBrowse() {
+		s.Objects = e.objectTree()
 	}
 	a.publish(s)
 }

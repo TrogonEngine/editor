@@ -5,10 +5,12 @@ A `.character` preset is a reusable digital human. Package [character](../charac
 | Field | Holds |
 | --- | --- |
 | `rig` | Rig ID, the shared bind pose and the slots. A slot's `attach` is its attachment choice: the joint its parts must be skinned to or nested under. An optional slot can stay empty, such as `glasses` |
+| `skeleton` | Ordered project edits to skin joint names, parents and rest transforms. Every worn part uses the same edits. |
 | `joint_offsets` | Optional corrections to the base pose, keyed by skin joint name. Translation uses parent-space glTF units. Yaw, pitch and roll use radians. |
 | `library` | The project folder whose glTF/GLB files Studio offers for a swap |
 | `parts` | Stable part IDs `source#node`, one per filled slot, in rig slot order. The source is a project-relative self-contained glTF or GLB. Each mesh node's `slot` extra names its slot. Morph names come from the mesh's `targetNames`, and rights from the file's `asset.copyright` |
 | `weights` | Preset morph values from 0 to 1 |
+| `machine` | Optional [animation graph](animation-graph.md) with a playback checkpoint. Press G in Character. |
 | `lines` | Dialogue lines: text, an audio reference, the authored frame rate, length, a characters `Script` (speech visemes, expression tracks, blinks, gaze) and body joint tracks |
 
 `character.Assemble` imports each source with `characters.ImportGLTF` against the preset's rig, then calls `characters.Assemble`. Every line must also compile with `Character.Perform`, and its body tracks must name skeleton joints. An edit that fails any of these records nothing. The error is the module's diagnostic, such as `bind pose … is incompatible with rig` or `missing required attachment to joint "head"`.
@@ -22,6 +24,18 @@ Run `go run ./cmd/editor -project character/testdata -scene level.scene -charact
 - L selects a dialogue line and Play (F5 by default) auditions it. The audition runs like Play: a `project.Preview` steps it once per tick under recover. A failure ends it, and Ctrl commands wait for Stop. It holds its own copy of the preset and the assembled character. Space pauses, Left/Right step one authored frame and Home restarts. The panel shows the audio cursor, frame, active viseme, eye and head angles and the body joints. The [mesh preview](character-preview.md) applies morphs and joint tracks. Unsupported models use a schematic figure.
 - Ctrl+S saves the preset and edits in other open views. [Autosave](getting-started.md#settings) includes the preset even after you leave the character view. If the preset changed on disk, Studio stops the save and preserves both versions. Ctrl+Z/Y undo and redo its edits.
 
+## Review a reimport
+
+If a library export changes a mesh node, joint, facial target or animation, open the affected character and press **J** or choose **Review reimport**. This also works when a broken reference prevents the character from assembling.
+
+1. Review the missing entries first. Select a reference with **Up/Down**. The middle panel shows which slot or performance depends on it. A file change can affect more than one entry.
+2. Choose a replacement with **Left/Right**. Parts use file and node names. An open character offers alternatives in the original slot. When reopening an unresolved part without a prior assembly, Studio looks for other nodes in its file. The full assembly checks slot requirements. A joint replacement must recover the original bind fingerprint when the selected names are reversed. An embedded motion clip keeps its authored keys by default. Choosing a source animation explicitly replaces the clip on that line.
+3. Click **Simulate** or press **Enter**. Studio assembles every part and validates each performance on a private copy. Inspect the preview, switch lines and step the cursor by 100 ms to check each viseme. Changing any replacement clears the simulation.
+4. **Esc** or **Cancel** leaves the preset and history untouched. **Apply and save** saves the whole character, including pending edits, and records the remapping as one undo step. If an input changed since review, cancel and reopen the review. Studio never rewrites the imported models or animation files.
+5. **Ctrl+Z** restores the previous preset references. If their sources no longer exist, the character shows the unresolved state again. **Ctrl+Y** reapplies the repair.
+
+For a headless workflow use [Editor.ReviewReimport](../character/reimport.go), inspect `Items()`, and call `Simulate` with a map from row index to an exact value in that row's `Choices`. An empty mapping keeps the original references. Use `Audition` on the preview and call `Confirm` once to save. Discarding the preview performs no writes.
+
 ## Edit the rig
 
 Press **R** in the character view. Select a slot with **Up/Down** and a joint with **Left/Right**. Click a marker on a skinned model to pick its joint. The orange marker shows the selected joint. Use the skeleton list when markers overlap.
@@ -32,7 +46,20 @@ Press **R** in the character view. Select a slot with **Up/Down** and a joint wi
 - Under **Base pose**, change yaw, pitch or roll in 5° steps and parent-space X, Y or Z in 0.01 unit steps. **Reset joint** removes one correction. These changes apply to all lines. The schematic fallback cannot display them.
 - **F5** plays a copy. Stop to resume editing. Each accepted change is one undo step. **Ctrl+S** saves the preset and **Esc** closes the rig controls.
 
-Studio leaves the source skeleton, skin weights and inverse bind matrices intact. The original pose still sets the camera framing. Apply offsets before imported motion, body key rotations and gaze. A custom player can call `Audition.JointTransform` with each joint's local bind matrix and compose the resulting transforms along the source hierarchy.
+## Edit the skeleton
+
+1. Open [Beacon](character-preview.md) in a disposable project. Press **C**, then **I** and **Enter** to add **Look around**. Press **R** and choose **Edit skeleton**.
+2. Select **head**. The left list shows each joint and its nearest parent joint. **Affected** lists slot constraints, other skin palettes containing the joint, descendants, offsets and motion tracks across all lines. A skin can list a bone even when its weights are zero.
+3. Choose **Root** under **Parent** and leave **Keep world pose** enabled. Click **Change parent**. The head stays in place at rest. Play with **F5** to see the turn without the inherited hip rotation. Stop before editing. Disabling the switch preserves the local transform instead. Studio rejects cycles, singular parent transforms and changes that break rigid attachment constraints.
+4. Use **Rename joint** to change the name in the project, including slot attachments, offsets, clip channels and body tracks. Future clip imports and part swaps resolve the original source name. Gaze still targets the original head and eyes.
+5. Under **Rest pose**, move the joint by 0.01 model units or rotate its local axes by 5° per click. This moves the pivot and rigid attachments. Studio updates the inverse bind matrices so the skinned mesh keeps its rest shape. Use **Base pose** in the previous panel for a correction that deforms the skin.
+6. **Ctrl+S** saves the preset. **Ctrl+Z** reverses one edit even after reopening. The source glTF and its weights remain unchanged.
+
+### Use the edited skeleton in a player
+
+[Assemble](../character/assemble.go) resolves the original skeleton and replays the preset's [joint edits](../character/skeleton.go) per file. The rig's bind pose ID still identifies compatible **source** parts. Look up `Assembly.Skeletons[part.Source]` and walk `Order`. Node indices match the source glTF, including non-joint parents. Start each node with its local `Bind`. For a joint, `Audition.JointTransform(node.Name, node.Bind)` applies the base correction, clip, body tracks and gaze. Compose each resulting matrix with its parent's world matrix.
+
+For each skin palette entry, multiply the original inverse bind on the left by the node's `Rebind` once. This correction is the inverse of the edited rest world matrix times the original rest world matrix. Multiply the result on the left by the animated joint world matrix at each sample. Rigid meshes follow their own node's world matrix. Preserving world pose concerns the rest frame. An animated parent can change the path of a child.
 
 ## Import motion
 
@@ -57,7 +84,7 @@ Select a line with **L** and press **K** or choose **Edit body keys**. The left 
 
 Shortening a line retains its later keys outside the playback interval. Extend the line to edit those keys again. Body rotations are stored in radians with nanosecond timestamps. The editor interpolates each angle linearly and holds the first and last values outside the key range.
 
-For a clip with translation or scale, press **I** in the body timeline to cycle [imported motion tracks](clip-edit.md). Try **Little hop** to edit the hips.
+For a line with a motion clip, press **I** in the body timeline to cycle [imported motion tracks](clip-edit.md). **T**, **R** and **S** edit or add translation, rotation and scale for the current joint. **B** toggles the additive body layer in the preview. Try [editing a rotation](clip-edit.md#edit-a-rotation-and-compare-layers) in **Little hop**.
 
 ## Edit face keys
 
@@ -87,6 +114,8 @@ Studio decodes the clip on opening an audition, up to the line duration. Limits 
 - `character/testdata` holds the glTF fixtures and the preset. `TestFixtures` keeps them equal to their builders (`-update` rewrites them). There are two hair parts, glasses nested under the head, two clothing parts, a hair part on a skeleton whose head is 15 cm higher, and one skinned only to the hips.
 - `character/character_test.go` assembles the fixture and swaps hair A for B. That swap is one journal record, and its undo restores the exact snapshot and file bytes. The other two hair parts and a misplaced part are refused with the module's diagnostics, and the preset and its journal stay unchanged. The test saves, then reopens in a fresh app and gets the same digest, part IDs, morph names and weights. It hashes every source file before and after. It plays both lines twice with identical samples per tick, and checks pause, resume and seeks to off-grid times against direct samples at the cursor. Each viseme shows within one authored frame of its cue. The preset, the journal and every file stay byte-identical.
 - [`studio/character_test.go`](../studio/character_test.go) does the same through Studio's keys and clicks. It adds glasses, a refused empty head slot, morph buttons, the refusal of Ctrl commands during an audition, frame stepping, a failing copy that ends the audition, and checks the session file. The reopened Studio replays the same per-tick audition.
+- `go test ./character ./studio -run "Test(CharacterReimport|Reimport|CharacterReuse|HeadDiagnostics)"` checks cancellation, stale inputs, matching inverse binds, speech remapping, reopening and undoing a head swap.
+- `go test ./character ./studio -run TestSkeleton` checks edits across multiple parts, a helmet, an active clip, every rest vertex, invalid parents and Undo after reopening.
 - `go test ./character ./studio -run TestRig` covers slot constraints, base-pose transforms, save and reopen, undo, source isolation, mesh updates and accessible actions.
 - `character/clip_test.go` and `studio/clip_test.go` check glTF and GLB playback, refusal of invalid clips, isolated previews, edits, save and reopen. Run `go test ./character ./studio -run Clip`.
 - `character/key_test.go` and `studio/pose_test.go` cover insertion, replacement, moving, undo, save, off-grid times, accessible actions, and matching mesh previews and auditions. Run `go test ./character ./studio -run "Test(JointKeys|Pose)"`.
@@ -95,4 +124,4 @@ Studio decodes the clip on opening an audition, up to the line duration. Limits 
 ## Preview limitations
 
 - The editor uses CPU shading and a fixed camera. See the [preview limits](character-preview.md#limits).
-- The rig editor preserves joint names and parent relationships. Edit the source model to add bones, reparent joints or repaint skin weights.
+- Name-based edits require unambiguous skin joints across the worn sources. Add bones and paint skin weights in the source model.

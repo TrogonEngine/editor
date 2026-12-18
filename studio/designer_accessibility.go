@@ -80,6 +80,14 @@ func (e *studio) appendDesignerAccess(s *AccessibilitySnapshot) {
 			return
 		}
 		role, name, value := designerLabel(a, state)
+		// The designer overview prefixes each named widget with its
+		// authored ID. Expose only its type, as in the object tree.
+		if e.design.live == nil && role == "button" {
+			const separator = "   ·   "
+			if i := strings.LastIndex(name, separator); i >= 0 {
+				name = strings.TrimSpace(name[i+len(separator):])
+			}
+		}
 		if role == "" || name == "" {
 			return
 		}
@@ -87,7 +95,7 @@ func (e *studio) appendDesignerAccess(s *AccessibilitySnapshot) {
 			ID: id, Role: role, Name: name, Value: value, Bounds: bounds,
 			ReadOnly: true, Disabled: disabled,
 			Selected: state.Selected || state.Checked == a11y.CheckedTrue,
-			Focused:  state.Focused && e.access.focus == "" && !e.access.inactive,
+			Focused:  state.Focused && !e.access.browsing && e.access.focus == "" && !e.access.inactive,
 		})
 	}
 	walk(win.Root(), path, clip, false)

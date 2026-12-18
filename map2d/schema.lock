@@ -160,6 +160,40 @@
           "class": "authored"
         }
       ]
+    },
+    {
+      "id": 204,
+      "name": "map2d.movement",
+      "package": "github.com/trogonengine/editor/map2d",
+      "go_type": "Movement",
+      "version": 1,
+      "fingerprint": "b53b943822d8b9c4",
+      "fields": [
+        {
+          "id": 1,
+          "name": "speed",
+          "kind": "float32",
+          "class": "authored"
+        },
+        {
+          "id": 2,
+          "name": "jump_speed",
+          "kind": "float32",
+          "class": "authored"
+        },
+        {
+          "id": 3,
+          "name": "gravity",
+          "kind": "float32",
+          "class": "authored"
+        },
+        {
+          "id": 4,
+          "name": "max_fall",
+          "kind": "float32",
+          "class": "authored"
+        }
+      ]
     }
   ]
 }

@@ -32,7 +32,7 @@ func blendQuad(t *testing.T, mode gltf.AlphaMode, factor [4]float64, z0, z1 floa
 		}
 	}
 	var p meshPart
-	budget := meshBudget{vertices: 4, indices: 6}
+	var budget meshBudget
 	if err := budget.primitive(doc, prim, nil, &p); err != nil {
 		t.Fatal(err)
 	}

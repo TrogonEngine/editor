@@ -4,6 +4,7 @@ package material
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -15,7 +16,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -23,6 +23,7 @@ import (
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/assets"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/internal/materialfile"
 )
 
 type Document struct {
@@ -351,49 +352,24 @@ func (d *Document) publish(data []byte) error {
 	}
 	defer dir.Close()
 	name := filepath.Base(d.path)
-	tmp := ".material-" + assets.NewGUID().String()
-	file, err := dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer dir.Remove(tmp)
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	id, err := metadata(dir, name, "material")
-	if err != nil {
-		return err
-	}
-	current, err := dir.ReadFile(name)
-	if err != nil {
-		return err
-	}
-	if id != d.id {
-		return fmt.Errorf("%s changed identity: %w", d.path, document.ErrExternal)
-	}
-	if bytes.Equal(current, data) {
-		return nil
-	}
-	if !bytes.Equal(current, d.original) {
-		return fmt.Errorf("%s: %w", d.path, document.ErrExternal)
-	}
-	if err := dir.Rename(tmp, name); err != nil {
-		return err
-	}
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	folder, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	defer folder.Close()
-	return folder.Sync()
+	return materialfile.Publish(context.Background(), dir, name, data, func() (bool, error) {
+		id, err := metadata(dir, name, "material")
+		if err != nil {
+			return false, err
+		}
+		if id != d.id {
+			return false, fmt.Errorf("%s changed identity: %w", d.path, document.ErrExternal)
+		}
+		current, err := dir.ReadFile(name)
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(current, data) {
+			return false, nil
+		}
+		if !bytes.Equal(current, d.original) {
+			return false, fmt.Errorf("%s: %w", d.path, document.ErrExternal)
+		}
+		return true, nil
+	})
 }
