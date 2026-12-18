@@ -28,7 +28,7 @@ Every generated piece carries `map2d.projection`. The `space` flag selects XZ wh
 - `layout/layout_test.go` covers 15 fixed seeds over three sizes. For each view it compares solid IDs and the full route result with a copy containing only that projection. It also compares the full XY map. Both projections record the solver's checkpoints in the same order. Without key 0 both stop at its gate.
 - `map2d/projection_test.go` adds an XZ obstacle to a side-view scene, switches it to top-down XY and checks that gravity Play is unchanged.
 - The same file moves a key and thickens the walls of a room, then locks it. It regenerates with new seeds and parameters. The room's entities stay byte-identical and everything else is replaced. Both projections still reach the objective. One undo restores the layout before each regeneration. Seeds that the solver rejects return a `worlds.Diagnostic` and leave the scene unchanged. So do too many locks and a grid without the locked room.
-- `studio/layout_test.go` does the same in Studio with keys and panel clicks. It also checks that Play changes neither the scene, its journal nor the session file, that Ctrl commands are refused during Play, and that a saved layout reopens locked in a fresh app.
+- [`studio/layout_test.go`](../studio/layout_test.go) does the same in Studio with keys and panel clicks. It also checks that Play changes neither the scene, its journal nor the session file, that Ctrl commands are refused during Play, and that a saved layout reopens locked in a fresh app.
 
 ## Not yet
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -65,7 +66,11 @@ func run() error {
 	cfg := studio.Config{Resume: resume, Settings: &prefs}
 	flag.Uint64Var(&cfg.PreviewMaxMemoryBytes, "preview-memory", 0, "Linux address space ceiling in bytes per preview process (0 inherits limits)")
 	flag.StringVar(&cfg.Preview, "preview", "", "trusted Go main package directory to build and watch during scene Play")
+	if pathErr == nil {
+		cfg.UserSettingsDir = filepath.Dir(path)
+	}
 	flag.StringVar(&cfg.Project, "project", "examples/minimal", "project directory")
+	flag.StringVar(&cfg.Profile, "profile", "", "named project configuration to open and edit")
 	flag.StringVar(&cfg.Scenes, "scene", "scenes/marker.scene", "scenes relative to project, separated by commas")
 	flag.StringVar(&cfg.Screen, "screen", "screens/hud.screen", "screen file relative to project, such as ui/settings.screen, created when saved; empty for none")
 	flag.StringVar(&cfg.Character, "character", "", "character preset relative to project, such as guide.character; empty for none")
@@ -120,7 +125,9 @@ func run() error {
 		}
 		return err
 	}
-	loadProject(&cfg)
+	if err := loadProject(&cfg); err != nil {
+		return err
+	}
 	bg := services{path: path, project: cfg.Project, cache: cache, version: version, installed: installed && cacheErr == nil}
 	feeds := bg.configure(prefs)
 	cfg.UpdateReady, cfg.Live, cfg.ApplySettings = feeds.Ready, feeds.Live, bg.save

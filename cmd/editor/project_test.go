@@ -27,6 +27,13 @@ func TestProjectStartupPrecedence(t *testing.T) {
 		warnings := configureProject(&c, flags)
 		return c, warnings
 	}
+	demo, w := cfg(nil)
+	if len(w) > 0 || demo.Screen != "screens/lists.screen" {
+		t.Fatal(demo, w)
+	}
+	if err := os.Remove(filepath.Join(root, project.SettingsFile)); err != nil {
+		t.Fatal(err)
+	}
 	original, w := cfg(nil)
 	if len(w) > 0 || original.Scenes != "scenes/marker.scene" || original.Screen != "screens/hud.screen" {
 		t.Fatal(original, w)
@@ -94,5 +101,44 @@ func TestProjectFirstScene(t *testing.T) {
 		if warnings := configureProject(&cfg, flags); len(warnings) != 0 || cfg.Scenes != tc.want {
 			t.Fatal(cfg, warnings)
 		}
+	}
+}
+
+func TestProjectProfileFlagsAndHandoff(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("../../examples/minimal")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := project.ReadSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Values
+	p := s.Snapshot()
+	none := ""
+	p.Startup = project.Startup{Scenes: []string{"scenes/platform.scene"}, Screen: &none}
+	s.Profiles = map[string]project.Profile{"QA": p}
+	if err := f.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
+	c := studio.Config{Project: root, Profile: "QA", Screen: "screens/hud.screen"}
+	flags.StringVar(&c.Scenes, "scene", "scenes/marker.scene", "")
+	if warnings := configureProject(&c, flags); len(warnings) != 0 || c.Scenes != "scenes/platform.scene" || c.Screen != "" || c.ProjectSettings.ProfileName() != "QA" {
+		t.Fatal(c, warnings)
+	}
+	if err := flags.Parse([]string{"-scene=scenes/grove.scene"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := configureProject(&c, flags); len(w) != 0 || c.Scenes != "scenes/grove.scene" {
+		t.Fatal(c, w)
+	}
+	c.Resume = &studio.Resume{Scenes: "scenes/marker.scene", Screen: "screens/hud.screen"}
+	if w := configureProject(&c, flags); len(w) != 0 || c.Scenes != c.Resume.Scenes || c.Screen != c.Resume.Screen {
+		t.Fatal(c, w)
+	}
+	unknown := studio.Config{Project: root, Profile: "missing"}
+	if err := loadProject(&unknown); err == nil {
+		t.Fatal("opened wrong profile")
 	}
 }

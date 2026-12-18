@@ -164,3 +164,6 @@ func (s *Session) FlushJournal() error {
 	}
 	return s.journal.Document().RetryJournal()
 }
+
+// JournalDocument returns the recovery document for a coordinated discard on exit.
+func (s *Session) JournalDocument() *document.Document { return s.journal.Document() }

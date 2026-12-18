@@ -14,6 +14,7 @@ import (
 
 	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/module"
 	"github.com/trogonengine/editor/uiscreen"
 )
 
@@ -75,6 +76,11 @@ func (e *studio) configureProject(s project.Settings) error {
 }
 
 type projectDraft struct {
+	projectFilters
+	modules  []module.Page
+	platform string
+	profile  string
+	profilePanel
 	file      *project.FileSettings
 	values    project.Settings
 	paths     map[string][]string
@@ -93,29 +99,41 @@ func (e *studio) openProjectPanel() {
 		return
 	}
 	if !e.panelOpen {
-		e.toggleSettings()
+		e.togglePanel()
 	}
 	if !e.panelOpen {
 		return
 	}
 	e.page, e.resultPage, e.query, e.searching = 0, 0, "", false
 	e.painted = image.Point{}
-	d := &projectDraft{values: project.DefaultSettings()}
+	d := &projectDraft{values: project.DefaultSettings(), profile: e.profileName, modules: e.modules}
 	e.draft = d
+	if e.shared != nil {
+		d.profile = e.shared.ProfileName()
+	}
 	d.reload(e.root)
+	if err := e.loadFavorites(); err != nil && !d.failed {
+		d.info("Cannot read favorites. "+err.Error(), true)
+	}
 }
 
 func (d *projectDraft) reload(root string) {
-	f, err := project.ReadSettings(root)
+	f, err := project.ReadProfile(root, d.profile)
 	if err == nil {
 		_, err = resolveStudio(DefaultSettings(), f.Values)
+	}
+	if err == nil {
+		err = f.Values.CheckModules(d.modules)
 	}
 	if err != nil {
 		d.failed, d.message = true, "Cannot load settings. "+err.Error()
 		return
 	}
 	d.file, d.values = f, f.Values
+	d.values.CloneModules()
 	d.values.Studio = maps.Clone(f.Values.Studio)
+	d.values.Profiles = maps.Clone(f.Values.Profiles)
+	d.profilePanel = profilePanel{}
 	d.input, d.picker, d.failed, d.message = nil, nil, false, ""
 	d.paths = make(map[string][]string)
 	d.locales = nil
@@ -143,13 +161,16 @@ func (d *projectDraft) reload(root string) {
 
 func (e *studio) applyProject() {
 	d := e.draft
-	if d == nil || d.file == nil || d.picker != nil {
+	if d == nil || d.file == nil || d.picker != nil || d.mode == "import" {
 		return
 	}
 	s := d.values
 	opts, err := resolveStudio(e.personal(), s)
 	if err == nil && s.Startup.Locale != "" && !slices.Contains(d.locales, s.Startup.Locale) {
 		err = errors.New("unknown screen locale")
+	}
+	if err == nil {
+		err = s.CheckModules(d.modules)
 	}
 	if err == nil {
 		err = d.file.Save(s)
@@ -159,6 +180,11 @@ func (e *studio) applyProject() {
 		e.painted = image.Point{}
 		return
 	}
+	oldHeading := 0
+	if e.shared != nil {
+		oldHeading = e.shared.Values.Preview.Heading
+	}
+	headingChanged := s.Preview.Heading != oldHeading
 	e.shared = d.file
 	e.scoped = nil
 	if len(s.Studio) > 0 {
@@ -170,6 +196,10 @@ func (e *studio) applyProject() {
 	}
 	e.toggleSettings()
 	if e.view.w != nil {
+		if err := e.view.preview(s.Preview, headingChanged); err != nil {
+			e.fail(fmt.Errorf("settings saved, preview failed: %w", err))
+			return
+		}
 		e.redraw()
 	}
 	e.status = "Project settings saved    /    Startup changes apply on next open"
@@ -178,11 +208,14 @@ func (e *studio) applyProject() {
 // A project control writes into the draft. Arrow buttons move through
 // choices, while a text input points directly to its draft field.
 type projectControl struct {
-	text    *string
-	choices []string
-	index   int
-	set     func(int)
-	reset   func()
+	activation string
+	text       *string
+	number     *int
+	initial    int
+	choices    []string
+	index      int
+	set        func(int)
+	reset      func()
 }
 
 func projectText(id, label, help string, field *string) setting {
@@ -310,6 +343,8 @@ func playerNumber(id, label, help string, field *int, initial int, choices []int
 		names[i] = format(v)
 	}
 	row := projectChoice(id, label, help, names, slices.Index(choices, *field), func(i int) { *field = choices[i] })
+	row.control.number = field
+	row.control.initial = initial
 	row.control.reset = func() { *field = initial }
 	return row
 }
@@ -350,6 +385,7 @@ func (d *projectDraft) sections(e *studio) []settingsSection {
 			playerNumber("budget", "Video memory budget", "Limit texture detail under load.", &r.BudgetMB, 0, []int{0, 256, 512, 1024, 2048, 4096, 8192, 16384}, units(" MiB", "Device limit")),
 		}},
 	}
+	sections = append(sections, previewSections(&s.Preview)...)
 	opts, _ := resolveStudio(e.personal(), *s)
 	for _, sec := range opts.projectSections() {
 		for i, row := range sec.rows {
@@ -357,5 +393,5 @@ func (d *projectDraft) sections(e *studio) []settingsSection {
 		}
 		sections = append(sections, sec)
 	}
-	return sections
+	return append(sections, d.moduleSections()...)
 }

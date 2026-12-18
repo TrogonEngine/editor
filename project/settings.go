@@ -18,6 +18,7 @@ import (
 
 	"github.com/trogonengine/assets/bake/vfs"
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/editor/project/module"
 )
 
 const SettingsFile = "trogon.project.json"
@@ -25,6 +26,10 @@ const SettingsFile = "trogon.project.json"
 // Settings are shared with the project. Studio interprets only an allowlist
 // of editor overrides. A game can use the player defaults via project/launch.
 type Settings struct {
+	Modules       module.Values            `json:"modules,omitempty"`
+	Platforms     map[string]module.Values `json:"platforms,omitempty"`
+	baseModules   module.Values
+	profileName   string
 	SchemaVersion int                        `json:"schema_version"`
 	Name          string                     `json:"name,omitempty"`
 	Company       string                     `json:"company,omitempty"`
@@ -34,6 +39,8 @@ type Settings struct {
 	Window        Window                     `json:"window"`
 	Rendering     Rendering                  `json:"rendering"`
 	Startup       Startup                    `json:"startup"`
+	Preview       PreviewSettings            `json:"preview,omitzero"`
+	Profiles      map[string]Profile         `json:"profiles,omitempty"`
 	Studio        map[string]json.RawMessage `json:"studio,omitempty"`
 }
 
@@ -72,6 +79,8 @@ func DefaultSettings() Settings {
 type FileSettings struct {
 	root     string
 	original []byte
+	profile  string
+	base     Profile
 	Values   Settings
 }
 
@@ -134,10 +143,16 @@ func ReadSettings(dir string) (*FileSettings, error) {
 	return &FileSettings{root: root, original: data, Values: s}, nil
 }
 
+var targetOS = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
 var appID = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)+$`)
 
 // Validate checks runtime bounds without requiring source files on disk.
 func (s Settings) Validate() error {
+	for name := range s.Platforms {
+		if !targetOS.MatchString(name) {
+			return fmt.Errorf("invalid platform name %q", name)
+		}
+	}
 	if s.SchemaVersion != 1 {
 		return errors.New("expected schema_version 1")
 	}
@@ -165,6 +180,12 @@ func (s Settings) Validate() error {
 	}
 	if r.BudgetMB < 0 || r.BudgetMB > 65536 {
 		return errors.New("graphics budget must be 0 to 65536 MiB")
+	}
+	if err := s.Preview.validate(); err != nil {
+		return err
+	}
+	if err := s.validateProfiles(); err != nil {
+		return err
 	}
 	return s.paths(nil)
 }
@@ -236,7 +257,11 @@ func (f *FileSettings) Save(s Settings) error {
 	if err := s.CheckFiles(f.root); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(s, "", "  ")
+	disk, err := f.document(s)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}

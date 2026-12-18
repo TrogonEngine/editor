@@ -191,7 +191,7 @@ func (e *studio) lostFocus() {
 	}
 	e.ctrl = false
 	e.cancelDrag()
-	if e.options().SaveOnBlur && !e.panelOpen && e.play == nil && e.design.live == nil && e.conflict == nil {
+	if e.options().SaveOnBlur && !e.closePending() && e.closing == nil && !e.panelOpen && e.play == nil && e.design.live == nil && e.conflict == nil {
 		e.savePending("Save on focus loss")
 	}
 }

@@ -53,12 +53,13 @@ func (e *studio) needsDraw() bool {
 		return false
 	}
 	w, h := e.win.FramebufferSize()
-	return w > 0 && h > 0 && (e.painted != image.Pt(w, h) || e.size != e.displaySize(w, h, e.win.ScaleFactor()))
+	return w > 0 && h > 0 && (e.win.IsMaximized() != e.maximized || e.win.ScaleFactor() != e.displayScale || e.painted != image.Pt(w, h) || e.size != e.displaySize(w, h, e.win.ScaleFactor()))
 }
 
 func (e *studio) ensureLayout(out image.Point, scale float64) {
 	size := e.displaySize(out.X, out.Y, scale)
-	if size != e.size || out != e.painted {
+	if size != e.size || out != e.painted || scale != e.displayScale || e.win != nil && e.win.IsMaximized() != e.maximized {
+		e.displayScale = scale
 		e.paintAt(size, out)
 	}
 }

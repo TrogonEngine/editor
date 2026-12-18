@@ -26,6 +26,7 @@ import (
 	"github.com/trogonengine/editor/extension"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/editor/project/module"
 	"github.com/trogonengine/render"
 	"github.com/trogonengine/render/scenerender"
 	"github.com/trogonengine/render/wgpu"
@@ -41,20 +42,24 @@ type Config struct {
 	Accessibility func(AccessibilitySnapshot)
 	// AccessibilityActions optionally accepts UI actions from a trusted adapter.
 	AccessibilityActions *AccessibilityActions
-	Project              string // project directory
-	Preview              string // trusted Go main package directory for separate-process scene Play
-	Scenes               string // scenes relative to Project, separated by commas
-	Screen               string // screen file relative to Project, created when saved; empty for none
-	Character            string // character preset relative to Project; empty for none
-	Recover              bool   // reopen the last session and replay unsaved edits
+	// UserSettingsDir holds personal favorites and portable presets. Leave
+	// empty for session-only favorites in embedded editors.
+	UserSettingsDir string
+	Project         string // project directory
+	Preview         string // trusted Go main package directory for separate-process scene Play
+	Scenes          string // scenes relative to Project, separated by commas
+	Screen          string // screen file relative to Project, created when saved; empty for none
+	Character       string // character preset relative to Project; empty for none
+	Recover         bool   // reopen the last session and replay unsaved edits
 	// Plugins are composed into the app after Studio's own. One that
 	// registers an extension.Command in Build gets a button under
-	// Extensions.
+	// Extensions. Use extension.Settings to add project settings pages.
 	Plugins []core.Plugin
 	// UpdateReady optionally receives the version prepared for the next launch.
 	// The standalone command owns the update. Embedders can leave this nil.
 	UpdateReady     <-chan string
 	Settings        *Settings
+	Profile         string                // named setup requested by the standalone host
 	ProjectSettings *project.FileSettings // shared settings read by the standalone host
 	ApplySettings   func(Settings) (Feeds, error)
 	PrepareRestart  PrepareRestart
@@ -73,7 +78,12 @@ func Run(ctx context.Context, cfg Config) error {
 	e.restart, e.resume, e.live = cfg.PrepareRestart, cfg.Resume, cfg.Live
 	e.prefs, e.apply = cfg.Settings, cfg.ApplySettings
 	e.shared = cfg.ProjectSettings
+	e.userDir = cfg.UserSettingsDir
+	e.profileName = cfg.Profile
 	if e.shared != nil {
+		if err := e.shared.Values.Validate(); err != nil {
+			return err
+		}
 		if err := e.configureProject(e.shared.Values); err != nil {
 			fmt.Fprintln(os.Stderr, project.SettingsFile, err)
 		}
@@ -96,7 +106,8 @@ type studio struct {
 	core.BasePlugin
 	session
 	rooms
-	game                  gameView
+	game gameView
+	windowState
 	view                  viewport
 	mapLayer              mapLayer
 	win                   *window.Plugin
@@ -118,6 +129,7 @@ type studio struct {
 	failed             string // the status that reports the last error
 	events             []core.InputEvent
 	pointerX, pointerY float32
+	displayScale       float64         // host pixels per point at the last paint
 	painted            image.Point     // pixels of the last paint, zero when it is out of date
 	layer              *image.RGBA     // the paint, without a gpu
 	gpu                *gpuUI          // draws the paint in the window's frame, nil for layer
@@ -143,6 +155,8 @@ type studio struct {
 	ticks              int // simulation ticks since the last preview step
 	commands           *extension.Registry
 	assetPanel         *assetPanel
+	commandPage        int // first extension in the hierarchy menu
+	modules            []module.Page
 	library            *library // the project's assets; nil in tests
 	plugins            []core.Plugin
 	log                *slog.Logger
@@ -194,7 +208,8 @@ func (e *studio) windowConfig(log *slog.Logger) window.Config {
 	opts := e.options()
 	return window.Config{
 		Title: e.windowTitle(), Width: opts.WindowWidth, Height: opts.WindowHeight, Logger: log, TextInput: true,
-		NoVSync: !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
+		OnCloseRequest: e.deferClose,
+		NoVSync:        !opts.VSync, LowPower: opts.LowPower, MaxFPS: opts.MaxFPS,
 		NeedsDraw: e.needsDraw,
 	}
 }
@@ -259,12 +274,18 @@ func (e *studio) Init(a *core.App) error {
 		return err
 	}
 	e.commands = extension.Commands(a)
+	e.modules = extension.Settings(a).List()
 	if err := e.view.init(a); err != nil {
 		return err
 	}
 	e.view.focus = e.current().pose.Position
 	e.view.distance = float32(e.options().CameraDistance)
 	e.view.configure(e.options())
+	if e.shared != nil {
+		if err := e.view.preview(e.shared.Values.Preview, true); err != nil {
+			return err
+		}
+	}
 	e.startView()
 	e.restore(e.resume)
 	if e.live != nil {
@@ -283,6 +304,9 @@ func (e *studio) Init(a *core.App) error {
 }
 
 func (e *studio) Build(a *core.App) error {
+	if err := registerRenderer(a); err != nil {
+		return err
+	}
 	if err := a.AddSystem(core.Update, core.System{Name: "editor.inputs", Run: func(*core.SystemCtx) {
 		events, ticks := e.events, e.ticks
 		e.events, e.ticks = e.events[:0], 0
@@ -319,6 +343,12 @@ func (e *studio) Build(a *core.App) error {
 			if ev.Kind == core.InputPointer {
 				e.pointerX, e.pointerY = ev.X, ev.Y
 				moved = true
+			}
+			if e.closing != nil || e.quitApproved {
+				x, y := e.pointerX, e.pointerY
+				post(func() { e.closeInput(ev, x, y) })
+				moved = false
+				continue
 			}
 			if e.game.host != nil {
 				x, y := e.pointerX, e.pointerY
@@ -426,6 +456,11 @@ func (e *studio) Build(a *core.App) error {
 			post(func() { e.pointer(x, y) })
 		}
 		// Decide only after processing the entire frame, including its last input.
+		post(func() {
+			if e.finishClose() {
+				a.RequestQuit()
+			}
+		})
 		if e.restart != nil || e.prefs != nil {
 			hadInput := len(events) > 0 || accessInput
 			post(func() {
@@ -507,6 +542,10 @@ var (
 )
 
 func (e *studio) execute(key platform.Key, ctrl bool) {
+	if e.closing != nil || e.quitApproved {
+		e.closeKey(key)
+		return
+	}
 	e.pendingPick = nil
 	if e.fieldKey(key, ctrl) {
 		return

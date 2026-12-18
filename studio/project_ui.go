@@ -62,7 +62,7 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 		return true
 	}
 	if d.input == nil {
-		return false
+		return e.profileKey(key, ctrl)
 	}
 	e.painted = image.Point{}
 	v := []rune(*d.input)
@@ -71,10 +71,14 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 		*d.input = d.original
 		d.input = nil
 	case key == platform.KeyEnter:
+		capture := d.input == &d.name
 		d.input = nil
+		if capture {
+			e.profileAction("capture")
+		}
 	case key == platform.KeyTab || ctrl && key == platform.KeyF:
 		d.input = nil
-		return false
+		return e.profileKey(key, ctrl)
 	case ctrl && key == platform.KeyA:
 		d.selectAll = true
 	case ctrl && key == platform.KeyV && e.win != nil:
@@ -111,8 +115,12 @@ func (e *studio) projectKey(key platform.Key, ctrl bool) bool {
 func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int) {
 	d, c := e.draft, row.control
 	r := image.Rect(edge-268, cy-18, edge, cy+18)
-	end := p.text(image.Rect(left, cy-23, r.Min.X-12, cy), row.label, theme.Body, theme.Bright, true)
-	if d.values.Studio[row.id] != nil {
+	labelEnd := r.Min.X - 12
+	if d.mode == "" && c.modified() {
+		labelEnd -= 38
+	}
+	end := p.text(image.Rect(left, cy-23, labelEnd, cy), row.label, theme.Body, theme.Bright, true)
+	if d.mode == "" && c.modified() {
 		b := image.Rect(end+8, cy-25, end+36, cy+1)
 		if p.over(b) {
 			p.box(b, 4, theme.Raised, theme.Raised)
@@ -139,6 +147,11 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 			}
 		} else if value == "" {
 			value, fg = "Optional", theme.Quiet
+			if row.id == "profile-name" {
+				value = "e.g. Lighting review"
+			} else if row.id == "preset-name" {
+				value = "e.g. Low power"
+			}
 		}
 		p.box(r, 6, bg, line)
 		p.text(r.Inset(10), value, theme.Small, fg, false)
@@ -155,6 +168,10 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 		fg = theme.Soft
 	}
 	mid := image.Rect(r.Min.X+32, r.Min.Y, edge-32, r.Max.Y)
+	if row.disabled {
+		p.put(r, value, theme.Small, theme.Quiet, true, alignMid)
+		return
+	}
 	if len(c.choices) > 1 {
 		if p.over(mid) {
 			p.box(mid.Inset(2), 4, theme.Raised, theme.Raised)
@@ -187,13 +204,23 @@ func (e *studio) paintProjectControl(p painter, row setting, left, edge, cy int)
 func (e *studio) projectFooter(p painter, x, left, edge, bottom int) {
 	d := e.draft
 	rect := func(x, w int) image.Rectangle { return image.Rect(x, bottom-52, x+w, bottom-20) }
-	p.button(rect(x+20, 180), action{icon: "refresh", label: "Reload from disk"}, button{field: "project/reload", do: func() { d.reload(e.root) }})
+	p.button(rect(x+12, 96), action{icon: "refresh", label: "Reload"}, button{field: "project/reload", do: func() { d.reload(e.root) }})
+	p.button(rect(x+114, 96), action{icon: "import-asset", label: "Presets", primary: d.mode == "presets" || d.mode == "import", off: d.file == nil}, button{field: "project/presets", do: e.openPresets})
 	message, fg := d.message, uint32(theme.Quiet)
 	if d.failed {
 		fg = theme.Danger
 	}
 	if message == "" {
-		message = "Shared file   /   " + project.SettingsFile
+		message = d.target() + "   /   " + project.SettingsFile
+		if missing := d.absentModules(d.values.Modules, d.values.Platforms[d.platform]); len(missing) > 0 {
+			message = d.target() + " · Unavailable modules: " + strings.Join(missing, ", ")
+		}
+	}
+	if d.mode == "import" {
+		p.paragraph(left, edge-236, bottom-52, message, fg, 2)
+		p.button(rect(edge-222, 90), action{label: "Discard"}, button{field: "project/preset/discard", do: e.openPresets})
+		p.button(rect(edge-126, 126), action{label: "Use in draft", primary: true, off: len(e.projectChanges()) == 0}, button{field: "project/preset/stage", do: e.stagePreset})
+		return
 	}
 	p.paragraph(left, edge-208, bottom-52, message, fg, 2)
 	p.button(rect(edge-194, 90), action{label: "Cancel"}, button{field: "project/cancel", do: e.toggleSettings})
