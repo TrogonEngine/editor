@@ -504,3 +504,25 @@ func (p painter) switchControl(r image.Rectangle, b button) {
 	p.box(image.Rect(edge-42, cy-11, edge, cy+11), 11, bg, bg)
 	p.box(image.Rect(knob-8, cy-8, knob+8, cy+8), 8, fg, fg)
 }
+
+// Step only along the visible dominant axis, even for huge offscreen tiles.
+func strokeSegment(fill func(image.Rectangle, uint32), vp image.Rectangle, a, b image.Point, radius int, ink uint32) {
+	lo, hi := vp.Min.X, vp.Max.X
+	steep := math.Abs(float64(b.Y-a.Y)) > math.Abs(float64(b.X-a.X))
+	if steep {
+		a, b = image.Pt(a.Y, a.X), image.Pt(b.Y, b.X)
+		lo, hi = vp.Min.Y, vp.Max.Y
+	}
+	if a.X > b.X {
+		a, b = b, a
+	}
+	dy := float64(b.Y-a.Y) / float64(max(1, b.X-a.X))
+	for x := max(lo, a.X); x <= min(hi-1, b.X); x++ {
+		y := a.Y + int(math.Round(float64(x-a.X)*dy))
+		q := image.Pt(x, y)
+		if steep {
+			q = image.Pt(y, x)
+		}
+		fill(image.Rectangle{Min: q, Max: q.Add(image.Pt(1, 1))}.Inset(-radius), ink)
+	}
+}

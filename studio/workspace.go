@@ -45,6 +45,17 @@ func (e *studio) displaySize(w, h int, scale float64) image.Point {
 
 func (e *studio) dockWidths(size image.Point) (int, int) {
 	opts := e.options()
+	if d := e.dockDrag(); d != nil && !d.swap {
+		d.setWidth(&opts, d.width)
+	}
+	l, r := e.fitDocks(size, opts)
+	if e.swapped() {
+		return r, l
+	}
+	return l, r
+}
+
+func (e *studio) fitDocks(size image.Point, opts Settings) (int, int) {
 	l, r := opts.HierarchyWidth, opts.InspectorWidth
 	if l == 0 {
 		l = leftWidth(size)
@@ -57,10 +68,10 @@ func (e *studio) dockWidths(size image.Point) (int, int) {
 	if e.graph != nil || e.layout != nil || e.char.on {
 		reserve = graphWidth + 250
 	}
-	room := max(0, size.X-reserve-208-236)
-	if extra := l + r - 208 - 236; extra > room {
-		l = 208 + (l-208)*room/extra
-		r = 236 + room - (l - 208)
+	room := max(0, size.X-reserve-minHierarchy-minInspector)
+	if extra := l + r - minHierarchy - minInspector; extra > room {
+		l = minHierarchy + (l-minHierarchy)*room/extra
+		r = minInspector + room - (l - minHierarchy)
 	}
 	return l, r
 }
@@ -116,7 +127,7 @@ func (e *studio) zoom(in bool) {
 }
 
 func (e *studio) scrollView(pt image.Point, dy float32) {
-	if e.panelOpen || e.design.on || e.char.on || e.drag != nil || dy == 0 || !e.tools().WheelZoom || !pt.In(e.viewRect(e.size)) {
+	if e.assetPanel != nil || e.panelOpen || e.design.on || e.char.on || e.drag != nil || dy == 0 || !e.tools().WheelZoom || !pt.In(e.viewRect(e.size)) {
 		return
 	}
 	e.zoom((dy > 0) != e.tools().ReverseWheel)
@@ -126,7 +137,13 @@ func (e *studio) scrollView(pt image.Point, dy float32) {
 // Physical function keys map onto regular Studio actions. Clicks already
 // carry the action, so rebinding Play cannot affect the toolbar.
 func (e *studio) functionShortcut(code platform.Key) {
-	if e.char.draft != nil {
+	if e.assetPanel != nil {
+		return
+	}
+	if e.compare.run != nil {
+		return
+	}
+	if e.char.draft != nil || e.char.reimport != nil || e.char.machine != nil {
 		return
 	}
 	n := int(code-platform.KeyF1) + 1
@@ -173,13 +190,22 @@ func (e *studio) lostFocus() {
 		e.char.pose.scrubbing = false
 	}
 	e.ctrl = false
+	e.cancelDrag()
+	if e.options().SaveOnBlur && !e.panelOpen && e.play == nil && e.design.live == nil && e.conflict == nil {
+		e.savePending("Save on focus loss")
+	}
+}
+
+func (e *studio) cancelDrag() {
+	e.pendingPick = nil
+	if e.dockDrag() != nil {
+		e.stopDock(false)
+		return
+	}
 	if e.drag != nil {
 		e.drag = nil
 		e.refresh(e.current().id)
 		e.redraw()
-	}
-	if e.options().SaveOnBlur && !e.panelOpen && e.play == nil && e.design.live == nil && e.conflict == nil {
-		e.savePending("Save on focus loss")
 	}
 }
 

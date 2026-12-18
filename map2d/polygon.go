@@ -73,6 +73,27 @@ func GetPolygon(st world.Store, e world.Entity) Polygon {
 	return DefaultPolygon(mgl32.Vec2{.5, .5})
 }
 
+// PreviewVertex moves a corner to a world XY point without editing the store.
+// Return the proposed local polygon and its display geometry for this frame.
+func PreviewVertex(st world.Store, e world.Entity, index int, at mgl32.Vec2) (Polygon, Box, Silhouette, error) {
+	p := GetPolygon(st, e)
+	v := p.Vertices()
+	g, ok := world.WorldTransform(st, e)
+	c, _ := st.Get(e, physics.ColliderComponentID).(*physics.Collider)
+	if !ok || c == nil || c.Shape != physics.ShapeBox || !p.Enabled || index < 0 || index >= len(v) ||
+		g.Scale[0] == 0 || g.Scale[1] == 0 {
+		return p, Box{}, Silhouette{}, fmt.Errorf("cannot move polygon vertex")
+	}
+	f, sn, cs := tileFrame(st.ID(e), g, c)
+	d := at.Sub(f.Position)
+	v[index] = mgl32.Vec2{(cs*d[0] + sn*d[1]) / g.Scale[0], (cs*d[1] - sn*d[0]) / g.Scale[1]}
+	if err := p.SetVertices(v); err != nil {
+		return p, Box{}, Silhouette{}, err
+	}
+	_, box, _, shape, err := projectPolygon(&p, g.Scale, f, sn, cs)
+	return p, box, shape, err
+}
+
 // SetPolygon validates an edit before journaling it as one undo step.
 func SetPolygon(d *document.Document, id uuid.UUID, p Polygon) error {
 	st, _ := world.StoreOf(d.World())

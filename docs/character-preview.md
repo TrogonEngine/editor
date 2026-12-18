@@ -8,13 +8,21 @@ CGO_ENABLED=0 go run ./cmd/editor -project character/testdata -scene level.scene
 
 Press **C** to see Beacon, the sample robot. **M** chooses a morph and **−/+** changes its weight. Try **blink** or **smile**, then undo with **Ctrl+Z**. Press **F5** to audition the greeting, **Space** to pause, **Left/Right** to step one authored frame and **Home** to rewind. The mouth, brows, head and hips follow the same cursor. The bind pose sets the framing once, so the camera stays still as joints move.
 
-Press **R** to [adjust the base pose and rig slots](characters.md#edit-the-rig). Select a joint on the model and adjust its position or rotation across all lines.
+Press **R** to [adjust the base pose and rig slots](characters.md#edit-the-rig). Select a joint on the model and adjust its position or rotation across all lines. Choose [Edit skeleton](characters.md#edit-the-skeleton) to rename or reparent joints and change their rest transforms.
 
 Press **I** to [import a motion clip](characters.md#import-motion). Try **Look around** with **F5** to see the head turn while Beacon speaks.
 
 Press **K** to [edit joint rotations](characters.md#edit-body-keys) on the selected line. Use **Page Down** to jump to the next authored key.
 
 Press **F** to [edit speech, gaze, blinks and expression keys](characters.md#edit-face-keys).
+
+## Inspect the mesh
+
+Press **O** or choose **Inspect mesh** in the inspector. Choose **Profile** to look across the character or **Back** to see the reverse side. **Q/E** orbit in 15° steps and **W/S** tilt in 10° steps. **−/+** zoom out and in while the camera panel is open. The orthographic distance ranges from 12.5% to 400% of the original framing. Halving it doubles the size on screen.
+
+Choose a slot on the left and click **Part** to center the part worn in that slot. For Beacon try **Head**. To follow a joint, use the **Joint** stepper and click **Focus joint**. The target follows the animated joint origin or the center of the deformed part during playback. The rig markers use the same projection. The camera returns to the character center if a swap or edit removes the target.
+
+Press **0** in the camera panel to restore the original front view, distance and center. Press **O** again to return to morph controls. The view lasts for the session and never enters the character preset, scene or undo history. Use **Ctrl+Enter** and **Tab** to reach the camera controls from the keyboard.
 
 ## Adjust preview lighting
 
@@ -44,9 +52,11 @@ For translucent surfaces such as tinted glasses, use `alphaMode: "BLEND"`. Studi
 
 ## Limits
 
-The preview shades both sides of each triangle on the CPU with a depth buffer and a fixed front camera. It displays the resulting image in the Studio viewport. Texture transforms, additional material maps, game lighting and shadows are outside this preview.
+The preview shades both sides of each triangle on the CPU with a depth buffer and an orthographic camera facing the front by default. It displays the resulting image in the Studio viewport. Texture transforms, additional material maps, game lighting and shadows are outside this preview.
 
-The schematic view remains available automatically for unsupported or missing geometry, including the unweighted triangles in `guide.character`. Preview limits include 500,000 vertices, 500,000 triangles, 4 million position deltas and a 12 megapixel panel. Heavy overdraw also triggers the schematic fallback. Transparent surfaces can contribute up to 32 layers per pixel and 2,097,152 visible fragments per frame. Each translucent surface covering a pixel counts as one fragment unless opaque depth hides it or its alpha is zero.
+A **Schematic preview** warning identifies the source and cause when available. For example, `mesh/guide.gltf: Chassis: triangles 500400 / 500000` means adding that primitive would exceed the shared triangle limit by 400. Reduce geometry in the source export or change a part. A frame that exceeds a drawing limit can recover after zooming out, rotating, advancing the pose or resizing the panel. Preview failures leave the slot selection intact.
+
+The schematic view remains available automatically for unsupported or missing geometry, including the unweighted triangles in `guide.character`. Preview limits include 500,000 vertices, 500,000 triangles, 4 million position deltas 16,384 nodes across all sources, 4,096 joints per skin and a 12 megapixel panel with sides up to 8,192 pixels. The rasterizer counts pixels in clipped triangle bounding boxes. The frame budget is the greater of 8 million samples and 32 times the panel pixel count. The transparent pass uses the remaining budget up to 24 million samples. Transparent surfaces can contribute up to 32 layers per pixel and 2,097,152 visible fragments per frame. Each translucent surface covering a pixel counts as one fragment unless opaque depth hides it or its alpha is zero.
 
 Studio decodes each referenced image once per assembly. The maximum image dimensions are 4096 × 4096 and each image can contain up to 16 MiB of compressed data. The combined budget is 128 images, 16,777,216 decoded pixels and 32 MiB of compressed data. External images, malformed textures, missing UV sets and images over budget trigger the schematic fallback.
 

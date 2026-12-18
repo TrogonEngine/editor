@@ -11,6 +11,7 @@ const (
 
 type meshBlend struct {
 	head      []uint32
+	counts    []uint8
 	fragments []meshFragment
 }
 
@@ -23,26 +24,34 @@ type meshFragment struct {
 func (b *meshBlend) reset(pixels int) {
 	if cap(b.head) < pixels {
 		b.head = make([]uint32, pixels)
+		b.counts = make([]uint8, pixels)
 	} else {
 		b.head = b.head[:pixels]
 		clear(b.head)
+		b.counts = b.counts[:pixels]
+		clear(b.counts)
 	}
 	b.fragments = b.fragments[:0]
 }
 
-func (b *meshBlend) add(i int, z float32, col color.NRGBA, alpha float32) bool {
-	if len(b.fragments) >= maxBlendFragments {
-		return false
+func (b *meshBlend) add(i int, z float32, col color.NRGBA, alpha float32) error {
+	// Check during insertion so the offending part is still known.
+	if err := meshLimit("layers per pixel", int(b.counts[i])+1, maxBlendLayers); err != nil {
+		return err
 	}
+	if err := meshLimit("visible fragments", len(b.fragments)+1, maxBlendFragments); err != nil {
+		return err
+	}
+	b.counts[i]++
 	b.fragments = append(b.fragments, meshFragment{z, alpha, col, b.head[i]})
 	b.head[i] = uint32(len(b.fragments))
-	return true
+	return nil
 }
 
 // Sort per pixel so even intersecting triangles composite back to front.
 // Lists start with the last fragment drawn. Insert before equal depths
 // to preserve the authored order for coincident surfaces.
-func (b *meshBlend) resolve(pix []byte) bool {
+func (b *meshBlend) resolve(pix []byte) {
 	var layers [maxBlendLayers]meshFragment
 	for i, link := range b.head {
 		if link == 0 {
@@ -50,9 +59,6 @@ func (b *meshBlend) resolve(pix []byte) bool {
 		}
 		count := 0
 		for link != 0 {
-			if count == maxBlendLayers {
-				return false
-			}
 			f := b.fragments[link-1]
 			link = f.next
 			j := count
@@ -74,7 +80,6 @@ func (b *meshBlend) resolve(pix []byte) bool {
 		dst[1] = uint8(meshSRGB[int(g*4096+.5)])
 		dst[2] = uint8(meshSRGB[int(blue*4096+.5)])
 	}
-	return true
 }
 
 // The top-left rule assigns a shared edge to just one triangle. Without

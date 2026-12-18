@@ -42,7 +42,7 @@ func (e *studio) editPose(face bool) error {
 		return fmt.Errorf("add a dialogue line before editing poses")
 	}
 	c.line = min(c.line, len(lines)-1)
-	start := timelineTrack{kind: bodyTrack, name: "head"}
+	start := timelineTrack{kind: bodyTrack, name: c.ed.Preset().ProjectJoint("head")}
 	if face {
 		start = timelineTrack{kind: speechTrackKind, name: "Speech"}
 	}
@@ -55,9 +55,10 @@ func (e *studio) editPose(face bool) error {
 
 func (e *studio) loadPose(line string, wanted timelineTrack, at time.Duration) error {
 	c := &e.char
+	mute := c.pose != nil && c.pose.sample.MuteBody
 	c.pose = nil
 	asm := c.ed.Assembly()
-	body := wanted.kind == bodyTrack || wanted.clipVector()
+	body := wanted.kind == bodyTrack || wanted.motionChannel()
 	if asm == nil || body && len(asm.Joints) == 0 {
 		return fmt.Errorf("the character needs a skeleton")
 	}
@@ -70,6 +71,7 @@ func (e *studio) loadPose(line string, wanted timelineTrack, at time.Duration) e
 	if err != nil {
 		return err
 	}
+	a.MuteBody = mute && body
 	a.Seek(at)
 	v := &poseEditor{sample: a}
 	if body {
@@ -81,7 +83,11 @@ func (e *studio) loadPose(line string, wanted timelineTrack, at time.Duration) e
 	} else if err := v.faceTracks(asm); err != nil {
 		return err
 	}
-	v.track = max(0, slices.IndexFunc(v.tracks, func(t timelineTrack) bool { return t.kind == wanted.kind && t.name == wanted.name }))
+	v.track = slices.IndexFunc(v.tracks, func(t timelineTrack) bool { return t.kind == wanted.kind && t.name == wanted.name })
+	// Undo may have removed the channel. Keep its joint selected.
+	if v.track < 0 {
+		v.track = max(0, slices.IndexFunc(v.tracks, func(t timelineTrack) bool { return t.kind == bodyTrack && t.name == wanted.name }))
+	}
 	c.pose = v
 	return nil
 }
@@ -90,7 +96,7 @@ func (v *poseEditor) title() string {
 	if v.expression != nil {
 		return "Face keys"
 	}
-	if tr := v.tracks[v.track]; tr.clipVector() {
+	if tr := v.tracks[v.track]; tr.motionChannel() {
 		return humanize(string(tr.kind)) + " keys"
 	}
 	return "Body keys"
@@ -134,7 +140,7 @@ func (v *poseEditor) stepTime(dir int) time.Duration {
 	line, at := v.sample.Line(), v.sample.Cursor()
 	n := nearestFrame(at, line.FPS)
 	if t := frameTime(line, n); dir < 0 && t < at || dir > 0 && t > at {
-		if !v.tracks[v.track].clipVector() || clipTickAt(at, line.Length) != clipTickAt(t, line.Length) {
+		if !v.tracks[v.track].motionChannel() || clipTickAt(at, line.Length) != clipTickAt(t, line.Length) {
 			return t
 		}
 	}
@@ -188,11 +194,20 @@ func (e *studio) poseKey(k platform.Key, ctrl bool) error {
 	case k == platform.KeyEscape || k == platform.KeyK && v.expression == nil || k == platform.KeyF && v.expression != nil:
 		c.pose = nil
 		e.status = "Character"
-	case k == platform.KeyI && v.tracks[len(v.tracks)-1].clipVector():
-		// Jump over the rotation joints, even on a skeleton that fills
+	case v.expression == nil && a.Line().Clip != nil && k == platform.KeyB:
+		a.MuteBody = !a.MuteBody
+		return e.loadPose(a.Line().ID, v.tracks[v.track], a.Cursor())
+	case v.expression == nil && a.Line().Clip != nil && k == platform.KeyR:
+		return e.selectMotion(rotationTrack)
+	case v.expression == nil && a.Line().Clip != nil && k == platform.KeyT:
+		return e.selectMotion(translationTrack)
+	case v.expression == nil && a.Line().Clip != nil && k == platform.KeyS:
+		return e.selectMotion(scaleTrack)
+	case k == platform.KeyI && v.tracks[len(v.tracks)-1].motionChannel():
+		// Jump over the additive tracks, even on a skeleton that fills
 		// several screens. Repeated presses cycle imported channels.
 		for i := 1; i <= len(v.tracks); i++ {
-			if n := (v.track + i) % len(v.tracks); v.tracks[n].clipVector() {
+			if n := (v.track + i) % len(v.tracks); v.tracks[n].motionChannel() {
 				v.track = n
 				break
 			}
@@ -240,7 +255,7 @@ func (e *studio) changePose(action string, dir int) error {
 	if v.expression != nil {
 		return e.changeFace(action, dir)
 	}
-	if v.tracks[v.track].clipVector() {
+	if v.tracks[v.track].motionChannel() {
 		return e.changeClipPose(action, dir)
 	}
 	line, joint := v.sample.Line().ID, v.name()
@@ -287,7 +302,7 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 
 	// Keep the selected joint and time visible even on a short panel.
 	section := "Joints"
-	hasMotion := v.tracks[len(v.tracks)-1].clipVector()
+	hasMotion := v.tracks[len(v.tracks)-1].motionChannel()
 	if v.expression != nil {
 		section = "Face tracks"
 	} else if hasMotion {
@@ -299,8 +314,28 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 		room -= 40
 	}
 	if hasMotion {
-		room -= ctlH + pad
+		room -= 5*(ctlH+5) + pad
 		end := left.Max.Y - pad
+		x, z := left.Min.X+pad, left.Max.X-pad
+		top := end - 5*ctlH - 20
+		label := "Body layer on"
+		if v.sample.MuteBody {
+			label = "Body layer off"
+		}
+		p.button(image.Rect(x, top, z, top+ctlH), action{label: label, key: "B", primary: !v.sample.MuteBody}, press(platform.KeyB, false))
+		for _, item := range []struct {
+			kind trackKind
+			key  platform.Key
+			hint string
+		}{{translationTrack, platform.KeyT, "T"}, {rotationTrack, platform.KeyR, "R"}, {scaleTrack, platform.KeyS, "S"}} {
+			top += ctlH + 5
+			verb := "Edit "
+			if line.ClipKeys(v.name(), string(item.kind)) == nil {
+				verb = "Add "
+			}
+			p.button(image.Rect(x, top, z, top+ctlH), action{label: verb + string(item.kind), key: item.hint}, press(item.key, false))
+		}
+
 		p.button(image.Rect(left.Min.X+pad, end-ctlH, left.Max.X-pad, end), action{label: "Next motion track", key: "I"}, press(platform.KeyI, false))
 	}
 	count := max(1, room/rowH)
@@ -314,8 +349,8 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 			note = "1 key"
 		}
 		icon := "hierarchy"
-		if tr.clipVector() {
-			if i == first || !v.tracks[i-1].clipVector() {
+		if tr.motionChannel() {
+			if i == first || !v.tracks[i-1].motionChannel() {
 				y = p.section(left, y+4, "Imported motion", line.Clip.Name)
 			}
 			name += " · " + humanize(string(tr.kind))
@@ -379,17 +414,23 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 		state = "On key"
 	}
 	heading := "Rotation"
-	if v.expression != nil || v.tracks[v.track].clipVector() {
+	if hasMotion {
+		heading = "Body rotation"
+	}
+	if v.expression != nil || v.tracks[v.track].motionChannel() {
 		heading = humanize(string(v.tracks[v.track].kind))
 	}
-	if v.tracks[v.track].clipVector() {
+	if v.tracks[v.track].motionChannel() {
+		if v.tracks[v.track].kind == rotationTrack {
+			heading = "Clip rotation"
+		}
 		state = v.clipInterpolation() + " · " + state
 	}
 	y = p.section(mid, y+9, heading, state)
 	help := "Each step turns the joint by 5°. Adjusting a pose adds a key at the current time."
 	if v.expression != nil {
 		help = v.faceRows(row)
-	} else if v.tracks[v.track].clipVector() {
+	} else if v.tracks[v.track].motionChannel() {
 		help = v.clipRows(row)
 	} else {
 		k := v.rotation()

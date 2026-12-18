@@ -97,5 +97,13 @@ func (e *studio) paintRoute(p painter, dock image.Rectangle, y int) int {
 	p.button(image.Rect(mid+2, y, x1, y+ctlH), action{label: "Remove", off: len(r) == 1}, makeButton("remove", -1))
 	y += ctlH + 4
 	p.button(image.Rect(x0, y, x1, y+ctlH), action{icon: "play", label: "Record route"}, button{field: "route/record", do: e.recordRoute})
+	y += ctlH + 4
+	pinned := e.compare.scene == e.scene && e.compare.base != nil
+	label := "Pin route"
+	if pinned {
+		label = "Replace base"
+	}
+	p.button(image.Rect(x0, y, mid-2, y+ctlH), action{label: label}, button{field: "route/base", do: e.pinRoute})
+	p.button(image.Rect(mid+2, y, x1, y+ctlH), action{label: "Compare", off: !pinned}, button{field: "route/compare", do: e.compareRoute})
 	return y + ctlH + 8
 }

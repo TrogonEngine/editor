@@ -87,7 +87,7 @@ func (e *studio) appendDesignerAccess(s *AccessibilitySnapshot) {
 			ID: id, Role: role, Name: name, Value: value, Bounds: bounds,
 			ReadOnly: true, Disabled: disabled,
 			Selected: state.Selected || state.Checked == a11y.CheckedTrue,
-			Focused:  state.Focused && e.access.focus == "" && !e.access.inactive,
+			Focused:  state.Focused && !e.access.browsing && e.access.focus == "" && !e.access.inactive,
 		})
 	}
 	walk(win.Root(), path, clip, false)

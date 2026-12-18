@@ -36,12 +36,12 @@ A failed download or build leaves the working version available. Studio rechecks
 
 Click the gear next to the view switch or press **Ctrl+,**. Studio remembers these preferences for your user across projects. Changing them leaves the game configuration, exported files and project settings alone.
 
-Press **Ctrl+F** and type a word like `zoom` to search all 50 settings. Use the arrows beside the results count to change pages. **Esc** clears a search, then closes the panel. **Reset section** restores just the current section. **Reset all settings** restores all ten sections.
+Press **Ctrl+F** and type a word like `zoom` to search all 51 settings. Use the arrows beside the results count to change pages. **Esc** clears a search, then closes the panel. **Reset section** restores just the current section. **Reset all settings** restores all ten sections.
 
 | Section | What you can change |
 | --- | --- |
 | **Appearance** | Choose Studio, Midnight, Graphite or Contrast, choose an accent color and set interface scale from 80% to 200%. Show or hide status hints and button shortcuts separately. |
-| **Workspace** | Size the hierarchy and inspector panels. Show project-relative file paths, models and extension commands. Small windows reserve space for the viewport. |
+| **Workspace** | Resize the hierarchy and inspector panels or swap their sides. Show project-relative file paths, models and extension commands. Small windows reserve space for the viewport. |
 | **Startup** | Choose the opening view, window width and height, initial 3D camera distance and whether the title includes the project folder. Studio starts in 3D if the selected view needs a file you haven't opened. |
 | **Viewport** | Toggle the 3D floor, 2D grid, 2D axes and selection highlight. Set the vertical field of view for the editor camera. |
 | **Navigation** | Set orbit speed and direction, zoom step and mouse wheel zoom. Reverse the wheel independently. |
@@ -52,6 +52,16 @@ Press **Ctrl+F** and type a word like `zoom` to search all 50 settings. Use the 
 | **Performance** | Choose vertical sync, frame limit, preferred GPU, anti-aliasing and preview shadows for Studio. GPU selection depends on available hardware. |
 
 Most changes apply immediately. Startup settings and performance changes other than preview shadows take effect when Studio next opens. The interface scale adjusts to keep the full panel accessible in small windows. A personal theme or accent takes precedence over matching colors in `studio.live.json`. Choose **Studio** and **Theme** to follow the live colors again.
+
+### Arrange the scene panels
+
+In 2D or 3D, drag a divider to resize the hierarchy or inspector. Drag a panel title onto the other panel to swap sides. Release to save the layout. Press **Esc** to cancel. Changing window size or losing focus also cancels a drag.
+
+Open **Settings → Workspace** to adjust either width with the keyboard or turn on **Inspector on the left**. **Reset layout** restores automatic widths, the inspector on the right and 100% interface scale. Your theme, scene and other preferences stay intact. A width set in **Project settings → Workspace** takes priority. Choose **Inherit** there to resize that panel locally.
+
+Studio keeps the preferred widths in logical points. When a smaller display needs more room for the scene, both docks shrink without overwriting their saved sizes. The character view keeps its own panel order.
+
+### Saving and recovery
 
 **Ctrl+S** saves edits across all open views. Autosave starts its timer with the first unsaved change and waits for a pause in input. It skips Play, auditions, gestures, open settings, unresolved conflicts and unfinished look drafts. Use Ctrl+S to save a look draft. If a screen or preset changes on disk, Studio keeps your edits open and leaves the other version alone. Only a second manual save can confirm replacing a changed screen.
 
@@ -133,6 +143,8 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | Click, Tab | Select a marker |
 | Ctrl+click | Add a marker to the selection, or remove it |
 | Drag | Move freely or snap to the configured grid. Release is one undo step and Esc cancels. |
+| G, T, S | Show 3D Move, Rotate or Scale handles. Press the same key again to hide them. |
+| L | Switch between world axes at the selection centre and local axes at the active object |
 | Arrows, Page Up/Down | Move by one step |
 | Q/E, +/− | Orbit and zoom |
 | Ctrl+N | Add a marker |
@@ -141,9 +153,53 @@ The switch at the top moves between the 3D, 2D, Screen and Character views. The 
 | Ctrl+, | Open personal Studio settings |
 | Ctrl+. | Open Project settings |
 | Ctrl+Tab | Switch scenes |
+| Ctrl+I | Open or close Fields for an authored 3D selection |
 | F5 | Play or stop |
 | V, U, C | 2D, screen and character views |
+| Ctrl+Shift+Enter | [Browse scene objects or canvas widgets](docs/accessibility.md#scene-and-canvas-objects) with Tab and the arrow keys |
 | Ctrl+Enter | [Focus Studio controls](docs/accessibility.md), then Tab through actions and press Enter to activate |
+
+## Edit position, colour and asset references
+
+Select an authored object in a 3D scene and choose **Fields** in the Inspector, or press **Ctrl+I**. The left panel shows asset sources and the right panel shows the selection. **Back** returns to the hierarchy. Layouts, generated objects, terrain and prefab instances use their own controls.
+
+- Drag a position or colour value horizontally to adjust it by 0.01 per logical pixel. A click lets you type a number or an expression such as `1,25*2`. Press **Enter** to apply. When the selection contains both a parent and a child, position edits affect the selected roots. The child follows the parent.
+- For mesh instances, drag the swatch to adjust red, green and blue together, or type six sRGB hex digits. Hex edits preserve the HDR multiplier and alpha. The four numeric channels use linear values. Dragging adjusts each object's original value. Typing sets an absolute value.
+- Drag a glTF source onto **Mesh** to assign its `mesh/0` subasset, or a material file onto **Material**. Use **Ctrl+Enter**, then **Tab** and **Enter** to activate a source from the keyboard. Studio checks the imported asset in the background. Changing the selection or scene discards the pending assignment. To add a complete model with its hierarchy, return to the normal **Models** list.
+
+Release commits a drag as one edit. **Esc**, losing focus or resizing during a gesture discards the preview. Use the toolbar undo and redo controls or **Ctrl+Z** and **Ctrl+Y**. Saving and reopening retains the history, including which default fields the source left out.
+
+## Transform a 3D selection
+
+Click a visible mesh in the 3D viewport to select it. A click through an opening selects the object behind it. The grid lets clicks through, and the transform handles take priority. Use **Ctrl+click** in the viewport or hierarchy to select multiple objects.
+
+Studio reads the mesh ID at the physical pointer pixel on demand. Selection takes effect on the next update, including any drag or release since the press. Resizing the panel, switching scenes or losing focus cancels a pending pick. Hosts without ID readback use oriented bounds. The 2D canvas keeps its own hit testing.
+
+Press **F** to frame the active object. Drag any selected marker to translate the group on a horizontal plane. For precise work choose a tool under **Transform** in the Inspector.
+
+- **Move** uses the labelled X, Y and Z handles. The outlined squares move in the plane perpendicular to the matching axis. When a constraint points straight at the camera, use **Q** or **E** to orbit until it is visible. Grid snapping uses the current axes.
+- **Rotate** uses the coloured rings. When a ring is edge-on, drag along the visible line. The status bar shows the angle in degrees.
+- **Scale** applies the same positive factor on all axes. Drag the square up and right to grow, down and left to shrink. Mirrored objects keep their handedness.
+
+**World** turns and scales around the centre of the selected positions. **Local** uses the last active object's position and orientation. The inspector's X, Y and Z steppers still edit the active object's parent-relative coordinates.
+
+Dragging previews the entire hierarchy. When a parent and child are selected together, the child follows its parent once. Release commits one undo step, even after a save and reopen. **Esc** or losing focus cancels. Locked selections and non-invertible parent transforms prevent the edit. Direct manipulation requires **Drag to move**. Generated graph overrides, terrain tools and Play keep their own controls.
+
+## Compare prefab properties
+
+From this directory, try the three copies in [examples/prefabs](examples/prefabs) on a temporary project.
+
+```sh
+project=$(mktemp -d)
+cp -R examples/prefabs/. "$project/"
+go run ./cmd/editor -project "$project" -scene lamps.scene
+```
+
+Select **Source** and open **Prefab properties**. Each property shows the immediate prefab's base value, any local override and the resolved value used by Play. Change a colour channel. **Revert** removes just that property's override. **Review** shows which copies would inherit the new value in open and unopened scenes. Look for **Nested** and the unchanged green **Custom**. **Cancel** keeps your edit local.
+
+**Promote** stages the change. **Ctrl+S** saves it with the scene. After reopening, **Ctrl+Z** restores the previous source and returns the selected edit to a local override. Save again to write the restored source. Promoting a member of a nested variant updates that variant. It leaves the inner prefab alone.
+
+Keep each project prefab and its GUID sidecar together, for example `lamp.prefab` and `lamp.prefab.meta`. Studio scans regular project files outside hidden directories. A missing dependency stops expansion and leaves the authored instance on disk. Restore the file and its original sidecar before reopening. Review again after changing a scene. References to prefab-local IDs are read-only in this view.
 
 ## Play
 
@@ -168,13 +224,55 @@ without saving: [assets](https://github.com/TrogonEngine/assets#work-in-blender-
 Studio writes a `.meta` file with a lasting ID beside each file in `assets`.
 Commit it with the file.
 
+## Review asset links and move files
+
+Open **Assets** beside the 3D hierarchy. Select a project file to see what it uses and which documents use it. **Broken** lists missing files, GUIDs, part nodes and unreadable documents. **Orphans** lists files without known consumers. A game might load any of them from code.
+
+Save outstanding edits. Enter a new project-relative path in an existing folder and choose **Review**. Inspect the consumers and path edits before choosing **Move**. **Cancel** discards the proposal. The source keeps its extension, library and GUID sidecar. For example, moving a texture leaves material GUIDs alone. Moving a glTF hair model updates the paths in character presets while keeping each `#node` suffix. The scanner also reads scene and prefab bindings, glTF and GLB buffers and images, WGSL includes, character audio and clip paths, and project startup paths.
+
+To try it from this directory with two characters, use a disposable copy.
+
+```sh
+project=$(mktemp -d)
+cp -R character/testdata/. "$project/"
+cp "$project/guide.character" "$project/friend.character"
+go run ./cmd/editor -project "$project" -scene level.scene
+```
+
+Select `parts/hair_a.gltf` and enter `parts/wavy.gltf`. Review should list both character files. To inspect the same project offline, close Studio and use the commands below on a fresh copy or after cancelling the review.
+
+```sh
+go run ./cmd/editor -project "$project" -asset-links
+go run ./cmd/editor -project "$project" -move-asset parts/hair_a.gltf parts/wavy.gltf
+```
+
+Neither command writes to the project. Inspect the JSON, then substitute the returned `Token` for `TOKEN` to confirm the exact proposal.
+
+```sh
+go run ./cmd/editor -project "$project" -move-asset parts/hair_a.gltf -confirm-move TOKEN parts/wavy.gltf
+```
+
+Studio scans regular files outside hidden directories. Unknown game components, references embedded in scripts and custom file formats are outside this index. Unreadable supported documents prevent a complete review. Keep affected documents closed while using the offline command. Use version control for history. Move checks for stale inputs and rolls back publication errors, but multiple file renames can be interrupted by a process or machine failure.
+
+## Replace a material
+
+Run the following from the editor module. The target is an existing path under the project's `assets` directory. Keep the replacement source outside the watched directory. The command runs without a Studio window.
+
+```sh
+go run ./cmd/editor -project /path/to/project -reimport-material room/wall.material /path/to/revised.material
+```
+
+The command reads the proposed file, converts it, samples its textures and renders a thumbnail. A missing texture, invalid material or conflicting edit stops publication. **Ctrl+C** cancels before the final rename. Repeat the same command to retry. Success prints the unchanged GUID and target path. The existing sidecar and all its settings stay in place. A running Studio receives the normal file change event.
+
+Editor integrations can call `browser.ReimportMaterial` on the asset worker. Serialize writes to each target. The optional progress function runs on that worker. Keep the current thumbnail until the call returns a new one successfully. A cancellation after the rename cannot roll back the committed edit.
+
 ## Terrain
 
 **Terrain** under the hierarchy gives the scene a generated world, and the viewport shows it in place of the grid. The inspector's −/+ buttons change the seed, the view distance and the rest, each as one undo step. Settings that do not go together are explained there. New markers and models land on the ground. The scene keeps the settings, not the triangles: a game draws and stands on the same ground with the [terrain plugin](https://github.com/TrogonEngine/worlds). Pass your own to Studio for your colours and trees.
 
 ## 2D maps
 
-V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. Select Player and choose **Record route**. Move with Left and Right, jump with Space and use Down to drop through [one-way platforms](docs/2d.md#one-way-platforms). Keep the route with F5 or discard it with Esc. The inspector edits individual inputs and durations. F5 replays the route through 2D physics. See [2D maps](docs/2d.md) for saving, undo and replay checks.
+V shows the XY plane (try `-scene scenes/platform.scene`). Ctrl+N, Ctrl+G and Ctrl+P add a tile, a goal and the player as physics colliders and a character. Select Player to [tune movement](docs/2d.md#tune-a-character) or choose **Record route**. Move with Left and Right, jump with Space and use Down to drop through [one-way platforms](docs/2d.md#one-way-platforms). Keep the route with F5 or discard it with Esc. The inspector edits individual inputs and durations. F5 replays the route through 2D physics. See [2D maps](docs/2d.md) for saving, undo and replay checks.
 
 Try `-scene scenes/slope.scene` to [edit a convex collider](docs/2d.md#convex-polygons). Select the ramp and adjust its vertices. F5 runs the player up the slope.
 
@@ -190,12 +288,14 @@ Press C for the [character view](docs/characters.md). Try the [skinned robot](do
 
 - `[` and `]` swap the part in the selected slot as one undo step. A part with another bind pose, or without its attachment, is refused with the reason.
 - M and −/+ set morph values.
-- R opens the [rig editor](docs/characters.md#edit-the-rig) for slots, attachments and the base pose.
+- G opens the [animation graph](docs/animation-graph.md). Edit states and transitions, try inputs on the character and capture playback during a fade.
+- J opens [Review reimport](docs/characters.md#review-a-reimport) to map references changed by a new export. Simulate before saving.
+- R opens the [rig editor](docs/characters.md#edit-the-rig) for slots, attachments and the base pose. Choose [Edit skeleton](docs/characters.md#edit-the-skeleton) to change joint names, parents and rest transforms.
 - H opens [preview lighting](docs/character-preview.md#adjust-preview-lighting) on a visible mesh. Changes last for the session.
 - F opens the [face timeline](docs/characters.md#edit-face-keys) for speech cues, gaze targets, blinks and expressions.
 - Enter edits the selected dialogue line. Ctrl+N adds one. Each applied change is one undo step.
 - I opens the [motion clip picker](docs/characters.md#import-motion). F5 previews a clip and stops playback. Enter applies it.
-- K opens the [body key editor](docs/characters.md#edit-body-keys). Select a joint, drag the time bar and adjust its rotation. Press I in the timeline to edit [translation and scale](docs/clip-edit.md) on imported tracks.
+- K opens the [body key editor](docs/characters.md#edit-body-keys). Select a joint, drag the time bar and adjust its rotation. Press I in the timeline to edit [translation, rotation and scale](docs/clip-edit.md) on imported tracks. Press B to compare with the body layer off.
 - F5 auditions a dialogue line on a copy, with Ogg Vorbis speech, face, gaze and body.
 
 Source files are never written.
@@ -205,6 +305,7 @@ Source files are never written.
 A scene can attach a [procedural graph](procgraph) (try `-scene scenes/grove.scene`). The panel beside the viewport lists its nodes and the first invalid edge, with both node IDs and pin types.
 
 - `[`, `]` or a click picks a node. A click on the invalid edge selects the node that takes it.
+- Select a generated instance and click **Trace cell**. Blue markers show other outputs from that cell. **Previous operation** steps back through the input pins, including nested nodes. The status line shows graph coordinates before hand edits. Changing selection hides the highlight and a successful rerun clears the trace.
 - R reads the graph file again and regenerates only what depends on the change. It never edits the scene.
 - Generated instances move like markers. A moved one keeps its place. If the graph stops generating it, it stays as an orphan until Del releases the edit.
 - Ctrl+B bakes the preview into the scene as one undo step. Play refuses it.
@@ -230,3 +331,39 @@ GOWORK=off CGO_ENABLED=0 go test -short ./...
 Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
 
 No license has been chosen for this module yet.
+
+## Live Go preview
+
+From this module, point Studio at a trusted Go main package. Use a copy of the minimal project if you want to keep its scene and journal untouched.
+
+```sh
+project=$(mktemp -d)
+cp -R examples/minimal/. "$project/"
+go run ./cmd/editor -project "$project" -preview ./examples/live
+```
+
+Choose **Run Go** in the scene view or press the Play shortcut (F5 by default). Move the bird with A/D or the arrow keys. Hold Space or the primary mouse button to climb. Change `sky` in [the example](examples/live/main.go) and save. Studio watches the package tree, coalesces saves and runs `go build -buildvcs=false -mod=readonly` in a worker. The status bar shows the PID, build time and time from launch to first frame. Escape, Stop or the Play shortcut returns to editing. With no `-preview`, scene Play still uses the ordinary scene copy. Screen and character modes retain their own previews.
+
+The directory is relative to the editor launch directory. Only pass code you trust. The build inherits the toolchain environment, including Go's cache and workspace selection. The executable inherits user permissions and runs in the project directory with the scene path list in `TROGON_SCENE`. The game decides how to load those files. Unsaved editor state stays in Studio. Go and native source changes under the selected tree trigger rebuilds. To pick up changes outside it, stop and start Play again.
+
+Use [preview.Run](preview/run.go) with your existing app and a drawing callback. Register core plugins exactly as for a standalone game. The child receives input through the normal snapshot and paints packed RGBA frames at up to 60 requests per second. The host accepts up to 4096 pixels per axis and 4096 × 2160 pixels in total. Reserve stdout for frames and log to stderr. A process that misses a three-second frame deadline is terminated. The last good game keeps playing during compilation or a failed first frame. Each successful replacement starts a new simulation, restores held buttons, and closes the old game's input for graceful shutdown. Both processes can briefly coexist. Make external saves and exclusive resources safe for this overlap.
+
+On Linux with util-linux, `-preview-memory 2147483648` sets a hard 2 GiB virtual address space ceiling per game process, including its Go runtime reservations. The build and Studio run outside that ceiling. Zero inherits existing limits. The SDK's process plugins can have separate limits and restart independently. Plugins compiled into a shared process share its failure and memory boundaries.
+
+### Manage live plugins in Studio
+
+To expose workers in the right dock, pass the same live handles used to create the app to `preview.Run`. Games that pass no workers keep the scene inspector.
+
+```go
+app := core.NewApp(player, navigation, audio)
+return preview.Run(app, draw, navigation, audio)
+```
+
+Each worker implements [control.Worker](preview/control/control.go). The SDK’s `plugin.Live` implements this interface directly. Register each handle in the app and supply the last committed game state to its `Apply` method between frames, including when recovering a stopped worker. The editor sends requests to the preview. The game owns the replacement and decides when to adopt it.
+
+- Select a row under **Live plugins**. The inspector shows the PID, accepted generation, build and startup duration, and the last resident and peak samples when enabled. PID zero appears as a stopped worker.
+- **Rebuild plugin** stages the selected package, including after a crash. A failed build or restore leaves the active generation in place.
+- On Linux, the resident controls move in 32 MiB steps and the virtual controls in 128 MiB steps. Starting from zero selects 64 MiB and 2048 MiB respectively. Zero turns off resident monitoring or inherits the parent’s virtual ceiling. **Reset** discards the draft. **Apply** stages both limits together. The game must accept the replacement before they take effect. The limits last for this preview session.
+- **Ctrl+Enter** focuses the selected worker. Navigate with Tab, Shift+Tab or arrows. Enter activates a control. Escape leaves control navigation, then Escape stops Play.
+
+The preview accepts at most 64 explicitly exposed workers with stable, unique IDs of up to 128 UTF-8 bytes. It rejects empty IDs, surrounding whitespace and control characters. Status reports travel on the frame pipe. A command identifies a slot, PID and generation. The host also checks the preview PID and worker ID before queuing it. Worker source paths and executable paths are never taken from an inspector command.

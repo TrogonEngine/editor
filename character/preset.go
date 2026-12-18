@@ -31,6 +31,8 @@ type Preset struct {
 	// left empty, such as glasses, is an attachment not worn. BindPose is
 	// the skeleton every part must share; empty adopts the first source's.
 	Rig characters.Rig `json:"rig"`
+	// Skeleton contains ordered, project-local edits to the source hierarchy.
+	Skeleton []JointEdit `json:"skeleton,omitempty"`
 	// Offsets adjust the shared base pose without rebinding any part.
 	Offsets map[string]JointOffset `json:"joint_offsets,omitempty"`
 	// Library is the project-relative folder of part sources the editor
@@ -41,6 +43,7 @@ type Preset struct {
 	Parts   []string           `json:"parts"`
 	Weights map[string]float64 `json:"weights,omitempty"`
 	Lines   []Line             `json:"lines,omitempty"`
+	Machine *Machine           `json:"machine,omitempty"`
 }
 
 // Line is one dialogue line and its performance. Times are absolute from

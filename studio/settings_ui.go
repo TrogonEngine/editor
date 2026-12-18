@@ -40,7 +40,7 @@ func durationLabel(seconds int) string {
 	return fmt.Sprintf("%d sec", seconds)
 }
 
-const settingsRows = 5
+const settingsRows = 6
 
 func (e *studio) searchText(r rune) {
 	if d := e.draft; d != nil && d.input != nil && unicode.IsPrint(r) {
@@ -253,6 +253,12 @@ func (e *studio) paintSettings(p painter) {
 			}
 		} else {
 			switch page.icon {
+			case "panel":
+				notice = "Drag a scene panel title to swap sides."
+				p.button(image.Rect(edge-276, y+75, edge-140, y+103), action{label: "Reset layout"}, button{field: "settings/layout-reset", do: func() {
+					opts.HierarchyWidth, opts.InspectorWidth, opts.InspectorLeft, opts.ScalePercent = 0, 0, false, 100
+					e.change(opts)
+				}})
 			case "screen":
 				notice = "These defaults apply the next time Studio opens."
 			case "meter":
@@ -264,12 +270,20 @@ func (e *studio) paintSettings(p painter) {
 			}
 		}
 	}
-	p.text(image.Rect(left, y+70, edge-136, y+108), notice, theme.Small, theme.Quiet, false)
+	noticeEnd := edge - 136
+	if e.draft == nil && page.icon == "panel" && e.query == "" {
+		noticeEnd = edge - 282
+	}
+	p.text(image.Rect(left, y+70, noticeEnd, y+108), notice, theme.Small, theme.Quiet, false)
 	p.hline(left, edge, y+116, theme.Seam)
+	rowHeight := 72
+	if len(rows) > 5 {
+		rowHeight = 60
+	}
 	for i, row := range rows {
-		cy := y + 152 + i*72
+		cy := y + 116 + rowHeight/2 + i*rowHeight
 		if i > 0 {
-			p.hline(left, edge, cy-36, theme.Seam)
+			p.hline(left, edge, cy-rowHeight/2, theme.Seam)
 		}
 		if e.picking() {
 			e.paintChoice(p, row, left, edge, cy)

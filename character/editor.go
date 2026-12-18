@@ -90,6 +90,7 @@ func (e *Editor) Edit(label string, change func(*Preset) error) error {
 	if err := change(p); err != nil {
 		return err
 	}
+	p.invalidateCheckpoint(e.preset)
 	if err := p.check(); err != nil {
 		return err
 	}
@@ -117,9 +118,12 @@ func (e *Editor) Swap(slot, id string) (dropped []string, err error) {
 		if err != nil {
 			return nil, err
 		}
-		imp, _, err := importSource(e.fsys, e.preset.Rig, src)
+		imp, _, err := importSource(e.fsys, e.preset.sourceRig(), src)
 		if err != nil {
-			return nil, err
+			if i := slotIndex(e.preset, slot); i >= 0 && e.preset.Rig.Slots[i].Attach != "" {
+				return nil, fmt.Errorf("part %q for slot %q at joint %q: %w", id, slot, e.preset.Rig.Slots[i].Attach, err)
+			}
+			return nil, fmt.Errorf("part %q for slot %q: %w", id, slot, err)
 		}
 		i := slices.IndexFunc(imp.Parts, func(p characters.Part) bool { return p.ID == id })
 		if i < 0 {
@@ -145,7 +149,7 @@ func (e *Editor) Swap(slot, id string) (dropped []string, err error) {
 		}
 		p.Parts = parts
 		// Weights of morphs that went with the old part go too.
-		asm, err := Assemble(e.fsys, &Preset{SchemaVersion: 1, ID: p.ID, Rig: p.Rig, Parts: parts})
+		asm, err := Assemble(e.fsys, &Preset{SchemaVersion: 1, ID: p.ID, Rig: p.Rig, Skeleton: p.Skeleton, Parts: parts})
 		if err != nil {
 			return err
 		}

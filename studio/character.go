@@ -31,21 +31,25 @@ const keyCharacter = platform.KeyC
 const weightStep = 0.05
 
 type characterView struct {
-	showLight bool
-	rig       *rigEditor
-	pose      *poseEditor
-	clips     *clipPicker
-	voice     *speechTrack
-	mesh      characterMesh
-	draft     *dialogueDraft
-	ed        *character.Editor
-	on        bool
-	slot      int            // the selected rig slot
-	pick      map[string]int // the candidate each slot's [ and ] last tried
-	morph     int            // the selected morph control
-	line      int            // the selected dialogue line
-	aud       *character.Audition
-	problem   string // why the last swap was refused
+	showCamera  bool
+	cameraJoint string
+	showLight   bool
+	reimport    *reimportView
+	machine     *machineView
+	rig         *rigEditor
+	pose        *poseEditor
+	clips       *clipPicker
+	voice       *speechTrack
+	mesh        characterMesh
+	draft       *dialogueDraft
+	ed          *character.Editor
+	on          bool
+	slot        int            // the selected rig slot
+	pick        map[string]int // the candidate each slot's [ and ] last tried
+	morph       int            // the selected morph control
+	line        int            // the selected dialogue line
+	aud         *character.Audition
+	problem     string // why the last swap was refused
 }
 
 // openCharacter opens -character, if given.
@@ -78,9 +82,11 @@ func (e *studio) characterKey(key platform.Key, ctrl bool) {
 		err = e.rigKey(key, ctrl)
 	case c.pose != nil && e.play == nil && key != keyCharacter:
 		err = e.poseKey(key, ctrl)
+	case !ctrl && (c.pose == nil || e.play != nil) && c.cameraKey(key):
 	case c.clips != nil && e.play == nil && !ctrl && key != keyCharacter && key != platform.KeyH:
 		e.clipKey(key)
 	case !ctrl && key == platform.KeyH && (c.pose == nil || e.play != nil):
+		c.showCamera = false
 		c.showLight = !c.showLight
 	case key == keyCharacter:
 		if e.play != nil {
@@ -98,6 +104,10 @@ func (e *studio) characterKey(key platform.Key, ctrl bool) {
 		err = e.auditionKey(key)
 	case ctrl && key == platform.KeyS:
 		e.save()
+	case !ctrl && key == platform.KeyG:
+		e.openMachine()
+	case !ctrl && key == platform.KeyJ:
+		e.reviewCharacter()
 	case !ctrl && key == platform.KeyR:
 		err = e.openRig()
 	case !ctrl && (key == platform.KeyK || key == platform.KeyF):
@@ -134,12 +144,12 @@ func (e *studio) characterKey(key platform.Key, ctrl bool) {
 	case key == platform.KeyDelete:
 		err = e.swapPart(c.slotID(), "")
 	case key == platform.KeyM:
-		c.showLight = false
+		c.showLight, c.showCamera = false, false
 		if n := len(e.controls()); n > 0 {
 			c.morph = (c.morph + 1) % n
 		}
 	case key == platform.KeyMinus || key == platform.KeyEqual:
-		c.showLight = false
+		c.showLight, c.showCamera = false, false
 		dir := 1.0
 		if key == platform.KeyMinus {
 			dir = -1
@@ -260,6 +270,9 @@ func (e *studio) toggleAudition() error {
 	if err != nil {
 		return fmt.Errorf("cannot audition    /    %w", err)
 	}
+	if c.pose != nil {
+		aud.MuteBody = c.pose.sample.MuteBody
+	}
 	p, err := e.scene.StartPreview(func(world.Store, uint64) error { return aud.Step() })
 	if err != nil {
 		return err
@@ -327,6 +340,14 @@ func partTint(id string) uint32 {
 func (e *studio) paintCharacter(p painter) {
 	c := &e.char
 	dock, mid, side := e.docks(p.size)
+	if c.machine != nil {
+		e.paintMachine(p, dock, mid, side)
+		return
+	}
+	if c.reimport != nil {
+		e.paintReimport(p, dock, mid, side)
+		return
+	}
 	if c.rig != nil && e.play == nil {
 		e.paintRig(p, dock, mid, side)
 		return
@@ -341,7 +362,7 @@ func (e *studio) paintCharacter(p painter) {
 	// Slots, then the selected slot's library parts.
 	slot := c.slotID()
 	y := p.panel(dock, "Character", pre.ID) + 6
-	room := max(1, (dock.Max.Y-y-2*ctlH-3*pad-100)/rowH)
+	room := max(1, (dock.Max.Y-y-3*ctlH-3*pad-100)/rowH)
 	first := c.slot / room * room
 	for i := first; i < min(first+room, len(pre.Rig.Slots)); i++ {
 		s := pre.Rig.Slots[i]
@@ -361,6 +382,10 @@ func (e *studio) paintCharacter(p painter) {
 		p.button(image.Rect(pad, bottom+pad, dock.Max.X-pad, bottom+pad+ctlH), action{icon: "panel", label: "Edit rig", key: "R", off: asm == nil || c.clips != nil}, press(platform.KeyR, false))
 		bottom -= ctlH + 5
 		p.button(image.Rect(pad, bottom+pad, dock.Max.X-pad, bottom+pad+ctlH), action{icon: "refresh", label: "Next part", key: "]"}, press(platform.KeyRightBracket, false))
+		bottom -= ctlH + 5
+		split := dock.Dx() / 2
+		p.button(image.Rect(pad, bottom+pad, split-2, bottom+pad+ctlH), action{label: "Review", key: "J", off: c.clips != nil}, button{field: "reimport/open", do: e.reviewCharacter})
+		p.button(image.Rect(split+2, bottom+pad, dock.Max.X-pad, bottom+pad+ctlH), action{label: "Graph", key: "G", off: asm == nil || c.clips != nil}, button{field: "machine/open", do: e.openMachine})
 	}
 	y = p.section(dock, y+8, "Parts for "+slot, "")
 	cands, err := c.ed.Candidates(slot)
@@ -402,10 +427,12 @@ func (e *studio) paintCharacter(p painter) {
 	}
 
 	e.paintFigure(p, e.viewRect(p.size))
-	if c.showLight && len(c.mesh.sources) > 0 {
+	if c.showCamera && asm != nil && len(c.mesh.sources) > 0 {
+		e.paintCamera(p, side)
+	} else if c.showLight && asm != nil && len(c.mesh.sources) > 0 {
 		e.paintLight(p, side)
 	} else {
-		c.showLight = false
+		c.showLight, c.showCamera = false, false
 		e.paintMorphs(p, side, slot)
 	}
 	e.paintDialogue(p, mid)
@@ -448,6 +475,8 @@ func (e *studio) paintMorphs(p painter, dock image.Rectangle, slot string) {
 	if len(c.mesh.sources) > 0 {
 		bottom -= ctlH
 		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{label: "Preview lighting", key: "H"}, press(platform.KeyH, false))
+		bottom -= 6 + ctlH
+		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{label: "Inspect mesh", key: "O"}, press(platform.KeyO, false))
 		bottom -= 6
 	}
 	count := max(1, (bottom-y)/31)
@@ -595,28 +624,39 @@ func shade(c uint32, k float64) color.NRGBA {
 // the controls and audition usable with metadata-only part sources.
 func (e *studio) paintFigure(p painter, r image.Rectangle) {
 	c := &e.char
+	e.drawCharacter(p, r, c.ed.Assembly(), c.displayedPose(), &c.mesh, c.slotID())
+}
+
+func (e *studio) drawCharacter(p painter, r image.Rectangle, asm *character.Assembly, pose *character.Audition, mesh *characterMesh, slot string) {
 	p.styled(r, style.Style{Fill: style.Brush{Top: style.RGB(0x2a2e32), Bottom: style.RGB(0x1b1e21)}})
-	asm := c.ed.Assembly()
+
 	if asm == nil {
 		return
 	}
 	weight := map[string]float64{}
-	for _, w := range e.controls() {
+	var weights []characters.Weight
+	if pose != nil {
+		weights = pose.Face.Weights
+	} else {
+		weights = asm.Controls()
+	}
+	for _, w := range weights {
 		weight[w.Morph] = w.Value
 	}
-	if c.mesh.paint(e.root, asm, c.displayedPose(), weight, p, r) {
+	if mesh.paint(e.root, asm, pose, weight, p, r) {
 		return
 	}
+	defer mesh.paintIssue(p, r)
 	var head characters.Angles
 	var eyes characters.Angles
-	if a := c.displayedPose(); a != nil {
+	if a := pose; a != nil {
 		head, eyes = a.Head(), a.Face.Eyes
 	}
 	u := max(4, min(r.Dx()/16, r.Dy()/23))
 	cx, top := (r.Min.X+r.Max.X)/2, r.Min.Y+r.Dy()/2-10*u
 	hx := cx - int(math.Round(math.Sin(head.Yaw)*float64(2*u)))
 	hy := top + u - int(math.Round(math.Sin(head.Pitch)*float64(2*u)))
-	slot := c.slotID()
+
 	// part draws a volume lit from above if its slot is worn. The selected
 	// slot gets a jade line around it.
 	part := func(s string, b image.Rectangle, radius int) {

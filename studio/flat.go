@@ -165,6 +165,23 @@ func (e *studio) paintFlat(p painter) {
 			p.hline(r.Min.X, r.Max.X, r.Min.Y, up(q.Color.R)<<16|up(q.Color.G)<<8|up(q.Color.B))
 		}
 	}
+	if r := e.compare.run; r != nil && r.Done() {
+		f := r.Frames[e.compare.at]
+		marker := func(s map2d.Sample, radius int, col uint32) {
+			if s.Ended {
+				return
+			}
+			pos := s.Player.Position
+			if s.Body.ID != (uuid.UUID{}) {
+				pos = s.Body.Position
+			}
+			pt := c.Pixels(scene2d.Rect{X: pos[0], Y: -pos[1]}).Min
+			outline(func(rect image.Rectangle, col uint32) { p.fill(rect.Intersect(vp), col) }, image.Rect(-radius, -radius, radius, radius).Add(pt), col, 2)
+		}
+		marker(f.Base, 8, theme.Jade)
+		marker(f.Edited, 5, theme.Orange)
+		return
+	}
 	if !e.options().Highlight {
 		return
 	}
@@ -182,8 +199,12 @@ func (e *studio) paintFlat(p painter) {
 		if n := e.current(); n.shape.Count >= 3 && e.play == nil {
 			t := projectTile(c, s.Sprites[e.selected].Rect, n.shape)
 			at := e.vertex.at(n.id, t.count)
-			for i, v := range t.points[:t.count] {
-				x, y := int(math.Round(t.x+v[0])), int(math.Round(t.y-v[1]))
+			if d := e.drag; d != nil && d.vertex != nil && d.vertex.err != nil {
+				d.vertex.paintError(t, at, vp, clipped)
+			}
+			for i := range t.count {
+				pt := t.handle(i)
+				x, y := pt.X, pt.Y
 				radius, ink := 3, uint32(theme.Bright)
 				if i == at {
 					radius, ink = 5, theme.Orange
@@ -293,7 +314,7 @@ func (e *studio) rows() []fieldRow {
 			continue
 		}
 		ct, _ := st.Types().ByID(f.Component)
-		if f.Component == map2d.PlatformComponentID || f.Component == map2d.PolygonComponentID || f.Component == map2d.ProjectionComponentID {
+		if f.Component == map2d.MovementComponentID || f.Component == map2d.PlatformComponentID || f.Component == map2d.PolygonComponentID || f.Component == map2d.ProjectionComponentID {
 			continue // These have dedicated controls above the field list.
 		}
 		if n.shape.Count >= 3 && f.Component == physics.ColliderComponentID {

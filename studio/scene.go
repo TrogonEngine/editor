@@ -52,11 +52,12 @@ const (
 // Stop or a failure discards it, so nothing played reaches the authored
 // scene, its journal or the recovery session.
 type session struct {
-	scene    *project.Scene
-	play     *project.Preview
-	nodes    []node
-	selected int
-	vertex   vertexSelection
+	movementFor uuid.UUID // player whose movement inspector is open
+	scene       *project.Scene
+	play        *project.Preview
+	nodes       []node
+	selected    int
+	vertex      vertexSelection
 	// group holds a multiple selection in the order it was picked. It is
 	// empty while only the current node is selected.
 	group []uuid.UUID

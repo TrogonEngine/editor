@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"math"
 	"os"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -30,20 +31,21 @@ type meshNode struct {
 	bind, world mgl32.Mat4
 }
 type meshPart struct {
-	node    int
-	color   uint32
-	texture *meshTexture
-	hidden  bool
-	unlit   bool
-	blend   bool
-	alpha   float32
-	base    [][3]float32
-	posed   []vec
-	indices []uint32
-	targets []meshMorph
-	joints  [][4]uint16
-	weights [][4]float32
-	skin    []meshJoint
+	source, slot string
+	node         int
+	color        uint32
+	texture      *meshTexture
+	hidden       bool
+	unlit        bool
+	blend        bool
+	alpha        float32
+	base         [][3]float32
+	posed        []vec
+	indices      []uint32
+	targets      []meshMorph
+	joints       [][4]uint16
+	weights      [][4]float32
+	skin         []meshJoint
 }
 type meshJoint struct {
 	node            int
@@ -64,7 +66,7 @@ func (meshNoFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
 func readCharacterMesh(root string, a *character.Assembly) ([]*meshSource, error) {
 	files := make(map[string]*meshSource)
 	var sources []*meshSource
-	budget := meshBudget{nodes: 16384, vertices: 500000, indices: 1500000, deltas: 4000000}
+	var budget meshBudget
 	for _, part := range a.Parts {
 		file, _, err := character.SplitPart(part.ID)
 		if err != nil {
@@ -82,9 +84,9 @@ func readCharacterMesh(root string, a *character.Assembly) ([]*meshSource, error
 		}
 		doc := new(gltf.Document)
 		if err := gltf.NewDecoderFS(bytes.NewReader(data), meshNoFS{}).Decode(doc); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		src, err := budget.source(doc, file, a.Parts)
+		src, err := budget.source(doc, file, a.Parts, a.Skeletons[file])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
@@ -95,43 +97,21 @@ func readCharacterMesh(root string, a *character.Assembly) ([]*meshSource, error
 }
 
 type meshBudget struct {
-	nodes, vertices, indices, deltas int
-	pixels, compressed               int
-	images                           map[*gltf.Image]*image.NRGBA
+	nodes, vertices, triangles, deltas int
+	pixels, compressed                 int
+	images                             map[*gltf.Image]*image.NRGBA
 }
 
-func (b *meshBudget) source(d *gltf.Document, file string, parts []characters.Part) (*meshSource, error) {
-	if len(d.Nodes) > b.nodes {
-		return nil, errors.New("too many preview nodes")
+func (b *meshBudget) source(d *gltf.Document, file string, parts []characters.Part, skel *character.Skeleton) (*meshSource, error) {
+	if err := chargeMesh("nodes", &b.nodes, len(d.Nodes), maxMeshNodes); err != nil {
+		return nil, err
 	}
-	b.nodes -= len(d.Nodes)
-	s := &meshSource{nodes: make([]meshNode, len(d.Nodes))}
-	for i, n := range d.Nodes {
-		s.nodes[i] = meshNode{name: n.Name, parent: -1, bind: meshTransform(n)}
+	if skel == nil || len(skel.Nodes) != len(d.Nodes) {
+		return nil, errors.New("missing resolved skeleton")
 	}
-	for _, skin := range d.Skins {
-		for _, j := range skin.Joints {
-			if j < 0 || j >= len(s.nodes) {
-				return nil, errors.New("invalid skeleton joint")
-			}
-			s.nodes[j].joint = true
-		}
-	}
-	for i, n := range d.Nodes {
-		for _, child := range n.Children {
-			s.nodes[child].parent = i
-		}
-	}
-	for i, n := range s.nodes {
-		if n.parent < 0 {
-			s.order = append(s.order, i)
-		}
-	}
-	for i := 0; i < len(s.order); i++ {
-		s.order = append(s.order, d.Nodes[s.order[i]].Children...)
-	}
-	if len(s.order) != len(s.nodes) {
-		return nil, errors.New("cyclic preview hierarchy")
+	s := &meshSource{nodes: make([]meshNode, len(d.Nodes)), order: skel.Order}
+	for i, n := range skel.Nodes {
+		s.nodes[i] = meshNode{name: n.Name, parent: n.Parent, joint: n.Joint, bind: n.Bind}
 	}
 	for _, part := range parts {
 		if part.Source != file {
@@ -144,19 +124,26 @@ func (b *meshBudget) source(d *gltf.Document, file string, parts []characters.Pa
 			}
 			var skin []meshJoint
 			if n.Skin != nil {
-				if *n.Skin < 0 || *n.Skin >= len(d.Skins) {
+				if *n.Skin < 0 || *n.Skin >= len(d.Skins) || d.Skins[*n.Skin] == nil {
 					return nil, errors.New("invalid skin")
 				}
 				sk := d.Skins[*n.Skin]
-				if len(sk.Joints) > 4096 {
-					return nil, errors.New("too many preview joints")
+				if err := meshLimit("skin joints", len(sk.Joints), maxSkinJoints); err != nil {
+					return nil, fmt.Errorf("%s: %w", name, err)
 				}
 				skin = make([]meshJoint, len(sk.Joints))
 				for j, node := range sk.Joints {
+					if node < 0 || node >= len(s.nodes) {
+						return nil, fmt.Errorf("%s: joint outside skeleton", name)
+					}
 					skin[j] = meshJoint{node: node, inverse: mgl32.Ident4()}
 				}
 				if sk.InverseBindMatrices != nil {
-					matrices, err := modeler.ReadInverseBindMatrices(d, d.Accessors[*sk.InverseBindMatrices], nil)
+					a, err := meshAccessor(d, *sk.InverseBindMatrices, len(skin))
+					if err != nil || a.Count != len(skin) {
+						return nil, fmt.Errorf("%s: invalid inverse bind count", name)
+					}
+					matrices, err := modeler.ReadInverseBindMatrices(d, a, nil)
 					if err != nil {
 						return nil, err
 					}
@@ -166,9 +153,16 @@ func (b *meshBudget) source(d *gltf.Document, file string, parts []characters.Pa
 						}
 					}
 				}
+				for j := range skin {
+					bone := &skin[j]
+					bone.inverse = skel.Nodes[bone.node].Rebind.Mul4(bone.inverse)
+				}
+			}
+			if *n.Mesh < 0 || *n.Mesh >= len(d.Meshes) || d.Meshes[*n.Mesh] == nil {
+				return nil, fmt.Errorf("%s: invalid mesh", name)
 			}
 			for _, primitive := range d.Meshes[*n.Mesh].Primitives {
-				p := meshPart{node: i, color: partTint(part.ID), skin: skin}
+				p := meshPart{source: part.ID, slot: part.Slot, node: i, color: partTint(part.ID), skin: skin}
 				if err := b.primitive(d, primitive, part.Morphs, &p); err != nil {
 					return nil, fmt.Errorf("%s: %w", name, err)
 				}
@@ -182,19 +176,6 @@ func (b *meshBudget) source(d *gltf.Document, file string, parts []characters.Pa
 	return s, nil
 }
 
-func meshTransform(n *gltf.Node) mgl32.Mat4 {
-	if n.Matrix != ([16]float64{}) && n.Matrix != gltf.DefaultMatrix {
-		var m mgl32.Mat4
-		for i, v := range n.Matrix {
-			m[i] = float32(v)
-		}
-		return m
-	}
-	t, r, s := n.TranslationOrDefault(), n.RotationOrDefault(), n.ScaleOrDefault()
-	q := mgl32.Quat{W: float32(r[3]), V: vec{float32(r[0]), float32(r[1]), float32(r[2])}}
-	return mgl32.Translate3D(float32(t[0]), float32(t[1]), float32(t[2])).Mul4(q.Mat4()).Mul4(mgl32.Scale3D(float32(s[0]), float32(s[1]), float32(s[2])))
-}
-
 func meshAccessor(d *gltf.Document, i, limit int) (*gltf.Accessor, error) {
 	if i < 0 || i >= len(d.Accessors) || d.Accessors[i] == nil || d.Accessors[i].Count <= 0 || d.Accessors[i].Count > limit {
 		return nil, fmt.Errorf("invalid or oversized accessor %d", i)
@@ -203,28 +184,40 @@ func meshAccessor(d *gltf.Document, i, limit int) (*gltf.Accessor, error) {
 }
 
 func (b *meshBudget) primitive(d *gltf.Document, pr *gltf.Primitive, names []string, p *meshPart) error {
-	if pr.Mode != gltf.PrimitiveTriangles {
+	if pr == nil || pr.Mode != gltf.PrimitiveTriangles {
 		return errors.New("preview needs triangles")
 	}
 	id, ok := pr.Attributes[gltf.POSITION]
 	if !ok {
 		return errors.New("missing positions")
 	}
-	a, err := meshAccessor(d, id, b.vertices)
+	a, err := meshAccessor(d, id, math.MaxInt)
 	if err != nil {
 		return err
 	}
 	n := a.Count
-	b.vertices -= n
+	if err := chargeMesh("vertices", &b.vertices, n, maxMeshVertices); err != nil {
+		return err
+	}
 	if p.base, err = modeler.ReadPosition(d, a, nil); err != nil {
 		return err
 	}
 	p.posed = make([]vec, n)
+	indexCount := n
 	if pr.Indices != nil {
-		a, err = meshAccessor(d, *pr.Indices, b.indices)
+		a, err = meshAccessor(d, *pr.Indices, math.MaxInt)
 		if err != nil {
 			return err
 		}
+		indexCount = a.Count
+	}
+	if indexCount%3 != 0 {
+		return errors.New("invalid triangle count")
+	}
+	if err := chargeMesh("triangles", &b.triangles, indexCount/3, maxMeshTriangles); err != nil {
+		return err
+	}
+	if pr.Indices != nil {
 		if p.indices, err = modeler.ReadIndices(d, a, nil); err != nil {
 			return err
 		}
@@ -238,10 +231,6 @@ func (b *meshBudget) primitive(d *gltf.Document, pr *gltf.Primitive, names []str
 		for i := range n {
 			p.indices[i] = uint32(i)
 		}
-	}
-	b.indices -= len(p.indices)
-	if len(p.indices)%3 != 0 || b.indices < 0 {
-		return errors.New("invalid triangle count")
 	}
 	if pr.Material != nil {
 		i := *pr.Material
@@ -257,9 +246,11 @@ func (b *meshBudget) primitive(d *gltf.Document, pr *gltf.Primitive, names []str
 		if !ok {
 			continue
 		}
-		b.deltas -= n
+		if err := chargeMesh("position deltas", &b.deltas, n, maxMeshDeltas); err != nil {
+			return err
+		}
 		a, err = meshAccessor(d, id, n)
-		if b.deltas < 0 || err != nil || a.Count != n {
+		if j >= len(names) || err != nil || a.Count != n {
 			return errors.New("invalid morph size")
 		}
 		v, err := modeler.ReadPosition(d, a, nil)

@@ -1,12 +1,15 @@
 package document
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"uuid"
 
 	"github.com/trogonengine/core"
 )
@@ -84,6 +87,10 @@ func replayBase(path string, disk []byte, recovery Recovery) ([]byte, bool, erro
 // edits removed and the undo history. Any other disk change stays
 // pending for the three-way merge.
 func (d *Document) finishSave(disk []byte) error {
+	// Do not advance the journal marker past an unpublished prefab.
+	if len(d.prefabWrites) > 0 {
+		return nil
+	}
 	ours, err := d.Snapshot()
 	if err != nil || !bytes.Equal(ours, disk) {
 		return err
@@ -104,3 +111,91 @@ func (d *Document) finishSave(disk []byte) error {
 
 // PendingMerge reports an isolated replay awaiting a checked save.
 func (d *Document) PendingMerge() bool { return d.pendingMerge }
+
+// Save publishes changed sources before their owning scene. If the process
+// stops between renames, expansion must start with the pre-save sources,
+// even for an undo or several promotions to the same source. Only rewind
+// in memory when the disk matches the complete tail's exact result. The
+// regular replay still checks every transition and regenerates each edit.
+func (d *Document) restorePrefabBases() error {
+	raw, err := os.ReadFile(d.journal.path + ".base")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m marker
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	if err := m.validate(); err != nil {
+		return err
+	}
+	if m.Base != d.base || len(m.Segments) == 0 && m.Count != 0 {
+		return nil
+	}
+	var pos int64
+	if n := len(m.Segments); n > 0 {
+		pos = m.Segments[n-1].End
+	}
+	file, err := os.Open(d.journal.path + partSuffix(pos))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	rd := bufio.NewReader(file)
+	pending := map[uuid.UUID]sceneWrite{}
+	for {
+		line, err := rd.ReadBytes('\n')
+		if err == io.EOF && len(line) == 0 {
+			break
+		}
+		if err != nil {
+			return nil
+		} // readJournal diagnoses torn or damaged tails
+		r, err := decodeAt(line, pos)
+		if err != nil {
+			return nil
+		}
+		pos += int64(len(line))
+		c := r.Promotion
+		if c == nil {
+			continue
+		}
+		before, after := c.Before, c.After
+		if r.Direction < 0 {
+			before, after = after, before
+		}
+		w, ok := pending[c.Source]
+		if !ok {
+			w.before = before
+		} else if !bytes.Equal(w.after, before) {
+			return ErrExternal
+		}
+		w.after = after
+		pending[c.Source] = w
+	}
+	for id, edit := range pending {
+		disk, err := d.files.file(id)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(disk.after, edit.before) {
+			continue
+		}
+		if !bytes.Equal(disk.before, edit.after) || !bytes.Equal(disk.before, disk.after) {
+			return ErrExternal
+		}
+		disk.after = edit.before
+		if d.prefabWrites == nil {
+			d.prefabWrites = map[uuid.UUID]sceneWrite{}
+		}
+		d.files.assets[id] = disk
+		d.prefabWrites[id] = disk
+	}
+	return nil
+}

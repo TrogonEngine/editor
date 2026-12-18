@@ -56,6 +56,16 @@ func functionKey(n int) string {
 	return fmt.Sprintf("F%d", n)
 }
 
+// A drag can land between presets. Include the persisted size so both
+// arrow directions remain useful, without accepting out-of-range input.
+func dockOption(id, label string, value *int, presets ...int) setting {
+	if *value >= presets[1] && *value <= presets[len(presets)-1] && !slices.Contains(presets, *value) {
+		presets = append(presets, *value)
+		slices.Sort(presets)
+	}
+	return numberOption(id, label, "Drag the divider in a scene to resize this panel.", value, presets, units(" pt", "Auto"))
+}
+
 func (s *Settings) sections() []settingsSection {
 	keys := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	size := units(" px", "Auto")
@@ -68,8 +78,9 @@ func (s *Settings) sections() []settingsSection {
 			toggleOption("button-keys", "Button shortcuts", "Show key labels on buttons and menu items.", &s.ButtonKeys),
 		}},
 		{"Workspace", "panel", []setting{
-			numberOption("hierarchy", "Hierarchy width", "Reserve space for the left panel when it fits.", &s.HierarchyWidth, []int{0, 208, 240, 280, 320, 360}, size),
-			numberOption("inspector", "Inspector width", "Reserve space for the right panel when it fits.", &s.InspectorWidth, []int{0, 236, 260, 280, 320, 360, 400}, size),
+			dockOption("hierarchy", "Hierarchy width", &s.HierarchyWidth, 0, minHierarchy, 240, 280, 320, maxHierarchy),
+			dockOption("inspector", "Inspector width", &s.InspectorWidth, 0, minInspector, 260, 280, 320, 360, maxInspector),
+			toggleOption("inspector-left", "Inspector on the left", "Swap the hierarchy and inspector in 2D and 3D.", &s.InspectorLeft),
 			toggleOption("paths", "File paths", "Show project-relative paths in the top bar.", &s.ShowPaths),
 			toggleOption("models", "Models list", "Show available models below the hierarchy.", &s.ShowModels),
 			toggleOption("extensions", "Extensions list", "Show extension commands below the hierarchy.", &s.ShowExtensions),

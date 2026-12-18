@@ -103,7 +103,16 @@ func (e *studio) invokeControl(b button, id string) {
 	if e.panelOpen && e.draft != nil {
 		e.draft.input = nil
 	}
+	before := e.accessScope()
 	e.activateControl(b, false)
+	after := e.accessScope()
+	if after != "" && before != after {
+		a := &e.access
+		if len(a.returns) == 0 || a.returns[len(a.returns)-1].parent != after {
+			a.returns = append(a.returns, modalReturn{parent: before, child: after, id: id})
+		}
+		return
+	}
 	if !e.searching && e.char.draft == nil && e.recording == nil && (e.draft == nil || e.draft.input == nil) {
 		e.access.focus = id
 	}

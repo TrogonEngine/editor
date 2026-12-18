@@ -71,7 +71,8 @@ const (
 // Result is what a route did: when it ended and where, whether it reached
 // a goal, and a hash of the player's position and dynamic body state at every tick.
 type Result struct {
-	Ticks    uint64 // ticks run until the route ended
+	Profile  Movement // controller parameters captured on the first tick
+	Ticks    uint64   // ticks run until the route ended
 	Reached  bool
 	GoalTick uint64 // the tick the player first touched a goal
 	Fell     bool
@@ -91,7 +92,15 @@ func (r Result) String() string {
 	default:
 		end = fmt.Sprintf("ended at tick %d", r.Ticks)
 	}
-	return fmt.Sprintf("%s    /    X %.2f   Y %.2f    /    %x", end, r.X, r.Y, r.Hash[:4])
+	summary := fmt.Sprintf("%s    /    X %.2f   Y %.2f    /    %x", end, r.X, r.Y, r.Hash[:4])
+	if r.Ticks == 0 {
+		return summary
+	}
+	return summary + "    /    " + r.Profile.String()
+}
+
+func (m Movement) String() string {
+	return fmt.Sprintf("run %g m/s   jump %g m/s   gravity %g m/s²   fall %g m/s", m.Speed, m.JumpSpeed, m.Gravity, m.MaxFall)
 }
 
 // Run walks a route on a Play copy. Its Step is a project.Step: it reads
@@ -155,6 +164,15 @@ func (r *Run) step(st world.Store, tick uint64, in Input, limit uint64) error {
 	if tick > 1 && r.m.Player != c.ID {
 		return fmt.Errorf("player %s left the map", c.ID)
 	}
+	e, _ := st.Lookup(r.m.Player)
+	// Pin one profile per run so the report describes every recorded tick.
+	if r.res.Ticks == 0 {
+		m := GetMovement(st, e)
+		if err := m.Validate(); err != nil {
+			return fmt.Errorf("player %s: %w", r.m.Player, err)
+		}
+		r.res.Profile = m
+	}
 	if err := r.syncTiles(st); err != nil {
 		// Discard a partially applied batch if the caller repairs the map.
 		r.space = flat.Space{}
@@ -166,7 +184,6 @@ func (r *Run) step(st world.Store, tick uint64, in Input, limit uint64) error {
 		r.bottom = y
 	}
 
-	e, _ := st.Lookup(r.m.Player)
 	body := st.Get(e, physics.CharacterBodyComponentID).(*physics.CharacterBody)
 	g := *st.Get(e, world.GlobalTransformComponentID).(*world.GlobalTransform)
 	hw, hh := body.Radius*abs(g.Scale[0]), (body.Height+2*body.Radius)*abs(g.Scale[1])/2
@@ -181,7 +198,7 @@ func (r *Run) step(st world.Store, tick uint64, in Input, limit uint64) error {
 	c.Position = r.m.Feet
 	c.DropThrough = in&Drop != 0
 	c.Push = PushForce
-	c.Velocity = movement(c, in)
+	c.Velocity = r.res.Profile.velocity(c, in)
 	if err := r.space.Step(TickSeconds, r.player[:]); err != nil {
 		return err
 	}
@@ -210,19 +227,19 @@ func (r *Run) step(st world.Store, tick uint64, in Input, limit uint64) error {
 	return nil
 }
 
-func movement(c *flat.Character, in Input) mgl32.Vec2 {
+func (m Movement) velocity(c *flat.Character, in Input) mgl32.Vec2 {
 	v := c.Velocity
 	v[0] = 0
 	if in&Right != 0 {
-		v[0] += Speed
+		v[0] += m.Speed
 	}
 	if in&Left != 0 {
-		v[0] -= Speed
+		v[0] -= m.Speed
 	}
 	if in&Jump != 0 && c.OnFloor {
-		v[1] = JumpSpeed
+		v[1] = m.JumpSpeed
 	}
-	v[1] = max(v[1]-float32(Gravity*TickSeconds), -MaxFall)
+	v[1] = max(v[1]-m.Gravity*TickSeconds, -m.MaxFall)
 	return v
 }
 

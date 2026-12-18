@@ -24,6 +24,7 @@ var cubeMesh = uuid.UUID(testscene.MeshGUID(testscene.ShapeCube))
 // The preview world owns the camera, lighting, grid and one proxy per
 // transform: its mesh, or a unit cube. None of these become authored scene components.
 type viewport struct {
+	generation              uint64 // increments when the proxy mapping or camera is synchronized
 	w                       *core.World
 	camera                  world.Entity
 	light                   world.Entity
@@ -32,7 +33,8 @@ type viewport struct {
 	hideGrid, hideHighlight bool
 	cubes                   []world.Entity
 	grid                    []world.Entity // hidden where there is ground
-	lands                   []uuid.UUID    // the terrains in w
+	gridIDs                 map[uuid.UUID]bool
+	lands                   []uuid.UUID // the terrains in w
 	meshes                  meshes
 	focus                   vec
 	distance, yaw           float32
@@ -85,10 +87,15 @@ func (v *viewport) init(a *core.App) error {
 	}
 	v.light = light
 	*sun.(*gfx.Sun) = gfx.Sun{Color: vec{1, .95, .9}, Ambient: .55, Shadows: true, ShadowDistance: 35}
+	v.gridIDs = make(map[uuid.UUID]bool)
 	floor := func(pos, scale vec, tint mgl32.Vec4) error {
 		e, err := cube(st, pos, scale, tint)
+		if err != nil {
+			return err
+		}
 		v.grid = append(v.grid, e)
-		return err
+		v.gridIDs[st.ID(e)] = true
+		return nil
 	}
 	if err = floor(vec{0, -.53, 0}, vec{10, .025, 10}, mgl32.Vec4{.036, .040, .044, 1}); err != nil {
 		return err
@@ -129,6 +136,11 @@ func (v *viewport) rotation() mgl32.Quat {
 }
 
 func (v *viewport) sync(s *session) error {
+	v.generation++
+	var traced map[string]bool
+	if !v.hideHighlight && s.graph != nil && s.graph.traceKey != "" && s.current().key == s.graph.traceKey {
+		traced = s.graph.traceKeys
+	}
 	st, _ := world.StoreOf(v.w)
 	if err := v.land(s); err != nil {
 		return err
@@ -157,9 +169,15 @@ func (v *viewport) sync(s *session) error {
 			m.Mesh = uuid.UUID{} // the ground is drawn, not a box for it
 			continue
 		}
-		if own := v.meshes.get(n.mesh.Mesh); own.ok {
-			tr.Scale = n.pose.Scale
-			*m = n.mesh
+		// Preview the authored colour even when an instance uses a placeholder cube.
+		placeholder := n.kind == authored && !n.holds && n.tint == 0 && n.mesh.Color != (mgl32.Vec4{}) && s.scene != nil && s.scene.Document.IsInstance(n.id)
+		if own := v.meshes.get(n.mesh.Mesh); own.ok || placeholder {
+			if own.ok {
+				tr.Scale = n.pose.Scale
+				*m = n.mesh
+			} else {
+				m.Color = n.mesh.Color
+			}
 			// The selection tints a mesh, whose own colours stay visible.
 			if !v.hideHighlight && i == s.selected {
 				m.Color = mgl32.Vec4{m.Color[0] * .35, m.Color[1], m.Color[2] * .7, m.Color[3]}
@@ -173,6 +191,9 @@ func (v *viewport) sync(s *session) error {
 		}
 		if n.tint != 0 {
 			m.Color = mgl32.Vec4{float32(n.tint>>16&255) / 255, float32(n.tint>>8&255) / 255, float32(n.tint&255) / 255, 1}
+		}
+		if traced[n.key] {
+			m.Color = mgl32.Vec4{.08, .35, .74, 1}
 		}
 		if !v.hideHighlight && s.marked(n.id) {
 			m.Color = mgl32.Vec4{.03, .24, .18, 1}

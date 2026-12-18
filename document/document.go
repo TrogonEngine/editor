@@ -27,6 +27,9 @@ var (
 
 // Document is used on the app thread between frames.
 type Document struct {
+	root             string
+	files            *prefabFiles
+	prefabWrites     map[uuid.UUID]sceneWrite
 	pendingMerge     bool
 	pendingMoves     map[int64]string
 	lastEdit, branch int64
@@ -34,7 +37,8 @@ type Document struct {
 	structural       uint64
 	rowEvents        map[uuid.UUID]bool
 	leaves           map[uuid.UUID]leaf
-	touched          map[core.FieldRef]bool
+	touched          map[core.FieldRef]bool // touched field -> retain local override even if a later promotion matches it
+	refreshing       bool
 	report           RecoveryNotice
 	w                *core.World
 	path             string
@@ -106,7 +110,29 @@ func OpenWithPrefabs(app *core.App, root, name string, recovery Recovery, src wo
 		}
 	}()
 	st, _ := world.StoreOf(w)
+	if src == nil {
+		d.root, err = filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
+		if len(scene.Instances) > 0 {
+			d.files, err = d.readPrefabs()
+			if err != nil {
+				return nil, err
+			}
+			if (recovery.Replay || recovery.Safe) && recovery.From == "" {
+				if err := d.restorePrefabBases(); err != nil {
+					return nil, err
+				}
+			}
+			src = d.files.source
+			d.prefabs = src
+		}
+	}
 	flat, err := d.expand(src, types)
+	if d.files != nil && d.files.err != nil {
+		return nil, d.files.err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -120,8 +146,9 @@ func OpenWithPrefabs(app *core.App, root, name string, recovery Recovery, src wo
 				if c.Field.Component == world.NameComponentID || c.Field.Component == world.ParentComponentID || c.Field.Component == gfx.MeshInstanceComponentID && c.Field.Field == 1 {
 					d.rowChanged(c.Field.Entity)
 				}
-				if d.IsInstance(c.Field.Entity) {
-					d.touched[c.Field] = true
+				if !d.refreshing && d.IsInstance(c.Field.Entity) {
+					base, _ := d.baseField(c.Field)
+					d.touched[c.Field] = c.After != base
 				}
 			}
 		}
@@ -215,6 +242,14 @@ func (d *Document) navigate(dir int) error {
 	if r.Peer != "" {
 		return ErrPaired
 	}
+	if r.Promotion != nil {
+		r.Direction = dir
+		if err := d.applyPromotion(r.Promotion, dir < 0); err != nil {
+			return err
+		}
+		d.current = target
+		return d.appendRecord(r)
+	}
 	if change := r.Opaque; change != nil {
 		r.Direction = dir
 		if dir < 0 {
@@ -260,6 +295,7 @@ func (d *Document) navigate(dir int) error {
 	if err := d.applyFields(r.Label, cmd, r.Parents); err != nil {
 		return err
 	}
+	d.restoreOmissions(r.Changes)
 	d.current = target
 	return d.recordFields(r.Label, dir, r.Parents)
 }
@@ -278,7 +314,8 @@ func (d *Document) SnapshotPreview(clone *core.World, commands []core.Command) (
 	}
 	for _, c := range commands {
 		if preview.IsInstance(c.Field.Entity) {
-			preview.touched[c.Field] = true
+			base, _ := preview.baseField(c.Field)
+			preview.touched[c.Field] = c.Value != base
 		}
 	}
 	return preview.Snapshot()

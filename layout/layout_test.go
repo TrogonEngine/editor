@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -94,6 +95,10 @@ func checkWalks(t *testing.T, s *project.Scene) []string {
 	}
 	if same, diff := layout.Same(flat, space); !same {
 		t.Fatal(diff)
+	}
+	// Converting between XY and XZ can round the last few bits. Allow one millimetre.
+	if !flat.Done || !space.Done || flat.Ticks != space.Ticks || math.Abs(float64(flat.X-space.X)) > .001 || math.Abs(float64(flat.Z-space.Z)) > .001 {
+		t.Fatalf("different final states: %#v and %#v", flat, space)
 	}
 	return want
 }
@@ -244,6 +249,19 @@ func TestLockedRoomSurvivesRegeneration(t *testing.T) {
 
 	// Lock the room of key 0, after moving its key and widening a wall.
 	room := l.Keys[0]
+	exits := func(plan *layout.Layout) []layout.Door {
+		var out []layout.Door
+		for _, door := range plan.Doors {
+			if door.A == room || door.B == room {
+				out = append(out, door)
+			}
+		}
+		return out
+	}
+	original := exits(l)
+	if len(original) == 0 {
+		t.Fatal("locked room has no exits")
+	}
 	var mine []uuid.UUID
 	for _, p := range l.Pieces(host) {
 		if p.Room != room {
@@ -292,6 +310,9 @@ func TestLockedRoomSurvivesRegeneration(t *testing.T) {
 			if after[id] != locked[id] {
 				t.Fatalf("seed %d changed locked entity %s:\n%s\n%s", seed, id, locked[id], after[id])
 			}
+		}
+		if got := exits(next); !slices.Equal(got, original) {
+			t.Fatalf("seed %d changed the locked room exits %v to %v", seed, original, got)
 		}
 		changed := 0
 		for id, v := range after {
@@ -394,5 +415,34 @@ func TestLockedSpawnAndObjective(t *testing.T) {
 	}
 	if ok < 3 {
 		t.Fatal("too few regenerations", ok)
+	}
+}
+
+// Seed 3 puts the room saved from seed 1 behind its own lock.
+// Rejection must leave both projections of the last good scene playable.
+func TestLockedKeyPublication(t *testing.T) {
+	s := open(t)
+	doc := s.Document
+	cfg := layout.DefaultConfig()
+	l, err := layout.Regenerate(t.Context(), doc, 1, cfg)
+	must(t, err)
+	must(t, layout.SetLocked(doc, l.Keys[0], true))
+	want := checkWalks(t, s)
+	before, err := doc.Snapshot()
+	must(t, err)
+	rev := doc.Revision()
+	next, err := layout.Regenerate(t.Context(), doc, 3, cfg)
+	d, ok := errors.AsType[*worlds.Diagnostic](err)
+	if next != nil || !ok || d.Seed != 3 || d.Target != "key 0" || d.At != l.Keys[0] || d.Lock != 0 || d.Rule != worlds.RuleKeyOrder || d.Blocked != (layout.Cell{X: 3, Z: 4}) {
+		t.Fatalf("unexpected generation result %v, %v", next, err)
+	}
+	t.Log(d)
+	after, err := doc.Snapshot()
+	must(t, err)
+	if !bytes.Equal(before, after) || doc.Revision() != rev {
+		t.Fatal("rejected key placement changed the document")
+	}
+	if got := checkWalks(t, s); !slices.Equal(got, want) {
+		t.Fatal("last good route changed", got, want)
 	}
 }

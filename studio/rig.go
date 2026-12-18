@@ -12,6 +12,7 @@ import (
 )
 
 type rigEditor struct {
+	hierarchy *hierarchyView
 	joint     string
 	library   []string
 	candidate int
@@ -39,6 +40,9 @@ func (e *studio) refreshRig() error {
 	v := c.rig
 	if joints := c.ed.Assembly().Joints; !slices.Contains(joints, v.joint) {
 		v.joint = ""
+		if len(joints) == 0 {
+			v.hierarchy = nil
+		}
 		if len(joints) > 0 {
 			v.joint = joints[0]
 		}
@@ -70,6 +74,17 @@ func (e *studio) rigKey(key platform.Key, ctrl bool) error {
 		}
 		e.status = "Edit rig    /    " + c.ed.Path()
 		return e.refreshRig()
+	}
+	if v.hierarchy != nil {
+		switch key {
+		case platform.KeyEscape, platform.KeyR:
+			v.hierarchy = nil
+			return nil
+		case platform.KeyUp:
+			key = platform.KeyLeft
+		case platform.KeyTab, platform.KeyDown:
+			key = platform.KeyRight
+		}
 	}
 	n := len(c.ed.Preset().Rig.Slots)
 	switch key {
@@ -108,8 +123,12 @@ func (e *studio) paintRig(p painter, left, mid, right image.Rectangle) {
 	asm := ed.Assembly()
 	view := e.viewRect(p.size)
 	e.paintFigure(p, view)
-	if c.mesh.img != nil && len(c.mesh.sources) > 0 {
+	if c.mesh.img != nil && len(c.mesh.sources) > 0 && c.mesh.problem() == nil {
 		c.mesh.paintJoints(p, view, v)
+	}
+	if v.hierarchy != nil {
+		e.paintHierarchy(p, left, mid, right)
+		return
 	}
 	slots := ed.Preset().Rig.Slots
 	s := slots[c.slot]
@@ -195,7 +214,7 @@ func (e *studio) paintJointPanel(p painter, r image.Rectangle) {
 		p.paragraph(x, z, y, "No named skin joints.", theme.Quiet, 2)
 		return
 	}
-	room := max(1, (r.Max.Y-y-325)/rowH)
+	room := max(1, (r.Max.Y-y-369)/rowH)
 	first := slices.Index(joints, v.joint) / room * room
 	for _, j := range joints[first:min(first+room, len(joints))] {
 		note := ""
@@ -233,6 +252,8 @@ func (e *studio) paintJointPanel(p painter, r image.Rectangle) {
 		y += ctlH + 4
 	}
 	p.button(image.Rect(x, y, z, y+ctlH), action{label: "Reset joint", off: o == (character.JointOffset{})}, button{field: "rig/reset", do: func() { e.rigChange(ed.SetJointOffset(j, character.JointOffset{})) }})
+	y += ctlH + 6
+	p.button(image.Rect(x, y, z, y+ctlH), action{label: "Edit skeleton"}, button{field: "rig/hierarchy", do: func() { v.hierarchy = &hierarchyView{keep: true} }})
 	hint := "Applies to all dialogue lines."
 	if len(c.mesh.sources) == 0 {
 		hint = "Schematic preview. Joint offsets need a mesh to display."
@@ -244,7 +265,7 @@ func (e *studio) paintJointPanel(p painter, r image.Rectangle) {
 // Repeated skin copies across part sources share a single pick target.
 func (m *characterMesh) paintJoints(p painter, r image.Rectangle, v *rigEditor) {
 	w, h := float32(r.Dx()), float32(r.Dy())
-	scale := .84 * min(w/m.extent[0], h/m.extent[1])
+	projection := m.projection(w, h)
 	seen := map[string]bool{}
 	for _, src := range m.sources {
 		for _, node := range src.nodes {
@@ -252,7 +273,7 @@ func (m *characterMesh) paintJoints(p painter, r image.Rectangle, v *rigEditor) 
 				continue
 			}
 			seen[node.name] = true
-			d := node.world.Col(3).Vec3().Sub(m.center).Mul(scale)
+			d := projection.project(node.world.Col(3).Vec3())
 			pt := r.Min.Add(image.Pt(int(w/2+d[0]), int(h/2-d[1])))
 			if !pt.In(r.Inset(8)) {
 				continue

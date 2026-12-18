@@ -17,11 +17,48 @@ import (
 // Only Apply touches the character journal. Keep the original line's
 // performance tracks when the author changes its caption or recording.
 type dialogueDraft struct {
+	rename       func(string) error
+	label        string
+	joint        string // nonempty for the rig's single-field rename dialog
 	index        int
 	values       [5]string
 	field, caret int
 	all          bool
 	problem      string
+}
+
+func (d *dialogueDraft) title() string {
+	if d.rename != nil {
+		return "Rename " + d.label
+	}
+	if d.joint != "" {
+		return "Rename joint"
+	}
+	if d.index < 0 {
+		return "New dialogue"
+	}
+	return "Edit dialogue"
+}
+
+func (d *dialogueDraft) labels() []string {
+	if d.rename != nil {
+		return []string{"Name"}
+	}
+	if d.joint != "" {
+		return []string{"Joint name"}
+	}
+	return []string{"Line ID", "Text", "Audio file", "Duration", "Frames per second"}
+}
+
+func (e *studio) beginRenameJoint() {
+	name := e.char.rig.joint
+	d := &dialogueDraft{joint: name}
+	d.values[0] = name
+	d.focus(0)
+	e.char.draft = d
+	e.buttons = nil
+	e.access.order = nil
+	e.painted = image.Point{}
 }
 
 func (e *studio) beginDialogue(create bool) {
@@ -99,9 +136,9 @@ func (e *studio) dialogueKey(k platform.Key, ctrl bool) {
 	case k == platform.KeyEnter:
 		e.applyDialogue()
 	case k == platform.KeyTab || k == platform.KeyDown:
-		d.focus((d.field + 1) % len(d.values))
+		d.focus((d.field + 1) % len(d.labels()))
 	case k == platform.KeyUp:
-		d.focus((d.field + len(d.values) - 1) % len(d.values))
+		d.focus((d.field + len(d.labels()) - 1) % len(d.labels()))
 	case ctrl && k == platform.KeyA:
 		d.all = true
 	case ctrl && k == platform.KeyV && e.win != nil:
@@ -135,6 +172,28 @@ func (e *studio) dialogueKey(k platform.Key, ctrl bool) {
 func (e *studio) applyDialogue() {
 	c := &e.char
 	d := c.draft
+	if d.rename != nil {
+		if err := d.rename(strings.TrimSpace(d.values[0])); err != nil {
+			d.problem = err.Error()
+			return
+		}
+		c.draft = nil
+		e.buttons = nil
+		e.access.order = nil
+		return
+	}
+	if d.joint != "" {
+		if err := c.ed.RenameJoint(d.joint, d.values[0]); err != nil {
+			d.problem = err.Error()
+			return
+		}
+		c.rig.joint = d.values[0]
+		c.draft = nil
+		e.buttons = nil
+		e.access.order = nil
+		e.status = "Renamed joint    /    " + c.rig.joint
+		return
+	}
 	index := d.index
 	err := c.ed.Edit("Edit dialogue", func(p *character.Preset) error {
 		var l character.Line
@@ -155,6 +214,13 @@ func (e *studio) applyDialogue() {
 		if l.FPS, err = strconv.Atoi(d.values[4]); err != nil {
 			return fmt.Errorf("Frames per second must be an integer.")
 		}
+		if p.Machine != nil && p.Lines[index].ID != "" && p.Lines[index].ID != l.ID {
+			for i, s := range p.Machine.States {
+				if s.Line == p.Lines[index].ID {
+					p.Machine.States[i].Line = l.ID
+				}
+			}
+		}
 		p.Lines[index] = l
 		return nil
 	})
@@ -173,17 +239,16 @@ func (e *studio) paintDialogueDraft(p painter) {
 	d := e.char.draft
 	e.buttons = e.buttons[:0]
 	w, h := min(576, p.size.X-24), min(368, p.size.Y-12)
+	if d.joint != "" || d.rename != nil {
+		h = min(h, 194)
+	}
 	r := image.Rect(0, 0, w, h).Add(image.Pt((p.size.X-w)/2, (p.size.Y-h)/2))
 	p.box(r, 8, theme.Rail, theme.Bevel)
 	x, z, y := r.Min.X+18, r.Max.X-18, r.Min.Y+8
-	title := "Edit dialogue"
-	if d.index < 0 {
-		title = "New dialogue"
-	}
-	p.text(image.Rect(x, y, z, y+32), title, theme.Title, theme.Bright, true)
+	p.text(image.Rect(x, y, z, y+32), d.title(), theme.Title, theme.Bright, true)
 	y += 42
-	step := min(44, (h-136)/5)
-	for i, label := range []string{"Line ID", "Text", "Audio file", "Duration", "Frames per second"} {
+	step := min(44, (h-136)/len(d.labels()))
+	for i, label := range d.labels() {
 		field := image.Rect(x+146, y, z, y+step-6)
 		p.text(image.Rect(x, y, field.Min.X-5, field.Max.Y), label, theme.Small, theme.Soft, false)
 		bg, border := uint32(theme.Coal), uint32(theme.Bevel)
@@ -208,6 +273,10 @@ func (e *studio) paintDialogueDraft(p painter) {
 	}
 	if d.problem != "" {
 		p.paragraph(x, z, y+2, d.problem, theme.Danger, 2)
+	} else if d.rename != nil {
+		p.text(image.Rect(x, y, z, y+26), "References in the graph will follow this name.", theme.Small, theme.Quiet, false)
+	} else if d.joint != "" {
+		p.text(image.Rect(x, y, z, y+26), "Updates slots and motion tracks in this character.", theme.Small, theme.Quiet, false)
 	} else {
 		p.text(image.Rect(x, y, z, y+26), "Tab moves between fields. Audio is an optional project Ogg Vorbis file.", theme.Small, theme.Quiet, false)
 	}

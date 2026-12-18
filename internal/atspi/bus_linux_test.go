@@ -3,6 +3,7 @@ package atspi
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -51,6 +52,10 @@ func TestReadOnlyControls(t *testing.T) {
 	b.current.Store(tree)
 	x := tree.items[2]
 	msg := dbus.Message{Headers: map[dbus.HeaderField]dbus.Variant{dbus.FieldPath: dbus.MakeVariant(x.Ref.Path)}}
+	attrs, err := (objects{b}).GetAttributes(msg)
+	if err != nil || attrs["keyshortcuts"] != "Ctrl+G" || x.Description != "true" {
+		t.Fatal("expose shortcut once, separately from the value", attrs, x.Description, err)
+	}
 	if len(x.Interfaces) != 1 || x.Interfaces[0] != accessible {
 		t.Fatal("action advertised without opt-in")
 	}
@@ -136,17 +141,25 @@ func TestPrivateBus(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AT_SPI_BUS_ADDRESS", "")
-	sig := make(chan *dbus.Signal, 16)
+	sig := make(chan *dbus.Signal, 128)
 	client.Signal(sig)
-	if err = client.AddMatchSignal(dbus.WithMatchInterface(prefix+"Event.Object"), dbus.WithMatchMember("StateChanged")); err != nil {
+	if err = client.AddMatchSignal(dbus.WithMatchInterface(prefix + "Event.Object")); err != nil {
 		t.Fatal(err)
 	}
+	if err = client.AddMatchSignal(dbus.WithMatchInterface(cache)); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "PRIVATE-TEST-CONTENTS"
 	frames := make(chan studio.AccessibilitySnapshot, 1)
 	done := make(chan error, 1)
 	run, stop := context.WithCancel(ctx)
 	defer stop()
 	called := make(chan string, 4)
 	activate := func(ctx context.Context, rev uint64, id string) bool {
+		if rev == 8 {
+			<-ctx.Done()
+			return false
+		}
 		if rev != 7 || ctx.Err() != nil {
 			return false
 		}
@@ -163,7 +176,10 @@ func TestPrivateBus(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("no focus event", ctx.Err())
 			case s := <-sig:
-				if s != nil && len(s.Body) == 5 && s.Body[0] == "focused" && s.Body[1] == on {
+				if s != nil && strings.Contains(fmt.Sprint(s.Body), secret) {
+					t.Fatalf("protected field in %s", s.Name)
+				}
+				if s != nil && s.Name == prefix+"Event.Object.StateChanged" && len(s.Body) == 5 && s.Body[0] == "focused" && s.Body[1] == on {
 					return s.Path
 				}
 			}
@@ -263,6 +279,50 @@ Atspi.exit()
 	if err = control.CallWithContext(ctx, action+".DoAction", 0, int32(0)).Err; err == nil || len(called) > 0 {
 		t.Fatal("stale action accepted")
 	}
+	// Exercise cache announcements, attribute reads and property changes
+	// through the live registry. Focus events bound each observation.
+	private := studio.AccessibilitySnapshot{Title: "Test", Revision: 8, Controls: []studio.AccessibleControl{
+		{ID: "field", Name: "Draft", Role: "textbox", Value: secret, Focused: true},
+		{ID: "query", Name: "Filter", Role: "searchbox", Value: secret},
+	}}
+	frames <- private
+	field := client.Object(name, awaitFocus(1))
+	var attrs map[string]string
+	if err = field.CallWithContext(ctx, accessible+".GetAttributes", 0).Store(&attrs); err != nil || attrs["valuetext"] != "" {
+		t.Fatal("field attributes", err)
+	}
+	if err = client.Object(name, cachePath).CallWithContext(ctx, cache+".GetItems", 0).Store(&items); err != nil || len(items) != 4 || strings.Contains(fmt.Sprint(items), secret) {
+		t.Fatal("cache exposed a field", err)
+	}
+	start := time.Now()
+	invoke(field, 0, false)
+	elapsed := time.Since(start)
+	if elapsed < 750*time.Millisecond || len(called) != 0 {
+		t.Fatal("missing action deadline", elapsed)
+	}
+	t.Log("busy control rejected after", elapsed)
+	private.Controls = append([]studio.AccessibleControl(nil), private.Controls...)
+	private.Controls[0].Value = secret + "-EDIT"
+	private.Controls[0].Focused = false
+	private.Controls[1].Focused = true
+	frames <- private
+	awaitFocus(1)
+	group := studio.AccessibleObject{ID: "canvas", Name: "Stack", Kind: "Stack"}
+	first := studio.AccessibleObject{ID: "one", ParentID: group.ID, Name: "Button", Kind: "Button", Focused: true, Selected: true}
+	second := studio.AccessibleObject{ID: "two", ParentID: group.ID, Name: "Button", Kind: "Button"}
+	frames <- studio.AccessibilitySnapshot{Title: "Canvas", Objects: []studio.AccessibleObject{group, first, second}}
+	focusedPath := awaitFocus(1)
+	if err = client.Object(name, cachePath).CallWithContext(ctx, cache+".GetItems", 0).Store(&items); err != nil || len(items) != 5 || items[3].Ref.Path != focusedPath {
+		t.Fatal("canvas cache", err, items)
+	}
+	neighbor := items[4].Ref.Path
+	second.Selected, second.Focused = true, true
+	frames <- studio.AccessibilitySnapshot{Title: "Canvas", Objects: []studio.AccessibleObject{group, second}}
+	if got := awaitFocus(1); got != neighbor {
+		t.Fatal("missing neighbor focus", got, neighbor)
+	}
+	frames <- studio.AccessibilitySnapshot{Title: "Done"}
+	awaitFocus(0)
 	stop()
 	if err = <-done; err != nil {
 		t.Fatal(err)
@@ -291,5 +351,61 @@ func TestDesignerReadOnly(t *testing.T) {
 	}
 	if ok, _ := (actions{b}).DoAction(msg, 0); ok {
 		t.Fatal("accepted action")
+	}
+}
+
+func TestAssistPrivateCache(t *testing.T) {
+	const marker = "TEST-VALUE-158"
+	for _, enabled := range []bool{false, true} {
+		b := &bridge{name: ":1.10", desktop: ref{registry, root}}
+		if enabled {
+			b.activate = func(context.Context, uint64, string) bool { return true }
+		}
+		for _, role := range []string{"textbox", "searchbox"} {
+			s := studio.AccessibilitySnapshot{Controls: []studio.AccessibleControl{{Role: role, ID: "field", Name: "Field", Value: marker}}}
+			tree := b.build(s)
+			if strings.Contains(fmt.Sprint(tree.items, tree.controls), marker) || s.Controls[0].Value != marker || tree.items[2].hasAction() != enabled {
+				t.Fatal("privacy or permission failure", role, enabled)
+			}
+		}
+	}
+}
+
+func TestObjectTree(t *testing.T) {
+	b := &bridge{name: ":1.13", desktop: ref{registry, root}, activate: func(context.Context, uint64, string) bool { t.Fatal("object activated"); return true }}
+	s := screen()
+	s.Controls[0].Focused = false
+	s.Objects = []studio.AccessibleObject{
+		{ID: "scene", Name: "Scene"},
+		{ID: "group", ParentID: "scene", Name: "Group"},
+		{ID: "one", ParentID: "group", Name: "Marker", Kind: "Mesh", Position: "x 1", Selected: true, Focused: true},
+		{ID: "two", ParentID: "group", Name: "Marker", Kind: "Mesh", Position: "x 2"},
+	}
+	first := b.build(s)
+	if len(first.children(window)) != 3 || first.items[4].Count != 1 || first.items[5].Count != 2 || first.items[6].Description != "Mesh x 1" {
+		t.Fatal(first.items)
+	}
+	b.current.Store(first)
+	for i, x := range first.items[4:] {
+		msg := dbus.Message{Headers: map[dbus.HeaderField]dbus.Variant{dbus.FieldPath: dbus.MakeVariant(x.Ref.Path)}}
+		id, err := (props{b}).Get(msg, accessible, "AccessibleId")
+		attrs, attrErr := (objects{b}).GetAttributes(msg)
+		if err != nil || attrErr != nil || id.Value() != s.Objects[i].ID || attrs["id"] != s.Objects[i].ID || x.hasAction() {
+			t.Fatal("metadata", id, err, attrs, attrErr)
+		}
+		if ok, _ := (actions{b}).DoAction(msg, 0); ok {
+			t.Fatal("object action")
+		}
+		if first.children(x.Parent.Path)[x.Index] != x.Ref {
+			t.Fatal("child index", x)
+		}
+	}
+	next := s
+	next.Objects = append([]studio.AccessibleObject{}, s.Objects...)
+	next.Objects[2], next.Objects[3] = next.Objects[3], next.Objects[2]
+	reordered := b.build(next)
+	x := reordered.items[7]
+	if same(s, next) || x.Ref != first.items[6].Ref || x.State[0]&focused == 0 || x.Index != 1 || !moved(first.items[6], x) {
+		t.Fatal("lost identity", x)
 	}
 }

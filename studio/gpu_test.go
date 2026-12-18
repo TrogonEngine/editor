@@ -461,6 +461,17 @@ func TestGPUFrame(t *testing.T) {
 // points are not pixels. The viewport is open where the 3D panel and the hit
 // test place it, to the pixel, and the rest is as on the CPU layer.
 func TestGPUFrameScaled(t *testing.T) {
+	testGPUFrameScaled(t, DefaultSettings())
+}
+
+func TestGPUFrameDocked(t *testing.T) {
+	opts := DefaultSettings()
+	opts.InspectorLeft = true
+	opts.HierarchyWidth, opts.InspectorWidth = 293, 337
+	testGPUFrameScaled(t, opts)
+}
+
+func testGPUFrameScaled(t *testing.T, opts Settings) {
 	host := hardwareGPU(t)
 	g, err := newGPU(host)
 	if err != nil {
@@ -471,6 +482,7 @@ func TestGPUFrameScaled(t *testing.T) {
 		g.close()
 	}()
 	s := hudViews(t)[0].s
+	s.prefs = &opts
 	for _, c := range []struct {
 		win   image.Point
 		scale float64

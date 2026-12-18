@@ -57,6 +57,13 @@ func (o JointOffset) Apply(bind mgl32.Mat4) mgl32.Mat4 {
 	return bind.Mul4(rotation).Mul4(mgl32.Scale3D(scale[0], scale[1], scale[2]))
 }
 
+func (a *Audition) role(name string) string {
+	if src, ok := a.sources[name]; ok {
+		return src
+	}
+	return name
+}
+
 // JointTransform samples a skin joint on the audition's own copy. Apply the
 // preset correction before the imported clip, then the body and gaze deltas.
 func (a *Audition) JointTransform(name string, bind mgl32.Mat4) mgl32.Mat4 {
@@ -66,12 +73,12 @@ func (a *Audition) JointTransform(name string, bind mgl32.Mat4) mgl32.Mat4 {
 	local := a.ClipTransform(name, bind)
 	var key JointKey
 	for i, tr := range a.line.Body {
-		if tr.Joint == name {
+		if !a.MuteBody && tr.Joint == name {
 			key = a.Body[i]
 			break
 		}
 	}
-	switch name {
+	switch a.role(name) {
 	case "head":
 		key.Yaw += a.Face.Head.Yaw
 		key.Pitch += a.Face.Head.Pitch

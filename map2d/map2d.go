@@ -42,6 +42,7 @@ func (Plugin) Build(a *core.App) error {
 		world.Define[physics.CharacterBody](physics.DefaultCharacterBody()),
 		world.Define[Platform](Platform{}),
 		world.Define[Body](DefaultBody()),
+		world.Define[Movement](DefaultMovement()),
 		world.Define[Projection](Projection{}),
 		world.Define[Polygon](DefaultPolygon(mgl32.Vec2{.5, .5})))
 }
@@ -112,9 +113,9 @@ func playerBounds(id uuid.UUID, g world.GlobalTransform, c *physics.CharacterBod
 	return Box{ID: id, MinX: x - hw, MaxX: x + hw, MinY: y, MaxY: y + h}
 }
 
-// tile projects only the twist around Z. The same rotation and scaled
-// offset drive the inspector bounds and the shape in the simulation.
-func tile(id uuid.UUID, g world.GlobalTransform, c *physics.Collider, p *Polygon) (flat.Collider, Box, Role, Silhouette, error) {
+// Use the same twist around Z and scaled centre offset for the simulation,
+// inspector bounds and inverse mapping of pointer edits.
+func tileFrame(id uuid.UUID, g world.GlobalTransform, c *physics.Collider) (flat.Collider, float32, float32) {
 	f := flat.Collider{ID: id, Layer: c.Layer, Mask: c.Mask, Trigger: c.Trigger, Motion: flat.Motion(c.Motion)}
 	z, w := float64(g.Rotation.V[2]), float64(g.Rotation.W)
 	f.Rotation = float32(exact.Atan2(2*z*w, float64(w*w)-float64(z*z)))
@@ -124,6 +125,12 @@ func tile(id uuid.UUID, g world.GlobalTransform, c *physics.Collider, p *Polygon
 	x := g.Position[0] + (float32(dx*cs) - float32(dy*sn))
 	y := g.Position[1] + (float32(dx*sn) + float32(dy*cs))
 	f.Position = mgl32.Vec2{x, y}
+	return f, sn, cs
+}
+
+func tile(id uuid.UUID, g world.GlobalTransform, c *physics.Collider, p *Polygon) (flat.Collider, Box, Role, Silhouette, error) {
+	f, sn, cs := tileFrame(id, g, c)
+	x, y := f.Position[0], f.Position[1]
 	if p != nil && p.Enabled {
 		if c.Shape != physics.ShapeBox {
 			return invalidPolygon(f, errors.New("requires a box collider"))

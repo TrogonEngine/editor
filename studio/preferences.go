@@ -23,6 +23,7 @@ type Settings struct {
 	ButtonKeys     bool `json:"button_keys"`
 	HierarchyWidth int  `json:"hierarchy_width"`
 	InspectorWidth int  `json:"inspector_width"`
+	InspectorLeft  bool `json:"inspector_left"`
 	ShowModels     bool `json:"show_models"`
 	ShowExtensions bool `json:"show_extensions"`
 	ShowPaths      bool `json:"show_paths"`

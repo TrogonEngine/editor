@@ -50,7 +50,7 @@ func (l *mapLayer) close() {
 }
 
 func (e *studio) mapVisible() bool {
-	return e.flat && !e.panelOpen && !e.design.on && !e.char.on
+	return e.game.host == nil && e.flat && !e.panelOpen && !e.design.on && !e.char.on
 }
 
 // Prepare the map before render.draw, including on the first frame after
@@ -70,7 +70,7 @@ func (e *studio) prepareMap(r *render.Renderer, out image.Point) {
 			}
 		}
 	}
-	if e.mapLayer.pass != nil && e.painted != out {
-		e.paintAt(e.displaySize(out.X, out.Y, e.win.ScaleFactor()), out)
+	if e.mapLayer.pass != nil {
+		e.ensureLayout(out, e.win.ScaleFactor())
 	}
 }
