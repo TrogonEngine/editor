@@ -8,8 +8,12 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/layout"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
+	"github.com/trogonengine/worlds/terrain"
 )
 
 // Only values cross from a document or play world to the window. A store
@@ -19,31 +23,72 @@ type node struct {
 	name  string
 	local mgl32.Vec3
 	pose  world.GlobalTransform
+	key   string // a preview instance's key; empty for scene entities
+	kind  kind
+	box   map2d.Box     // its rectangle on the XY plane, for the 2D view
+	role  map2d.Role    // what it is in a 2D map
+	piece *layout.Piece // what it is in the scene's layout, if anything
+	tint  uint32        // a layout piece's colour; 0 for the default
+	mesh  gfx.MeshInstance
+	holds bool             // it has no mesh, but an entity under it has
+	land  *terrain.Terrain // the generated ground it stands for
 }
 
+// kind tells scene entities from the graph preview's instances.
+type kind uint8
+
+const (
+	authored   kind = iota
+	generated       // as the graph places it
+	handEdited      // moved by hand: an override in the scene
+	orphan          // hand-edited, but the graph no longer generates it
+)
+
+// While Play runs, every document command (save, undo, redo, add, switch
+// scene) is refused. Moves and drags change the running copy only, and
+// Stop or a failure discards it, so nothing played reaches the authored
+// scene, its journal or the recovery session.
 type session struct {
 	scene    *project.Scene
-	play     *core.World
+	play     *project.Preview
 	nodes    []node
 	selected int
-	// picked holds a multiple selection in the order it was picked. It is
+	// group holds a multiple selection in the order it was picked. It is
 	// empty while only the current node is selected.
-	picked []uuid.UUID
+	group []uuid.UUID
+	// script is the running copy's behaviour each tick. Studio has no
+	// gameplay of its own, so only tests set it.
+	script project.Step
+	// route walks the 2D map's route on the running copy when Play starts
+	// in the 2D view and the map has a player. It stays after Stop with
+	// the result of the last run.
+	route *map2d.Run
+	// walk is the layout route of the projection in front, when Play
+	// starts in a scene with a layout. It stays after Stop like route.
+	walk *layout.Run
+	// layout is the scene's layout, if any. The 2D view shows its 2D
+	// projection and the 3D view its 3D one.
+	layout *layoutState
+	flat   bool // the 2D view
+	// graph is the procedural graph attached to the scene, if any. Its
+	// preview instances follow the scene's entities in nodes, outside Play.
+	graph *graphPanel
 }
 
 func (s *session) store() world.Store {
-	w := s.play
-	if w == nil {
-		w = s.scene.Document.World()
+	if s.play != nil {
+		return s.play.Store()
 	}
-	st, _ := world.StoreOf(w)
+	st, _ := world.StoreOf(s.scene.Document.World())
 	return st
 }
 
 func (s *session) refresh(focus uuid.UUID) {
+	s.loadLayout()
 	st := s.store()
 	st.Propagate()
 	s.nodes = s.nodes[:0]
+	holds := map[uuid.UUID]bool{}
 	for i := range st.Len() {
 		e := st.At(i)
 		tr, ok := st.Get(e, world.TransformComponentID).(*world.Transform)
@@ -51,6 +96,10 @@ func (s *session) refresh(focus uuid.UUID) {
 			continue
 		}
 		id := st.ID(e)
+		piece := s.layout.piece(id)
+		if piece != nil && piece.Projection != s.front() {
+			continue
+		}
 		name := id.String()[:8]
 		if n, ok := st.Get(e, world.NameComponentID).(*world.Name); ok && n.Text.String() != "" {
 			name = n.Text.String()
@@ -59,16 +108,45 @@ func (s *session) refresh(focus uuid.UUID) {
 			s.selected = len(s.nodes)
 		}
 		global, _ := world.WorldTransform(st, e)
-		s.nodes = append(s.nodes, node{id, name, tr.Position, global})
+		box, role := map2d.Bounds(st, e)
+		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role,
+			piece: piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e), land: landOf(st, e)})
+		if s.nodes[len(s.nodes)-1].mesh.Mesh == (uuid.UUID{}) {
+			continue
+		}
+		for range st.Len() { // not more, should the parents form a loop
+			p, ok := st.Get(e, world.ParentComponentID).(*world.Parent)
+			if !ok || holds[p.Entity] {
+				break
+			}
+			holds[p.Entity] = true
+			if e, ok = st.Lookup(p.Entity); !ok {
+				break
+			}
+		}
+	}
+	for i := range s.nodes {
+		n := &s.nodes[i]
+		n.holds = holds[n.id] && n.mesh.Mesh == (uuid.UUID{})
+	}
+	if s.play == nil && s.graph != nil {
+		s.graph.compose(s.scene.Document)
+		for _, p := range s.graph.placed {
+			n := previewNode(s.graph.host, p)
+			if n.id == focus {
+				s.selected = len(s.nodes)
+			}
+			s.nodes = append(s.nodes, n)
+		}
 	}
 	s.selected = max(0, min(s.selected, len(s.nodes)-1))
-	// An undo or a play copy can remove a picked entity, and a command can
-	// move the current node out of the picked ones.
-	s.picked = slices.DeleteFunc(s.picked, func(id uuid.UUID) bool {
+	// An undo, a play copy or a scene switch can remove a grouped entity,
+	// and a command can move the current node out of the group.
+	s.group = slices.DeleteFunc(s.group, func(id uuid.UUID) bool {
 		return !slices.ContainsFunc(s.nodes, func(n node) bool { return n.id == id })
 	})
-	if len(s.picked) < 2 || !s.marked(s.current().id) {
-		s.picked = nil
+	if len(s.group) < 2 || !s.marked(s.current().id) {
+		s.group = nil
 	}
 }
 
@@ -76,7 +154,7 @@ func (s *session) refresh(focus uuid.UUID) {
 func (s *session) pick(i int, add bool) {
 	id := s.nodes[i].id
 	if !add {
-		s.selected, s.picked = i, nil
+		s.selected, s.group = i, nil
 		return
 	}
 	ids := s.selection()
@@ -86,14 +164,14 @@ func (s *session) pick(i int, add bool) {
 		ids = slices.Delete(ids, at, at+1)
 		id = ids[len(ids)-1]
 	}
-	s.picked = ids
+	s.group = ids
 	s.refresh(id)
 }
 
 // selection lists the selected entities in the order they were picked.
 func (s *session) selection() []uuid.UUID {
-	if len(s.picked) > 0 {
-		return slices.Clone(s.picked)
+	if len(s.group) > 0 {
+		return slices.Clone(s.group)
 	}
 	if len(s.nodes) == 0 {
 		return nil
@@ -101,7 +179,7 @@ func (s *session) selection() []uuid.UUID {
 	return []uuid.UUID{s.current().id}
 }
 
-func (s *session) marked(id uuid.UUID) bool { return slices.Contains(s.picked, id) }
+func (s *session) marked(id uuid.UUID) bool { return slices.Contains(s.group, id) }
 
 func (s *session) current() node {
 	if len(s.nodes) == 0 {
@@ -112,19 +190,23 @@ func (s *session) current() node {
 
 func (s *session) toggle() error {
 	if s.play == nil {
-		w, err := s.scene.Play()
+		step := s.script
+		if step == nil && s.route != nil {
+			step = s.route.Step
+		}
+		if step == nil && s.walk != nil {
+			step = s.walk.Step
+		}
+		p, err := s.scene.StartPreview(step)
 		if err != nil {
 			return err
 		}
-		s.play = w
-	} else {
-		w := s.play
-		s.play = nil
-		if err := w.App().DestroyWorld(w); err != nil {
-			return err
-		}
+		s.play = p
+		return nil
 	}
-	return nil
+	p := s.play
+	s.play = nil
+	return p.Stop()
 }
 
 func (s *session) move(axis int, delta float32) error {
@@ -132,29 +214,51 @@ func (s *session) move(axis int, delta float32) error {
 		return errors.New("select a marker first")
 	}
 	n := s.current()
+	if n.land != nil {
+		return errLandMove
+	}
 	n.local[axis] += delta
+	return s.place(n.id, n.local)
+}
+
+// place sets a marker's local position as one undo step, or only in the
+// running copy during Play, which starts from any unsaved edits.
+func (s *session) place(id uuid.UUID, local mgl32.Vec3) error {
 	if s.play != nil {
-		// Play uses a disposable world, including any unsaved authoring edits.
 		st := s.store()
-		obj, ok := st.Lookup(n.id)
+		obj, ok := st.Lookup(id)
 		if !ok {
 			return errors.New("missing play entity")
 		}
-		st.Get(obj, world.TransformComponentID).(*world.Transform).Position = n.local
+		st.Get(obj, world.TransformComponentID).(*world.Transform).Position = local
 		st.Touch()
 		return nil
 	}
-	return s.scene.Document.Edit("Move marker", core.SetField(n.id, world.TransformComponentID, 1, core.Vec3Value(n.local)))
+	if n, ok := s.find(id); ok && n.key != "" {
+		return s.graph.handEdit(s.scene.Document, n.key, local)
+	}
+	return s.scene.Document.Edit("Move marker", core.SetField(id, world.TransformComponentID, 1, core.Vec3Value(local)))
 }
 
-func (s *session) add() (uuid.UUID, error) {
+func (s *session) find(id uuid.UUID) (node, bool) {
+	for _, n := range s.nodes {
+		if n.id == id {
+			return n, true
+		}
+	}
+	return node{}, false
+}
+
+// add spawns a marker at the first free place along X, put on the ground by
+// rest.
+func (s *session) add(rest func(mgl32.Vec3) mgl32.Vec3) (uuid.UUID, error) {
 	occupied := make(map[mgl32.Vec3]bool, len(s.nodes))
 	for _, n := range s.nodes {
 		occupied[n.pose.Position] = true
 	}
-	var p mgl32.Vec3
+	p := rest(mgl32.Vec3{})
 	for i := 1; occupied[p]; i++ {
-		p[0] = float32(i) * 1.5
+		p = rest(mgl32.Vec3{float32(i) * 1.5})
 	}
 	name := fmt.Sprintf("Marker %d", len(s.nodes)+1)
 	return s.scene.Document.Spawn("Add marker", []world.SceneComponent{

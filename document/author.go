@@ -1,8 +1,11 @@
 package document
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"uuid"
 
@@ -14,8 +17,8 @@ import (
 // agent batches carry their receipt (agent, session, batch revision). The
 // editor's Ctrl+Z walks the editor's own edits only, and an agent batch is
 // undone, or a session rolled back, by a new step that reverts exactly the
-// fields those edits wrote. Such a step applies only where every field
-// still holds the value the reverted edit left; otherwise it is refused as
+// fields and entities those edits wrote. Such a step applies only where
+// each still holds what the reverted edit left; otherwise it is refused as
 // a conflict naming the entities, and nothing changes.
 
 // editorAuthor is the By value of a revert the editor asked for.
@@ -233,62 +236,308 @@ func (d *Document) RevertSession(agent string, session uint32, since uint64, by 
 }
 
 // revert applies one step that takes back targets, newest first. Only
-// field edits can be taken back out of order.
+// field edits and steps over whole entities can be taken back out of
+// order. It refuses where anything the targets wrote changed since, and
+// where an entity that would go is still referred to.
 func (d *Document) revert(targets []applied, by string, redo bool, label string) error {
 	st, _ := world.StoreOf(d.w)
 	cur := st.(core.CommandTarget)
+	types := st.Types()
+	stale := make(map[uuid.UUID]bool)
+
+	// whole holds the entities some target added, took out or rebuilt: as
+	// they are now, then as each reverted target found them. nil is none.
+	type sides struct {
+		before, after map[uuid.UUID]*world.SceneEntity
+	}
+	steps := make([]sides, len(targets))
+	whole := make(map[uuid.UUID]*world.SceneEntity)
+	for i, t := range targets {
+		if t.Opaque != nil || len(t.Lights) > 0 || len(t.Parents) > 0 || t.Peer != "" || len(t.Changes) == 0 && !t.structural() {
+			return core.Codef(core.CodeConflict, "%q can only be undone in order", t.Label)
+		}
+		for j, data := range [][]byte{t.Replaced, t.Entities} {
+			m := make(map[uuid.UUID]*world.SceneEntity)
+			if len(data) > 0 {
+				sc, err := world.ParseScene(data, types, world.SceneMigrations())
+				if err != nil {
+					return err
+				}
+				for k := range sc.Entities {
+					e := &sc.Entities[k]
+					m[e.ID], whole[e.ID] = e, nil
+				}
+			}
+			if (j == 0) != t.Remove {
+				steps[i].before = m
+			} else {
+				steps[i].after = m
+			}
+		}
+	}
+	var present []uuid.UUID
+	for id := range whole {
+		if _, ok := st.Lookup(id); ok {
+			present = append(present, id)
+		}
+	}
+	if len(present) > 0 {
+		sc, err := d.capture(present)
+		if err != nil {
+			return err
+		}
+		for i := range sc.Entities {
+			whole[sc.Entities[i].ID] = &sc.Entities[i]
+		}
+	}
+
 	want := make(map[core.FieldRef]core.Value)
 	var order []core.FieldRef
-	var stale []uuid.UUID
-	for _, t := range targets {
-		if t.Opaque != nil || len(t.Lights) > 0 || len(t.Entities) > 0 || len(t.Parents) > 0 || t.Peer != "" || len(t.Changes) == 0 {
-			return core.Codef(core.CodeConflict, "%q is not a field edit and can only be undone in order", t.Label)
+	for i, t := range targets {
+		for _, m := range []map[uuid.UUID]*world.SceneEntity{steps[i].after, steps[i].before} {
+			for id := range m {
+				if !sameEntity(whole[id], steps[i].after[id], types) {
+					stale[id] = true
+				}
+			}
 		}
-		after, err := d.commands(t.record, false)
+		for id := range steps[i].after {
+			whole[id] = nil
+		}
+		for id, e := range steps[i].before {
+			whole[id] = e
+		}
+		after, err := d.commands(t.record, t.Remove)
 		if err != nil {
 			return err
 		}
-		before, err := d.commands(t.record, true) // reversed: before[i] undoes after[n-1-i]
+		before, err := d.commands(t.record, !t.Remove)
 		if err != nil {
 			return err
 		}
+		// One of the two is reversed: before[i] undoes after[n-1-i].
 		for i := len(after) - 1; i >= 0; i-- {
-			ref := after[i].Field
+			ref, undo := after[i].Field, before[len(after)-1-i].Value
+			if e, ok := whole[ref.Entity]; ok {
+				if e == nil {
+					stale[ref.Entity] = true
+					continue
+				}
+				ct, ok := types.ByID(ref.Component)
+				if !ok {
+					return core.Codef(core.CodeInvalid, "unknown component %d", ref.Component)
+				}
+				now, ok := entityField(e, ct, ref.Field)
+				if !ok || !sameValue(now, after[i].Value) {
+					stale[ref.Entity] = true
+					continue
+				}
+				c := cloneEntity(*e)
+				setEntityField(&c, ct.Name(), ref.Field, undo)
+				whole[ref.Entity] = &c
+				continue
+			}
 			v, ok := want[ref]
 			if !ok {
 				if v, err = cur.ReadField(ref); err != nil {
-					stale = append(stale, ref.Entity)
+					stale[ref.Entity] = true
 					continue
 				}
 				order = append(order, ref)
 			}
 			if !sameValue(v, after[i].Value) {
-				stale = append(stale, ref.Entity)
+				stale[ref.Entity] = true
 			}
-			want[ref] = before[len(after)-1-i].Value
+			want[ref] = undo
 		}
 	}
-	if len(stale) > 0 {
-		slices.SortFunc(stale, uuid.UUID.Compare)
-		return &core.CodedError{Code: core.CodeConflict, Msg: "undo refused", Err: &UndoConflictError{slices.Compact(stale)}}
+	var put []world.SceneEntity
+	var out []uuid.UUID
+	for _, id := range slices.SortedFunc(maps.Keys(whole), uuid.UUID.Compare) {
+		if e := whole[id]; e != nil {
+			put = append(put, *e)
+		} else if _, ok := st.Lookup(id); ok {
+			out = append(out, id)
+		}
 	}
 	cmds := make([]core.Command, 0, len(order))
 	for _, ref := range order {
 		cmds = append(cmds, core.Command{Field: ref, Value: want[ref]})
 	}
+	for _, r := range d.dangling(put, out, cmds) {
+		stale[r.from] = true
+	}
+	if len(stale) > 0 {
+		return &core.CodedError{Code: core.CodeConflict, Msg: "undo refused", Err: &UndoConflictError{slices.SortedFunc(maps.Keys(stale), uuid.UUID.Compare)}}
+	}
+
 	author := core.Author{Kind: core.AuthorEditor}
 	if by != editorAuthor {
 		author.Kind = core.AuthorAgent
 	}
-	if err := d.applyCommands(&core.Batch{Author: author, Label: label, Commands: cmds}); err != nil {
-		return err
-	}
+	batch := &core.Batch{Author: author, Label: label, Commands: cmds}
 	r := record{Label: label, By: by, Redo: redo}
 	for _, t := range targets {
 		r.Reverts = append(r.Reverts, t.pos)
 	}
+	if len(put)+len(out) > 0 {
+		return d.restructure(put, out, batch, r)
+	}
+	if len(whole) > 0 && len(cmds) == 0 {
+		// The targets cancel out, as an entity added and then removed.
+		d.changes = nil
+	} else if err := d.applyCommands(batch); err != nil {
+		return err
+	}
 	d.current = uint64(d.journal.end) + 1
 	return d.appendFields(r)
+}
+
+// sameEntity compares two entities as the world would hold them: fields
+// left out are defaults. nil is an entity that does not exist.
+func sameEntity(a, b *world.SceneEntity, types *world.Types) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if len(a.Components) != len(b.Components) {
+		return false
+	}
+	for i := range a.Components {
+		c := &a.Components[i]
+		j := slices.IndexFunc(b.Components, func(o world.SceneComponent) bool { return o.Name == c.Name })
+		if j < 0 {
+			return false
+		}
+		o := &b.Components[j]
+		if !c.Known() || !o.Known() {
+			if c.Known() != o.Known() || !bytes.Equal(c.Raw, o.Raw) {
+				return false
+			}
+			continue
+		}
+		ct, ok := types.ByName(c.Name)
+		if !ok {
+			return false
+		}
+		for _, f := range ct.Schema().Fields {
+			if !f.Class.Persisted() || !core.ScenePersist.Has(f.Class) {
+				continue
+			}
+			x, _ := entityField(a, ct, f.ID)
+			y, _ := entityField(b, ct, f.ID)
+			if !sameValue(x, y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// entityField reads a field of e, its default where e leaves it out. ok
+// is false without the component.
+func entityField(e *world.SceneEntity, ct *world.ComponentType, id core.FieldID) (core.Value, bool) {
+	i := slices.IndexFunc(e.Components, func(c world.SceneComponent) bool { return c.Name == ct.Name() && c.Known() })
+	if i < 0 {
+		return core.Value{}, false
+	}
+	if v, ok := sceneField(e.Components[i].Fields, id); ok {
+		return v, true
+	}
+	return ct.GetField(ct.New(), id)
+}
+
+func setEntityField(e *world.SceneEntity, component string, id core.FieldID, v core.Value) {
+	for i := range e.Components {
+		c := &e.Components[i]
+		if c.Name != component {
+			continue
+		}
+		j, ok := slices.BinarySearchFunc(c.Fields, id, func(f world.SceneField, id core.FieldID) int { return cmp.Compare(f.ID, id) })
+		if ok {
+			c.Fields[j].Value = v
+		} else {
+			c.Fields = slices.Insert(c.Fields, j, world.SceneField{ID: id, Value: v})
+		}
+		return
+	}
+}
+
+// reference is one entity naming another.
+type reference struct{ from, to uuid.UUID }
+
+// dangling lists the references that would name no entity once put came
+// in, out went and cmds were written: those to an entity of out, and
+// parents the document does not hold. Any other unknown target may live in
+// another scene.
+func (d *Document) dangling(put []world.SceneEntity, out []uuid.UUID, cmds []core.Command) []reference {
+	st, _ := world.StoreOf(d.w)
+	types, schemas := st.Types(), d.w.App().Schemas()
+	gone := make(map[uuid.UUID]bool, len(out))
+	for _, id := range out {
+		gone[id] = true
+	}
+	rebuilt := make(map[uuid.UUID]bool, len(put))
+	for _, e := range put {
+		rebuilt[e.ID] = true
+	}
+	written := make(map[core.FieldRef]bool, len(cmds))
+	var refs []reference
+	check := func(from uuid.UUID, c core.ComponentID, v core.Value) {
+		for to := range entityRefs(v) {
+			_, held := st.Lookup(to)
+			if gone[to] || c == world.ParentComponentID && !held && !rebuilt[to] {
+				refs = append(refs, reference{from, to})
+			}
+		}
+	}
+	for _, c := range cmds {
+		written[c.Field] = true
+		if f, ok := schemas.Field(c.Field.Component, c.Field.Field); ok && f.Reference == "entity" {
+			check(c.Field.Entity, c.Field.Component, c.Value)
+		}
+	}
+	// Only the fields that can name an entity are read.
+	type source struct {
+		ct    *world.ComponentType
+		field core.FieldID
+	}
+	var sources []source
+	for i := range types.Len() {
+		ct := types.At(i)
+		for _, f := range ct.Schema().Fields {
+			if f.Reference == "entity" && f.Class.Persisted() {
+				sources = append(sources, source{ct, f.ID})
+			}
+		}
+	}
+	for i := range put {
+		for _, s := range sources {
+			if v, ok := entityField(&put[i], s.ct, s.field); ok {
+				check(put[i].ID, s.ct.ID(), v)
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return refs
+	}
+	for i := range st.Len() {
+		e := st.At(i)
+		id := st.ID(e)
+		if gone[id] || rebuilt[id] {
+			continue
+		}
+		for _, s := range sources {
+			if p := st.Get(e, s.ct.ID()); p != nil && !written[core.FieldRef{Entity: id, Component: s.ct.ID(), Field: s.field}] {
+				v, _ := s.ct.GetField(p, s.field)
+				for to := range entityRefs(v) {
+					if gone[to] {
+						refs = append(refs, reference{id, to})
+					}
+				}
+			}
+		}
+	}
+	return refs
 }
 
 func cmpOr(s, fallback string) string {

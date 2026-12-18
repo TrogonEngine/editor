@@ -1,0 +1,199 @@
+# Project settings
+
+Use **Ctrl+.** in Studio to set up one project. The **folder beside the gear** opens the same panel. Studio keeps a draft until you choose **Apply** or press **Ctrl+S** inside the panel. The shared file is `trogon.project.json` in the project root. It can be checked into source control.
+
+## Set up a project
+
+1. Open a project with `editor -project /path/to/project`. Add `-scene scenes/start.scene` to open a particular scene.
+2. Under **General**, enter the project name and, optionally, the team, version label and application ID. Use a reverse-domain identifier such as `org.example.forest`. Enable **Project in window title** in Startup to display the name.
+3. Under **Maps & startup**, click **Studio maps**. Type part of the path to filter the list, then click a scene. To save several tabs as a set, first open them together with `-scene scenes/a.scene,scenes/b.scene` and select the multi-scene entry. Choose **None** for a project that opens without a screen.
+4. Select **Editing** and choose a snap distance. Each Studio override starts at **Inherit** and shows your current personal value. Click the undo arrow beside an override to restore inheritance. **Reset section** resets every setting in the current section.
+5. Choose **Apply**. The next time you open the project without explicit file flags, Studio uses the new startup files.
+
+**Ctrl+F** searches across sections. Click the middle of a choice to search its values. The arrow buttons beside the page count move through longer lists. **Esc** leaves a choice list or cancels the current text edit. **Cancel** closes the panel without writing the draft.
+
+## Find changed settings
+
+Click a star next to a field to pin it. The star button above the settings shows only favorites. **Modified** shows values that differ from their defaults, including explicit overrides of inherited settings. These filters work together with **Ctrl+F** across sections. Click the reset arrow on a row to restore the default or inheritance. To return to the last saved value instead, use **Review → Revert**.
+
+Favorites follow you across projects. Studio stores them in `project-favorites.json` beside your personal `settings.json`. Starring a field takes effect immediately, even if you cancel the project draft.
+
+## Transfer settings between projects
+
+Use **Presets** to copy one group from the current draft. Choose **Rendering**, **Player window**, **Maps & startup**, **3D preview**, **Studio overrides** or a registered module page. Project identity, other profiles and personal preferences stay out of the export.
+
+1. In the source project, open **Presets** and choose the export group. For a module, first select its platform in **Modules**. Use **Copy JSON**, or enter a unique name and choose **Export preset**. Studio saves a JSON file under `presets` beside your personal settings. Names accept 1–48 letters, numbers, spaces, hyphens or underscores. Existing files are never overwritten.
+2. In the destination project, open the intended setup and choose **Presets**. Select a saved preset and click **Preview import**, or use **Preview clipboard**. Studio checks the data, installed module fields and project-relative paths before showing changes. Presets are limited to 64 KiB.
+3. Check the differences. The preset replaces the group's known settings, so omitted fields can return to defaults. A platform-specific module preset affects that platform across all profiles. Unrecognized settings already in the destination module survive.
+4. **Discard** returns to the preset picker. **Use in draft** stages the changes and opens **Review**. Revert any individual changes you want to skip. **Apply** saves to the destination project. **Cancel** discards the draft.
+
+## Save and compare setups
+
+Use a named profile for a recurring task such as level editing, presentation or testing on a smaller display. Each profile captures the game map, player window and renderer, Studio startup files, preview and project overrides. An inherited preference continues to use each developer’s own value. The project name, company, version and application ID stay shared.
+
+1. Make changes in Project settings. Open **Profiles**, enter a unique name such as `Art review` and choose **Save copy**. The copy reflects the draft at that moment. Names are case-sensitive and can contain up to 40 printable characters. **Default** is reserved.
+2. Choose **Review** to see the saved and draft values side by side. **Revert** restores one field or one profile entry. To save a new profile while keeping the previous default, revert the setup edits and leave the new profile entry in the draft.
+3. Choose **Apply** to write the draft and profiles to the same project file. **Cancel** discards all pending changes.
+4. To edit the new profile directly, launch Studio with its name.
+
+```sh
+editor -project /path/to/project -profile "Art review"
+```
+
+The footer identifies the setup being edited. A named launch saves setup changes to that profile. Launch without `-profile` to edit the default setup. Other profiles stay available under **Profiles**. To copy a different setup into the open one, pick it and choose **Compare**, then go back and confirm **Load into draft**. You can still revert fields before Apply. **Replace** updates a saved copy from the current draft. **Delete** removes a copy. Each of these actions requires a second click, then Apply to write the file.
+
+A missing profile name stops a normal launch. Explicit file flags still win over the profile's startup choices. A game host can call `project.ReadProfile(root, "Art review")` in place of `project.ReadSettings(root)` in the example below. The host chooses the name explicitly.
+
+## Adjust the 3D preview
+
+**Stage lighting** controls the background, sun color and direction, ambient fill and shadow distance. Turn on **Performance → Preview shadows** for shadows. **Camera & floor** controls elevation, opening heading, near clipping, grid spacing and colored axes. The heading changes on a new launch or when you edit it. Other adjustments preserve your current orbit.
+
+These controls affect the Studio preview only. A finer floor grid leaves snapping unchanged. Use **Editing → Snap spacing** to change movement. The floor is hidden on terrain and when **Viewport → 3D floor grid** is off.
+
+For planned settings, delivery order and plugin ownership, see the [Studio settings roadmap](https://github.com/TrogonEngine/trogon/blob/main/docs/settings-roadmap.md).
+
+## Module settings
+
+Open **Ctrl+. → Modules**. Pick **GPU resources** or **GPU pipeline** in the first menu. The second menu selects **All platforms**, **Linux**, **Windows** or **macOS**. Use **Ctrl+F** to find a field across providers, or press **Up** and **Down** to move between pages. The selected target stays active in search results.
+
+Choose **Inherit** or click the undo arrow to remove an override. The row shows the source and the inherited value. A specific value, even if it matches today's default, stays pinned. **Reset section** clears overrides on the visible page for this target. **Review** shows pending edits across all targets and lets you revert one at a time. **Apply** writes the draft. The game host reads these settings at player launch. Studio's viewport and the current Play session keep their own renderer.
+
+| GPU resources | Allowed values | Effect |
+| --- | --- | --- |
+| Memory ceiling | No extra cap or powers of two from 16 to 65,536 MiB | The smaller nonzero limit from here and **Rendering → Video memory budget** wins. The device can lower it further. Texture uploads may discard high-detail mip levels. |
+| Deferred deletion | Renderer default or powers of two from 32 to 1,024 MiB | The renderer waits for old GPU objects to be freed when the queue exceeds this size. |
+| Frames in flight | Renderer default or 1–4 | Bounds how many frames the GPU can work on at once. |
+| Target size step | Renderer default or 1, 16, 32, 64, 128, 256 px | Rounds allocations up to a multiple of the step. Choose 1 for exact sizes. |
+
+| GPU pipeline | Allowed values | Effect |
+| --- | --- | --- |
+| Probe resolution | Renderer default or powers of two from 16 to 256 px | Sets the side of each reflection cube face. |
+| Shader variants | Renderer default or powers of two from 16 to 1,024 | Limits the variants kept per shader. |
+| Occlusion culling | On by default | Skips meshlets hidden behind other geometry. |
+| Background warmup | On by default | Prepares built-in pipelines before first use. |
+
+### Scope and storage
+
+For module values, the last layer with an explicit value wins.
+
+1. The provider supplies defaults.
+2. The project supplies shared values in `modules`.
+3. A named setup supplies its own `profiles.<name>.modules`. **Save copy** captures explicit values from the current setup. Absent fields continue to inherit.
+4. A target supplies `platforms.<os>` for fields marked `PerPlatform`. Target edits are shared across **all profiles**, even while editing a named setup.
+5. A game can pass temporary overrides to `launch.ConfigFor`. These remain in memory.
+
+`launch.Config` uses the running OS. To test Windows from another OS, call `launch.ConfigFor(file.Values, "windows", nil)`. This example sets the project ceiling to 512 MiB and lowers it on Windows.
+
+```json
+{
+  "schema_version": 1,
+  "modules": { "render.memory": { "ceiling_mib": 512 } },
+  "platforms": {
+    "windows": { "render.memory": { "ceiling_mib": 256 } }
+  }
+}
+```
+
+A missing provider leaves its JSON in place. Studio flags unavailable modules, retains unknown fields on unrelated edits and shows whole-provider changes when loading a different setup. Reinstall the provider in the host to edit its fields again. A project cannot install code or use module data to modify your personal autosave or update settings.
+
+### Verify the renderer budget
+
+Run these commands from the editor repository. The sample uploads the same eight textures to the renderer's null device and reports its allocation counters. It needs neither a desktop nor a physical GPU.
+
+```sh
+go run ./examples/module-settings
+go run ./examples/module-settings -profile Compact
+```
+
+The sample's project ceiling is 128 MiB. The 16 MiB **Compact** profile should report more dropped mips and fewer resident texture bytes. To try your own settings, add `-project /path/to/project` and choose a profile that exists there. These counters measure mip selection in the test backend. Measure performance separately on your target hardware.
+
+### Register a plugin page
+
+Define a page in a package shared with the runtime. A field's default determines its type. List the allowed boolean, integer or string values, including the default. Set `Requires` to a boolean field ID on the same page to disable dependent controls when that switch is off. The saved value survives while disabled.
+
+```go
+var audio = module.Page{
+    ID: "example.audio", Label: "Audio", ApplyAt: "Player launch",
+    Fields: []module.Field{{
+        ID: "voices", Label: "Voice limit", Help: "Maximum simultaneous voices.",
+        Default: 32, PerPlatform: true,
+        Options: []module.Option{{Value: 16}, {Value: 32}, {Value: 64}},
+    }},
+}
+
+// In the Studio plugin's Build method
+func (p AudioPlugin) Build(app *core.App) error {
+    return extension.Settings(app).Register(audio)
+}
+```
+
+Import `github.com/trogonengine/editor/project/module` in the shared package. Only the Studio plugin needs `github.com/trogonengine/editor/extension`. Compose that plugin in `studio.Config.Plugins`. Register during **Build**, before Studio takes its snapshot in **Init**. Duplicate page IDs and invalid descriptors fail registration.
+
+The game calls `audio.Resolve(file.Values.ModuleLayers(target, nil)...)`, checks the error and reads `fields["voices"].Value.(int)` when `fields["voices"].Enabled`. A host writing settings directly should call `file.Values.CheckModules(pages)` before `file.Save(file.Values)`. Studio performs this check for every registered provider, saved profile and platform before Apply. See the [renderer adapter](https://github.com/TrogonEngine/editor/blob/main/project/launch/modules.go) for a working consumer.
+
+## Which settings take effect?
+
+| Scope | Behavior |
+| --- | --- |
+| User | **Ctrl+,** edits your personal defaults. Studio marks preferences with a project override. Appearance, shortcuts, saving, recovery, update checks and timers always stay personal. |
+| Project | Workspace, viewport, navigation, editing and preview shadows apply when saved. Studio startup, window and other performance changes take effect when opening Studio. Removing an override restores the current personal value. |
+| Launch | Explicit `-scene`, `-screen` and `-character` flags take precedence independently. An explicit `-screen=` disables the screen for that launch. |
+| Update | The replacement process recovers the files that were open when Studio saved the session. A changed startup map waits for a normal launch. |
+| Game | Game map, player window and rendering defaults are available to game hosts. Studio Play keeps using the current scene. |
+
+When no Studio maps are configured, Studio looks for `scenes/marker.scene`. If that file is absent, a normal launch tries the first sorted scene with a valid sidecar. Explicit scene paths and `-recover` skip this fallback. To recover an earlier session after changing maps, pass `-recover -scene` with the original scene list.
+
+## Example file
+
+This example uses files in the minimal project. Omitted fields use their defaults. Paths start at the project root and use forward slashes. A missing `startup.screen` key follows the default `screens/hud.screen`. An empty string disables the screen.
+
+```json
+{
+  "schema_version": 1,
+  "name": "Forest",
+  "app_id": "org.example.forest",
+  "game_scene": "scenes/grove.scene",
+  "window": { "width": 1280, "height": 720, "max_fps": 60 },
+  "rendering": { "anti_aliasing": "fxaa", "scale_percent": 75 },
+  "startup": {
+    "scenes": ["scenes/marker.scene", "scenes/platform.scene"],
+    "screen": "screens/hud.screen",
+    "locale": "en"
+  },
+  "studio": { "snap": true, "snap-step": 50, "move": 25 }
+}
+```
+
+If someone changes the file while you edit it, Studio keeps your draft open and reports the conflict. **Reload** discards the draft and loads the other version. Reapply the edits you want to keep. For invalid JSON or unsupported fields, fix the file first, then reload. For a missing scene or sidecar, supply a valid `-scene` path to reopen Studio and update the selection.
+
+## Read player defaults in Go
+
+Game hosts can read the project file before constructing the window and renderer plugins. Apply device and player preferences after reading these defaults. Load `GameScene` through your own scene loader when it is set.
+
+```go
+package game
+
+import (
+    "github.com/trogonengine/editor/project"
+    "github.com/trogonengine/editor/project/launch"
+    "github.com/trogonengine/render"
+    "github.com/trogonengine/render/window"
+)
+
+func defaults(root string) (string, window.Config, render.Config, error) {
+    file, err := project.ReadSettings(root)
+    if err != nil {
+        return "", window.Config{}, render.Config{}, err
+    }
+    w, r, err := launch.Config(file.Values)
+    return file.Values.GameScene, w, r, err
+}
+```
+
+The quality buttons set the following starting values. Adjust individual choices afterward. The presets clear the general video memory budget. A module ceiling still applies. A custom budget is measured in MiB.
+
+| Preset | Anti-aliasing | Scene scale | Shadow map | Sun cascades |
+| --- | --- | --- | --- | --- |
+| Low | Off | 50% | 512 px | 1 |
+| Medium | FXAA | 75% | 1024 px | 2 |
+| High | Automatic | 100% | 2048 px | 4 |

@@ -13,6 +13,7 @@ import (
 	"github.com/trogonengine/core/contracts/world"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/document"
+	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/project"
 )
 
@@ -22,7 +23,10 @@ type previewTypes struct{ core.BasePlugin }
 func (previewTypes) ID() string                  { return "preview.types" }
 func (previewTypes) Requires() []core.Capability { return []core.Capability{world.Capability} }
 func (previewTypes) Build(a *core.App) error {
-	return world.Register(a, world.Define[gfx.MeshInstance](gfx.DefaultMeshInstance()), world.Define[gfx.Camera](gfx.DefaultCamera()), world.Define[gfx.Sun](gfx.DefaultSun()))
+	if err := world.Register(a, world.Define[gfx.MeshInstance](gfx.DefaultMeshInstance()), world.Define[gfx.Camera](gfx.DefaultCamera()), world.Define[gfx.Sun](gfx.DefaultSun())); err != nil {
+		return err
+	}
+	return map2d.Plugin{}.Build(a) // Studio's map components
 }
 
 func TestStandaloneEditor(t *testing.T) {
@@ -48,7 +52,12 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("viewport must remain transparent")
 	}
 	marker := s.current().id
-	s.hit(image.Pt(1240, 256), size, false)
+	for _, b := range s.buttons {
+		if b.key == platform.KeyRight {
+			s.hit(center(b.bounds), size, false) // the inspector's X +
+			break
+		}
+	}
 	if s.current().local[0] != 1.25 || !s.scene.Document.Dirty() {
 		t.Fatal(s.current(), s.status)
 	}
@@ -62,7 +71,7 @@ func TestStandaloneEditor(t *testing.T) {
 		t.Fatal("add", s.nodes, s.status)
 	}
 	s.paint(size)
-	s.hit(image.Pt(634, 400), size, false)
+	s.hit(center(viewportRect(size)), size, false)
 	if s.current().id != marker {
 		t.Fatal("viewport selection")
 	}
@@ -107,4 +116,23 @@ func TestNearestBox(t *testing.T) {
 	if v.pick([]node{far, near}, r, image.Pt(2, 2)) != -1 {
 		t.Fatal("background selected a marker")
 	}
+}
+
+func TestUpdateNotice(t *testing.T) {
+	ready := make(chan string, 1)
+	s := studio{updateReady: ready, painted: image.Pt(960, 600), status: "Unsaved edit"}
+	s.pollUpdate()
+	if s.painted.X != 960 || s.updateReady == nil {
+		t.Fatal("redrew before the update arrived")
+	}
+	ready <- "v0.1.0-alpha.10"
+	s.pollUpdate()
+	if s.updateVersion != "v0.1.0-alpha.10" || s.updateReady != nil || s.painted != (image.Point{}) || s.status != "Unsaved edit" {
+		t.Fatal("update must only invalidate the overlay and leave the edit alone")
+	}
+}
+
+// viewportRect returns the default workspace bounds for scene interaction tests.
+func viewportRect(size image.Point) image.Rectangle {
+	return new(studio).viewRect(size)
 }

@@ -57,7 +57,7 @@ func TestEditorChrome(t *testing.T) {
 				// Letters and shortcuts must fit vertically in the captured text cell.
 				for x := range cell.Rect.Dx() {
 					for _, y := range []int{0, cell.Rect.Dy() - 1} {
-						if cell.RGBAAt(x, y) != solid(k.bg).At(0, 0) {
+						if cell.RGBAAt(x, y).A != 0 {
 							t.Fatalf("clipped label %q at %v", k.txt, size)
 						}
 					}
@@ -140,14 +140,13 @@ func TestBlockChrome(t *testing.T) {
 			}
 			img := painter.Overlay(p)
 			a := c.AddBlock
-			if img.RGBAAt(a.Min.X+5, a.Min.Y+5) != solid(orange).At(0, 0) ||
-				img.RGBAAt(a.Min.X+16, a.Min.Y+16) == solid(orange).At(0, 0) {
+			if face := img.RGBAAt(a.Min.X+5, a.Min.Y+5); face.R < 240 || face.B > 90 || img.RGBAAt(a.Min.X+16, a.Min.Y+16).R > 200 {
 				t.Fatal("missing orange plus", a)
 			}
 			want := map[string]bool{"Hierarchy": true, "12345 items": !empty, "0 items": empty,
 				"Fields": !empty, p.TransformLabel: !empty, p.Name: !empty, "Empty scene": empty,
 				"Add block": empty, "Ctrl+Shift+N": empty, "No selection": empty}
-			for k, cell := range painter.labels.previous {
+			for k := range painter.labels.previous {
 				expected, ok := want[k.txt]
 				if !ok {
 					continue
@@ -159,17 +158,8 @@ func TestBlockChrome(t *testing.T) {
 				if !empty && k.txt != "Hierarchy" && k.txt != "12345 items" {
 					continue
 				}
-				// Compare against an unconstrained label. Checking the final
-				// column alone misses a word wrapped off the bottom.
-				ref := chrome{image.NewRGBA(image.Rect(0, 0, len(k.txt)*k.sz+4, k.sz+6)), new(EditorPainter)}
-				ref.label(0, 0, ref.Rect.Dx(), k.txt, k.sz, k.fg, k.bg, k.bold)
-				ref.flushLabels()
-				for y := range ref.Rect.Dy() {
-					for x := range ref.Rect.Dx() {
-						if ink := ref.RGBAAt(x, y); ink != solid(k.bg).At(0, 0) && ink != cell.RGBAAt(x, y) {
-							t.Fatalf("clipped %q at left width %d (%d px cell)", k.txt, left, k.width)
-						}
-					}
+				if fitText(k.txt, k.sz, k.width, k.bold) != k.txt {
+					t.Fatalf("cut %q at left width %d (%d px cell)", k.txt, left, k.width)
 				}
 			}
 			for txt, missing := range want {

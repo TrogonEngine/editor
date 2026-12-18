@@ -56,24 +56,8 @@ func (d *Document) checkpointReplay() error {
 // overwrite a saved revision or discard the suspect command and its tail.
 func (d *Document) quarantine(reason string) error {
 	j := &d.journal
-	log, err := j.openLog()
+	data, path, err := j.archive(j.end)
 	if err != nil {
-		return err
-	}
-	data, err := io.ReadAll(log)
-	err = errors.Join(err, log.Close())
-	if err != nil {
-		return err
-	}
-	if int64(len(data)) <= j.end {
-		return ErrExternal
-	}
-	dir := filepath.Join(filepath.Dir(j.path), "archive")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, fmt.Sprintf("%x.log", sha256.Sum256(data)))
-	if err := core.WriteFileAtomic(path, data); err != nil {
 		return err
 	}
 	tail := j.tail()
@@ -187,4 +171,61 @@ func copyJournal(src, dst string) error {
 		_ = os.Remove(dst)
 	}
 	return err
+}
+
+// archive preserves the entire log, including the part past keep, before
+// removing any active records. Reading verifies the sealed segments.
+func (j *journal) archive(keep int64) ([]byte, string, error) {
+	log, err := j.openLog()
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := io.ReadAll(log)
+	err = errors.Join(err, log.Close())
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(len(data)) <= keep {
+		return nil, "", ErrExternal
+	}
+	dir := filepath.Join(filepath.Dir(j.path), "archive")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, "", err
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%x.log", sha256.Sum256(data)))
+	if err := core.WriteFileAtomic(path, data); err != nil {
+		return nil, "", err
+	}
+	return data, path, nil
+}
+
+// DiscardChanges archives unsaved records across a closing workspace without
+// touching project files or saved undo history. On success the caller must
+// close the documents without editing them again.
+func DiscardChanges(docs ...*Document) error {
+	var writes []sceneWrite
+	for _, d := range docs {
+		if err := d.RetryJournal(); err != nil {
+			return err
+		}
+		j := &d.journal
+		tail := j.tail()
+		if tail == j.end {
+			continue
+		}
+		if _, _, err := d.markerWrite(d.base, false); err != nil {
+			return err
+		}
+		data, _, err := j.archive(tail)
+		if err != nil {
+			return err
+		}
+		if int64(len(data)) != j.end {
+			return ErrExternal
+		}
+		writes = append(writes, sceneWrite{path: j.path + partSuffix(tail), before: data[tail:]})
+	}
+	// The same checked writes and rollback as a multi-scene save keep
+	// both sides of a room move together if publication fails.
+	return publishScenes(writes)
 }

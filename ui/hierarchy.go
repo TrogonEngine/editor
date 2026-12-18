@@ -5,9 +5,9 @@ import (
 	"image/draw"
 	"strings"
 
-	"github.com/gogpu/ui/offscreen"
-	"github.com/gogpu/ui/primitives"
-	"github.com/gogpu/ui/widget"
+	"github.com/trogonengine/ui/offscreen"
+	"github.com/trogonengine/ui/primitives"
+	"github.com/trogonengine/ui/widget"
 
 	"github.com/trogonengine/core/contracts/ui"
 )
@@ -43,7 +43,7 @@ func (cache *EditorPainter) cell(ch rune, style int) glyphCell {
 func (cache *EditorPainter) loadAlphabet(style int) {
 	bg, fg := widget.Hex(rail), widget.Hex(typeBright)
 	if style == 1 {
-		bg, fg = widget.Hex(selected), widget.Hex(0xe5fffa)
+		bg, fg = widget.Hex(selected), widget.Hex(typeBright)
 	}
 	var rows [96]widget.Widget
 	for i := range rows {
@@ -119,7 +119,7 @@ func (cache *EditorPainter) rowSymbols(dst *image.RGBA, p ui.Editor, i, l, y int
 		k = p.Icons[i]
 	}
 	s, c := typeIcon(k)
-	v, fg := eye, uint32(0x8499ae)
+	v, fg := eye, uint32(typeQuiet)
 	if i == p.Selected || i < len(p.Marked) && p.Marked[i] {
 		fg = cyan
 	}

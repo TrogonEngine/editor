@@ -1,5 +1,94 @@
 # Changelog
 
+## v0.1.0-alpha.8 - 2026-12-17
+
+### Added
+
+- feat(studio): preview responsive game screens across display scales ([#43](https://github.com/TrogonEngine/editor/pull/43))
+- feat(studio): add game list widgets, project filters and preset transfer ([#42](https://github.com/TrogonEngine/editor/pull/42))
+- feat(studio): register plugin settings and apply GPU limits per profile and platform ([#41](https://github.com/TrogonEngine/editor/pull/41))
+- feat(studio): add named project profiles, change review and 3D preview settings ([#40](https://github.com/TrogonEngine/editor/pull/40))
+- feat(studio): add shared project settings and inheritable workspace overrides ([#39](https://github.com/TrogonEngine/editor/pull/39))
+- feat(studio): expand searchable workspace, input and display preferences ([#37](https://github.com/TrogonEngine/editor/pull/37))
+
+### Changed
+
+- Give Studio controls room and reorder menu and list entries in UI Design ([#44](https://github.com/TrogonEngine/editor/pull/44))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.7...v0.1.0-alpha.8)
+
+## v0.1.0-alpha.7 - 2026-12-16
+
+### Added
+
+- feat(studio): add persistent settings and save all views before updates ([#35](https://github.com/TrogonEngine/editor/pull/35))
+- feat(studio): hot reload tools and resume sessions automatically after updates ([#33](https://github.com/TrogonEngine/editor/pull/33))
+
+### Changed
+
+- test(studio): select the restored terrain by its stable ID ([#36](https://github.com/TrogonEngine/editor/pull/36))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.6...v0.1.0-alpha.7)
+
+## v0.1.0-alpha.6 - 2026-12-16
+
+### Added
+
+- feat(studio): author a generated world ([#31](https://github.com/TrogonEngine/editor/pull/31))
+- feat(studio): show and place models from the assets folder ([#30](https://github.com/TrogonEngine/editor/pull/30))
+- feat(document): journal agent steps that add, remove or rebuild entities ([#27](https://github.com/TrogonEngine/editor/pull/27))
+- feat(uiscreen): draw a screen file into a picture ([#26](https://github.com/TrogonEngine/editor/pull/26))
+- feat(ui): show where agents work, with halos, names and a pause bar ([#24](https://github.com/TrogonEngine/editor/pull/24))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.5...v0.1.0-alpha.6)
+
+## v0.1.0-alpha.5 - 2026-12-16
+
+### Breaking changes
+
+- feat(studio)!: a new look, one .screen editor and plugin commands ([#21](https://github.com/TrogonEngine/editor/pull/21))
+
+### Added
+
+- feat(ui): shape menu and HUD labels, and use the trogonengine module paths ([#20](https://github.com/TrogonEngine/editor/pull/20))
+- feat(studio): draw Studio's UI on the GPU, and run plugin commands ([#22](https://github.com/TrogonEngine/editor/pull/22))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.4...v0.1.0-alpha.5)
+
+## v0.1.0-alpha.4 - 2026-12-14
+
+### Added
+
+- feat: assemble, save and audition a digital human in Studio (CHARACTERS-04) ([#18](https://github.com/TrogonEngine/editor/pull/18))
+- feat: reuse a worlds layout in 2D and 3D with locked rooms ([#17](https://github.com/TrogonEngine/editor/pull/17))
+- feat: design Game UI screens on a live canvas in Studio ([#15](https://github.com/TrogonEngine/editor/pull/15))
+- feat: author and play a 2D map in Studio with the inspector (NEXT-03) ([#13](https://github.com/TrogonEngine/editor/pull/13))
+- feat: procedural graph panel with branch re-run, hand edits and one-step bake ([#12](https://github.com/TrogonEngine/editor/pull/12))
+- feat: isolate Play from authored state and snap marker drags ([#11](https://github.com/TrogonEngine/editor/pull/11))
+
+### Changed
+
+- document: merge a workspace's added entities and undo them out of order ([#19](https://github.com/TrogonEngine/editor/pull/19))
+- Recover an unsaved multi-scene edit after interruption (M4-02) ([#10](https://github.com/TrogonEngine/editor/pull/10))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.3...v0.1.0-alpha.4)
+
+## v0.1.0-alpha.3 - 2026-12-14
+
+### Changed
+
+- Pin goffi b20c249, shader 7d50e35, gpu d54f583, platform d0c41e9 ([#9](https://github.com/TrogonEngine/editor/pull/9))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.2...v0.1.0-alpha.3)
+
+## v0.1.0-alpha.2 - 2026-12-14
+
+### Changed
+
+- Pin the forks at their synced heads ([#8](https://github.com/TrogonEngine/editor/pull/8))
+
+[Full comparison](https://github.com/TrogonEngine/editor/compare/v0.1.0-alpha.1...v0.1.0-alpha.2)
+
 ## v0.1.0-alpha.1 - 2026-12-13
 
 - Edit scenes in Studio with crash recovery.

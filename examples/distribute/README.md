@@ -15,7 +15,7 @@ The tool is a `core.Plugin` passed to `core.NewApp`. Its `Build` stores it as an
 CGO_ENABLED=0 go run ./examples/distribute -project ./examples/distribute -studio
 ```
 
-This passes the plugin to `studio.Run`, which opens a scratch copy of the fence scene. The copy is deleted when the window closes. A **Distribute** button appears under EXTENSIONS at the bottom of the hierarchy.
+This passes the plugin to `studio.Run`, which opens a scratch copy of the fence scene. The copy is deleted when the window closes. A **Distribute** button appears under Extensions at the bottom of the hierarchy.
 
 1. Click Post A, then Ctrl+click Post B, Post C, Post D and Post E. The tool spaces entities in the order you pick them, and the first and last stay put.
 2. Click **Distribute**. The three middle posts move onto the line from A to E.

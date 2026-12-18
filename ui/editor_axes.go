@@ -2,24 +2,35 @@ package ui
 
 import (
 	"image"
-	"image/draw"
 	"math"
 	"slices"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/style/studio"
 )
 
 // Outlined strokes remain readable against bright and dark geometry.
 func (d chrome) axisLine(from, to image.Point, radius int, tint uint32) {
 	dx, dy := to.X-from.X, to.Y-from.Y
-	steps := max(1, absInt(dx), absInt(dy))
-	if steps > 256 {
+	if max(absInt(dx), absInt(dy)) > 256 {
 		return
 	}
-	line := solid(tint)
-	for k := 0; k <= steps; k++ {
-		x, y := from.X+dx*k/steps, from.Y+dy*k/steps
-		draw.Draw(d.RGBA, image.Rect(x-radius, y-radius, x+1+radius, y+1+radius), line, image.Point{}, draw.Src)
+	half := float64(radius) + .5
+	length := float64(dx*dx + dy*dy)
+	box := image.Rectangle{Min: from, Max: to}.Canon()
+	box.Max = box.Max.Add(image.Pt(1, 1))
+	box = box.Inset(-radius - 1).Intersect(d.Rect)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			px, py := float64(x-from.X), float64(y-from.Y)
+			t := 0.0
+			if length > 0 {
+				t = max(0, min(1, (px*float64(dx)+py*float64(dy))/length))
+			}
+			if a := half + .5 - math.Hypot(px-t*float64(dx), py-t*float64(dy)); a > 0 {
+				d.blend(image.Pt(x, y), tint, uint8(255*min(1, a)))
+			}
+		}
 	}
 }
 func absInt(i int) int {
@@ -30,7 +41,7 @@ func absInt(i int) int {
 }
 
 func (d chrome) gizmo(p ui.Editor) {
-	axes := [3]uint32{0xff786b, 0x6fe899, 0x76baff}
+	axes := [3]uint32{studio.AxisX, studio.AxisY, studio.AxisZ}
 	for i, h := range p.Handles {
 		if !h.Visible {
 			continue
@@ -107,7 +118,7 @@ func (d chrome) viewCube(p ui.Editor) {
 		}
 		for k := range 4 {
 			a, b := f.Corners[k], f.Corners[(k+1)%4]
-			d.axisLine(image.Pt(int(a[0]+.5), int(a[1]+.5)), image.Pt(int(b[0]+.5), int(b[1]+.5)), 0, 0x5d6c80)
+			d.axisLine(image.Pt(int(a[0]+.5), int(a[1]+.5)), image.Pt(int(b[0]+.5), int(b[1]+.5)), 0, 0x6b737b)
 		}
 	}
 	for _, f := range faces {
@@ -123,7 +134,7 @@ func (d chrome) viewCube(p ui.Editor) {
 		if f.Facing < .45 || float32(w) > wide*.95 {
 			continue
 		}
-		fg := uint32(0xc9d2dd)
+		fg := uint32(typeSoft)
 		if f.Facing > .9 {
 			fg = typeBright
 		}

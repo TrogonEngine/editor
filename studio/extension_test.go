@@ -75,7 +75,7 @@ func TestExtensionCommands(t *testing.T) {
 		switch {
 		case b.extend != nil:
 			tools = append(tools, b)
-		case b.key == 0:
+		case b.key == 0 && b.do == nil:
 			rows = append(rows, b)
 		}
 	}
@@ -123,6 +123,10 @@ func TestExtensionCommands(t *testing.T) {
 		t.Fatal(s.status)
 	}
 
+	if !slices.Equal(s.selection(), want) || height(0) != 2 || height(2) != 2 {
+		t.Fatal("a refused command changed the selection or scene", s.selection(), s.nodes)
+	}
+
 	// Ctrl+click on a picked row removes it; a plain click starts over.
 	click(rows[0], true)
 	if got := s.selection(); len(got) != 1 || got[0] != want[0] || s.selected != 2 {
@@ -146,4 +150,41 @@ func TestExtensionCommands(t *testing.T) {
 		}
 	}
 	s.execute(keyPlay, false)
+}
+
+func TestHierarchyRoomForCommands(t *testing.T) {
+	s, _ := libraryStudio(t, nil)
+	s.library.models = []string{"a.glb", "b.glb", "c.glb", "d.glb", "e.glb", "f.glb", "g.glb"}
+	s.commands = &extension.Registry{}
+	for _, id := range []string{"lift", "drop", "distribute", "align"} {
+		if err := s.commands.Register(extension.Command{ID: id, Label: id, Run: func(extension.Context) error { return nil }}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := image.Pt(960, 600)
+	seen := map[string]bool{}
+	for range 4 {
+		s.paint(size)
+		var next image.Rectangle
+		for i, b := range s.buttons {
+			if b.extend != nil {
+				seen[b.extend.ID] = true
+			}
+			if b.field == "extensions/next" {
+				next = b.bounds
+			}
+			for _, o := range s.buttons[:i] {
+				if b.bounds.Overlaps(o.bounds) {
+					t.Fatalf("%v overlaps %v", b.bounds, o.bounds)
+				}
+			}
+		}
+		if next.Empty() {
+			break
+		}
+		s.hit(center(next), size, false)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("only reached %v", seen)
+	}
 }

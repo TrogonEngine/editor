@@ -6,6 +6,7 @@ import (
 	"image/draw"
 
 	"github.com/trogonengine/core/contracts/ui"
+	"github.com/trogonengine/ui/style/studio"
 )
 
 // Small line drawings on a shared 20-unit grid. Rasterize each mask once,
@@ -109,7 +110,7 @@ func (s symbol) svgName() string {
 		sliders: "inspector", plus: "add", move: "move-tool", cursor: "select-tool",
 		turn: "rotate-tool", resize: "scale-tool", console: "console", folder: "assets",
 		sheet: "scene-file", shortcut: "selection", chevron: "chevron-down", undo: "undo",
-		redo: "redo", logo: "god3-logo", sun: "light", camera: "camera", upload: "import-asset",
+		redo: "redo", logo: "trogon-logo", sun: "light", camera: "camera", upload: "import-asset",
 		close: "close", globe: "global-local", gridSnap: "grid-snap", angleSnap: "angle-snap",
 		bulb: "shaded-lit", shadedCube: "shaded-cube", gizmoAxes: "transform-gizmo",
 		more: "more-options", gear: "settings", gitBranch: "git-branch",
@@ -122,7 +123,7 @@ func (s symbol) size() int {
 	case eye, closedEye, cube, lamp, node, sheet, folder, console, shortcut:
 		return 16
 	case logo:
-		return 22
+		return 24
 	}
 	return 18
 }
@@ -194,12 +195,12 @@ func (cache *EditorPainter) icon(dst *image.RGBA, s symbol, x, y int, c uint32) 
 func typeIcon(k ui.EntityIcon) (symbol, uint32) {
 	switch k {
 	case ui.EntityLight:
-		return lamp, 0xffca75
+		return lamp, studio.Warn
 	case ui.EntityMesh:
-		return cube, 0x8cbcff
+		return cube, studio.AxisZ
 	case ui.EntityModel:
-		return stack, 0xbba3f1
+		return stack, studio.Violet
 	default:
-		return node, 0xa7b8c9
+		return node, typeQuiet
 	}
 }
