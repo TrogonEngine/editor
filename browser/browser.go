@@ -180,6 +180,13 @@ func Import(ctx context.Context, root *os.Root, name string, data []byte) (Item,
 }
 
 func publish(root *os.Root, from, to string) error {
+	if err := checkDestination(root, from, to); err != nil {
+		return err
+	}
+	return publishLinks(root, from, to, true)
+}
+
+func checkDestination(root *os.Root, from, to string) error {
 	if problems := bake.PathProblems([]string{to}); len(problems) > 0 {
 		return fmt.Errorf("%s", problems[0].String())
 	}
@@ -196,6 +203,13 @@ func publish(root *os.Root, from, to string) error {
 		if key == vfs.FoldKey(to) || key == vfs.FoldKey(to+bake.MetaExt) {
 			return fmt.Errorf("%s: %w", name, fs.ErrExist)
 		}
+	}
+	return nil
+}
+
+func publishLinks(root *os.Root, from, to string, side bool) error {
+	if !side {
+		return root.Link(from, to)
 	}
 	if err := root.Link(from+bake.MetaExt, to+bake.MetaExt); err != nil {
 		return err

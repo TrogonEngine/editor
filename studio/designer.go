@@ -394,6 +394,10 @@ func (e *studio) stepDesign(now time.Time) {
 	if s := d.shown(); e.painted != (image.Point{}) && s.Changed() {
 		at := s.draw(painter{e: e, dst: e.target(), size: e.size, out: e.painted})
 		e.changed, e.upload = e.changed.Union(at), true
+		if e.access.publish != nil {
+			e.controlOrder()
+			e.publishAccess(e.size)
+		}
 	}
 }
 

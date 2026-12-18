@@ -85,6 +85,21 @@ func WorkspaceOf(w *core.World) (*Workspace, bool) { return w.Resource[*Workspac
 // digest.
 func (d *Document) prefabDigests() (map[uuid.UUID][32]byte, error) {
 	out := make(map[uuid.UUID][32]byte)
+	if d.files != nil {
+		// Include transitive sources and read disk again at merge. The edit
+		// world's cached expansion can outlive an external prefab edit.
+		files, err := d.readPrefabs()
+		if err != nil {
+			return nil, err
+		}
+		if err := d.checkSources(files); err != nil {
+			return nil, err
+		}
+		for id := range d.files.parsed {
+			out[id] = sha256.Sum256(files.assets[id].after)
+		}
+		return out, nil
+	}
 	if d.prefabs == nil {
 		return out, nil
 	}

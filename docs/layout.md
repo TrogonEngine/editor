@@ -17,15 +17,20 @@ Each room owns its pieces: its own wall on every side, a 2 m doorway where there
 - Ctrl+L locks or unlocks the selected entity's room. Regeneration leaves a locked room's entities exactly as they are, hand edits included. The generator keeps that room's doors, locks, keys, spawn and objective there. Spawn, objective or keys generated into another locked room move to the nearest unlocked room. The solver then checks the result. A locked room cannot leave the grid or change size.
 - F5 plays the route through the projection in front, on a copy of the scene. The route is a script of moves from room centre to room centre along the solver's walk, at 4 m/s and 60 ticks per second. The same script runs in both projections. Each tick it reads the pieces from the copy, sweeps the player's box against walls and closed gates, and records the room it enters, the keys it picks up (each opens its gates) and the objective. The panel shows both projections' last results and whether their checkpoints match.
 
+## Projection selection
+
+Every generated piece carries `map2d.projection`. The `space` flag selects XZ when true and top-down XY when false. Studio and the layout route check this component on the current store, including during Play. Ordinary untagged entities are visible in both views.
+
+`map2d.Read` filters out XZ pieces before choosing the player, building collision masks or validating shapes. The side-view gravity route ignores both generated projections. Use `layout.NewRun` for the top-down route.
+
 ## Tests
 
-- `layout/layout_test.go` covers 15 fixed seeds over three sizes. Both projections record the solver's checkpoints in the same order. Without key 0 both stop at its gate. The 2D pieces read as map2d tiles, goals and a player.
+- `layout/layout_test.go` covers 15 fixed seeds over three sizes. For each view it compares solid IDs and the full route result with a copy containing only that projection. It also compares the full XY map. Both projections record the solver's checkpoints in the same order. Without key 0 both stop at its gate.
+- `map2d/projection_test.go` adds an XZ obstacle to a side-view scene, switches it to top-down XY and checks that gravity Play is unchanged.
 - The same file moves a key and thickens the walls of a room, then locks it. It regenerates with new seeds and parameters. The room's entities stay byte-identical and everything else is replaced. Both projections still reach the objective. One undo restores the layout before each regeneration. Seeds that the solver rejects return a `worlds.Diagnostic` and leave the scene unchanged. So do too many locks and a grid without the locked room.
 - [`studio/layout_test.go`](../studio/layout_test.go) does the same in Studio with keys and panel clicks. It also checks that Play changes neither the scene, its journal nor the session file, that Ctrl commands are refused during Play, and that a saved layout reopens locked in a fresh app.
 
 ## Not yet
 
-- The 2D projection is top-down. `map2d.DefaultRoute` (side view, gravity) does not apply to it.
-- `map2d.Read` reads the whole scene. With both projections in one scene, the 3D pieces also land on the XY plane. Studio filters pieces by projection, and the route walks only its own pieces.
 - Rooms are boxes. They have no worlds module prefabs or meshes.
 - Studio's 3D markers draw each box to size but do not hide triggers.

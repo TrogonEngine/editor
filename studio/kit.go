@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -280,6 +281,19 @@ func (p painter) button(r image.Rectangle, a action, b button) {
 	p.styled(r, look)
 	c := look.Text.Color
 	p.content(r, a, uint32(c.R)<<16|uint32(c.G)<<8|uint32(c.B), true)
+	b.shortcut, b.disabled = a.key, a.off
+	if b.name == "" {
+		b.name = a.label
+	}
+	if b.name == "" {
+		b.name = humanize(a.icon)
+	}
+	if a.label == "‹" && b.name == a.label {
+		b.name = "Previous results"
+	}
+	if a.label == "›" && b.name == a.label {
+		b.name = "Next results"
+	}
 	p.register(r, b)
 }
 
@@ -292,6 +306,7 @@ func (p painter) item(r image.Rectangle, a action, b button) {
 		a.tint = theme.Quiet
 	}
 	p.content(r, a, theme.Soft, false)
+	b.name, b.shortcut, b.disabled = a.label, a.key, a.off
 	p.register(r, b)
 }
 
@@ -387,6 +402,7 @@ func (p painter) row(r image.Rectangle, it entryRow, b button) {
 		p.put(room, it.note, theme.Small, noteTint, false, alignRight)
 	}
 	p.text(image.Rect(x, r.Min.Y, x1, r.Max.Y), it.label, theme.Body, fg, bold)
+	b.name, b.value, b.role, b.selected = it.label, it.note, "listitem", it.selected || it.marked
 	p.register(r, b)
 }
 
@@ -433,6 +449,7 @@ func (p painter) stepper(r image.Rectangle, axis, value string, tint uint32, pai
 			}
 			p.vline(cell.Min.X, r.Min.Y+1, r.Max.Y-1, theme.Seam)
 			p.icon([]string{"minus", "add"}[i], (cell.Min.X+cell.Max.X)/2, (cell.Min.Y+cell.Max.Y)/2, 12, fg)
+			b.name, b.value = stepName(axis, b.field, i), value
 			p.register(cell, b)
 		}
 	}
@@ -472,5 +489,47 @@ func outline(fill func(image.Rectangle, uint32), r image.Rectangle, c uint32, wi
 		{Min: r.Min, Max: image.Pt(r.Min.X+width, r.Max.Y)}, {Min: image.Pt(r.Max.X-width, r.Min.Y), Max: r.Max},
 	} {
 		fill(edge, c)
+	}
+}
+
+func (p painter) switchControl(r image.Rectangle, b button) {
+	edge, cy := r.Max.X, (r.Min.Y+r.Max.Y)/2
+	b.role = "switch"
+	b.value = fmt.Sprint(b.selected)
+	bg, fg, knob := uint32(theme.Raised), uint32(theme.Soft), edge-31
+	if b.selected {
+		bg, fg, knob = theme.Jade, theme.Coal, edge-11
+	}
+	if b.disabled {
+		bg, fg = theme.Steel, theme.Quiet
+	} else {
+		if p.over(r) {
+			p.box(image.Rect(edge-46, cy-15, edge+4, cy+15), 14, theme.Bevel, theme.Bevel)
+		}
+		p.register(r, b)
+	}
+	p.box(image.Rect(edge-42, cy-11, edge, cy+11), 11, bg, bg)
+	p.box(image.Rect(knob-8, cy-8, knob+8, cy+8), 8, fg, fg)
+}
+
+// Step only along the visible dominant axis, even for huge offscreen tiles.
+func strokeSegment(fill func(image.Rectangle, uint32), vp image.Rectangle, a, b image.Point, radius int, ink uint32) {
+	lo, hi := vp.Min.X, vp.Max.X
+	steep := math.Abs(float64(b.Y-a.Y)) > math.Abs(float64(b.X-a.X))
+	if steep {
+		a, b = image.Pt(a.Y, a.X), image.Pt(b.Y, b.X)
+		lo, hi = vp.Min.Y, vp.Max.Y
+	}
+	if a.X > b.X {
+		a, b = b, a
+	}
+	dy := float64(b.Y-a.Y) / float64(max(1, b.X-a.X))
+	for x := max(lo, a.X); x <= min(hi-1, b.X); x++ {
+		y := a.Y + int(math.Round(float64(x-a.X)*dy))
+		q := image.Pt(x, y)
+		if steep {
+			q = image.Pt(y, x)
+		}
+		fill(image.Rectangle{Min: q, Max: q.Add(image.Pt(1, 1))}.Inset(-radius), ink)
 	}
 }

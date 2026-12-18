@@ -19,14 +19,18 @@ import (
 const keyPlay = platform.KeyF1 + 4
 
 type button struct {
-	bounds image.Rectangle
-	key    platform.Key
-	ctrl   bool
-	index  int
-	do     func()             // a panel action, when key is 0
-	field  string             // the 2D inspector's component/field.lane, for do
-	step   int                // its direction, -1 or 1
-	extend *extension.Command // a plugin command, run on the selection
+	name, role, value, shortcut string
+	disabled, selected, editing bool
+	unavailable                 error
+	bounds                      image.Rectangle
+	key                         platform.Key
+	ctrl                        bool
+	index                       int
+	begin                       func(image.Point)  // optional pointer gesture, do remains keyboard activation
+	do                          func()             // a panel action, when key is 0
+	field                       string             // the 2D inspector's component/field.lane, for do
+	step                        int                // its direction, -1 or 1
+	extend                      *extension.Command // a plugin command, run on the selection
 }
 
 func logical(w, h int, scale float64) image.Point {
@@ -38,7 +42,8 @@ func logical(w, h int, scale float64) image.Point {
 func leftWidth(size image.Point) int  { return max(208, min(248, size.X/6)) }
 func rightWidth(size image.Point) int { return max(236, min(280, size.X/5)) }
 
-// docks returns the panels beside the viewport. mid is the panel of a
+// docks returns panels by purpose, in hierarchy, tool and inspector order.
+// The tool panel stays next to the viewport. mid is the panel of a
 // graph, layout, screen or character, and empty without one.
 func (e *studio) docks(size image.Point) (leftDock, mid, rightDock image.Rectangle) {
 	v := e.viewRect(size)
@@ -47,6 +52,9 @@ func (e *studio) docks(size image.Point) (leftDock, mid, rightDock image.Rectang
 	rightDock = image.Rect(size.X-rw, v.Min.Y, size.X, v.Max.Y)
 	if v.Max.X+1 < rightDock.Min.X {
 		mid = image.Rect(v.Max.X+1, v.Min.Y, rightDock.Min.X-1, v.Max.Y)
+	}
+	if e.swapped() {
+		return rightDock, mid, leftDock
 	}
 	return leftDock, mid, rightDock
 }
@@ -66,21 +74,40 @@ func (e *studio) logicalAt(x, y float32) (pt, size image.Point, ok bool) {
 	if w < 1 || h < 1 || e.size.X < 1 {
 		return pt, size, false
 	}
-	size = e.size
-	return image.Pt(int(x*float32(size.X)/float32(w)), int(y*float32(size.Y)/float32(h))), size, true
+	out := image.Pt(w, h)
+	if out != e.lastOutput || e.displaySize(w, h, e.win.ScaleFactor()) != e.size {
+		// Ignore stale hit regions while waiting for a resize or scale repaint.
+		if e.componentGesture() != nil {
+			e.cancelDrag()
+		}
+		if e.dockDrag() != nil {
+			e.stopDock(false)
+		}
+		return pt, size, false
+	}
+	return overlayPoint(x, y, e.size, out), e.size, true
 }
 
 const keyCanvas = platform.KeyU // the screen view
 
 func (e *studio) click(x, y float32, ctrl bool) {
 	if pt, size, ok := e.logicalAt(x, y); ok {
-		e.hit(pt, size, ctrl)
+		e.hitPixel(pt, size, ctrl, image.Pt(int(x), int(y)))
 	}
 }
 
 func (e *studio) pointer(x, y float32) {
 	if pt, size, ok := e.logicalAt(x, y); ok {
 		e.hover(pt)
+		if q := e.pendingPick; q != nil && !q.released {
+			q.last = pt
+			return
+		}
+		if v := e.char.pose; v != nil && v.scrubbing && e.play == nil && !e.panelOpen {
+			v.scrub(pt.X)
+			e.redraw()
+			return
+		}
 		if e.drag == nil {
 			return
 		}
@@ -94,8 +121,9 @@ func (e *studio) hover(pt image.Point) {
 		return slices.IndexFunc(e.buttons, func(b button) bool { return pt.In(b.bounds) })
 	}
 	before := under(e.mouse)
+	oldDock := e.dockHandle(e.mouse, e.size)
 	e.mouse = pt
-	if under(pt) != before && e.drag == nil {
+	if (under(pt) != before || oldDock != e.dockHandle(pt, e.size)) && e.drag == nil {
 		e.painted = image.Point{}
 	}
 }
@@ -103,12 +131,22 @@ func (e *studio) hover(pt image.Point) {
 // hit acts on a click. With ctrl, a hierarchy row or a marker joins or
 // leaves the selection instead of replacing it.
 func (e *studio) hit(pt, size image.Point, ctrl bool) {
+	e.hitPixel(pt, size, ctrl, toPixels(pt, size, e.lastOutput))
+}
+
+func (e *studio) hitPixel(pt, size image.Point, ctrl bool, pixel image.Point) {
+	e.pendingPick = nil
+	if e.componentGesture() != nil {
+		e.cancelDrag()
+	}
+	e.access.returns = nil
+	e.leaveControls()
 	if e.panelOpen || e.closing != nil {
 		if e.draft != nil && e.closing == nil {
 			e.draft.input = nil
 		}
 		for _, b := range e.buttons {
-			if pt.In(b.bounds) && b.do != nil {
+			if pt.In(b.bounds) && b.do != nil && !b.disabled {
 				b.do()
 				e.painted = image.Point{}
 				break
@@ -116,42 +154,129 @@ func (e *studio) hit(pt, size image.Point, ctrl bool) {
 		}
 		return
 	}
+	if e.compare.run != nil {
+		for _, b := range e.buttons {
+			if pt.In(b.bounds) && strings.HasPrefix(b.field, "compare/") {
+				e.activateControl(b, ctrl)
+				break
+			}
+		}
+		return
+	}
+	if v := e.char.pose; v != nil && !e.panelOpen && e.play == nil && pt.In(v.bar.Inset(-7)) {
+		v.scrubbing = true
+		v.scrub(pt.X)
+		e.redraw()
+		return
+	}
+	if e.char.draft != nil {
+		for _, b := range e.buttons {
+			if pt.In(b.bounds) && strings.HasPrefix(b.field, "dialogue/") && b.do != nil {
+				b.do()
+				e.painted = image.Point{}
+				break
+			}
+		}
+		return
+	}
+	if e.recording != nil {
+		for _, b := range e.buttons {
+			if pt.In(b.bounds) && (b.key == keyPlay || b.key == platform.KeyEscape) {
+				e.execute(b.key, false)
+				break
+			}
+		}
+		return
+	}
+	if e.assetPanel != nil {
+		for _, b := range e.buttons {
+			if pt.In(b.bounds) && strings.HasPrefix(b.field, "assets/") {
+				e.activateControl(b, ctrl)
+				break
+			}
+		}
+		return
+	}
+	if !ctrl && e.beginDock(pt, size) {
+		return
+	}
 	for _, b := range e.buttons {
 		if !pt.In(b.bounds) {
 			continue
 		}
-		if b.key != 0 {
-			e.execute(b.key, b.ctrl)
-			return
-		}
-		if b.do != nil {
-			b.do()
+		if b.unavailable != nil {
+			e.fail(b.unavailable)
 			e.redraw()
 			return
 		}
-		if b.extend != nil {
-			e.extend(*b.extend)
+		if b.begin != nil && !b.disabled {
+			b.begin(pt)
 			return
 		}
-		e.pick(b.index, ctrl)
-		if !ctrl {
-			e.focusPicked()
-		}
-		e.remember()
-		e.redraw()
+		e.activateControl(b, ctrl)
+		return
+	}
+	if e.char.on {
 		return
 	}
 	if e.design.on {
 		return // Empty space in the designer cannot select scene objects.
 	}
-	pick := e.view.pick(e.nodes, e.viewRect(size), pt)
-	if e.flat {
-		pick = e.pickFlat(e.viewRect(size), pt)
+	if !ctrl && (e.flat && e.grabVertex(pt, size) || !e.flat && e.grabHandle(pt, size)) {
+		e.redraw()
+		return
 	}
-	if i := pick; i >= 0 {
-		e.pick(i, ctrl)
+	if e.flat {
+		e.selectAt(e.pickFlat(e.viewRect(size), pt), pt, size, ctrl)
+	} else if e.win != nil {
+		e.queuePick(pixel, pt, size, ctrl)
+	} else {
+		e.selectAt(e.view.pick(e.nodes, e.viewRect(size), pt), pt, size, ctrl)
+	}
+}
+
+func (e *studio) selectAt(i int, pt, size image.Point, ctrl bool) {
+	if i >= 0 {
+		if !ctrl && !e.flat && e.marked(e.nodes[i].id) && e.play == nil {
+			e.selected = i
+		} else {
+			e.pick(i, ctrl)
+		}
 		if !ctrl {
 			e.grab(pt, size)
+		}
+		e.remember()
+		e.redraw()
+	}
+}
+
+// activateControl is shared by pointer and keyboard. Settings commands update
+// only the settings overlay and must never fall through to scene selection.
+func (e *studio) activateControl(b button, ctrl bool) {
+	if b.disabled || e.conflict != nil || e.compare.run != nil && !strings.HasPrefix(b.field, "compare/") {
+		return
+	}
+	switch {
+	case e.panelOpen:
+		if b.do != nil {
+			b.do()
+			e.painted = image.Point{}
+		}
+	case b.key != 0:
+		e.execute(b.key, b.ctrl)
+	case b.do != nil:
+		if e.char.machine != nil {
+			// Graph actions may replace slices referenced by the displayed controls.
+			e.buttons = nil
+		}
+		b.do()
+		e.redraw()
+	case b.extend != nil:
+		e.extend(*b.extend)
+	default:
+		e.pick(b.index, ctrl)
+		if !ctrl {
+			e.focusPicked()
 		}
 		e.remember()
 		e.redraw()
@@ -174,7 +299,17 @@ func (e *studio) target() target {
 // pixels, in a new layer or as the GPU UI's next frame. It also lays out the
 // buttons. The 3D viewport stays transparent.
 func (e *studio) paintAt(size, out image.Point) {
+	if g := e.componentGesture(); g != nil && (size != g.size || out != g.out || !e.fieldCurrent(g)) {
+		e.cancelDrag()
+	}
+	if e.componentFields && !e.canShowFields() {
+		e.componentFields = false
+	}
+	if d := e.dockDrag(); d != nil && (size != d.size || d.out != out) {
+		e.stopDock(false)
+	}
 	e.size, e.painted, e.changed = size, out, image.Rectangle{}
+	e.lastOutput = out
 	if e.gpu != nil {
 		e.gpu.size, e.gpu.ops = out, e.gpu.ops[:0]
 	} else {
@@ -183,8 +318,16 @@ func (e *studio) paintAt(size, out image.Point) {
 	e.buttons = e.buttons[:0]
 	e.labels.begin()
 	p := painter{e: e, dst: e.target(), size: size, out: out}
+	defer e.paintAccess(p)
+	if e.mapLayer.pass != nil && !e.mapVisible() {
+		e.mapLayer.pass.Set(nil)
+	}
 	if e.closing != nil {
 		e.paintClose(p)
+		return
+	}
+	if e.assetPanel != nil {
+		e.paintAssetPanel(p)
 		return
 	}
 	if e.panelOpen {
@@ -192,7 +335,7 @@ func (e *studio) paintAt(size, out image.Point) {
 		return
 	}
 	view := e.viewRect(size)
-	if e.design.on || e.char.on || e.flat {
+	if e.design.on || e.char.on || (e.flat && e.mapLayer.pass == nil) {
 		p.fill(image.Rectangle{Max: size}, theme.Edge)
 	} else {
 		// The scene shows through the viewport, so nothing may be drawn there.
@@ -208,12 +351,33 @@ func (e *studio) paintAt(size, out image.Point) {
 		e.paintCharacter(p)
 	default:
 		e.paintScene(p)
+		e.paintDockGesture(p)
+		if e.game.host != nil {
+			e.paintGame(p, view)
+			_, _, inspector := e.docks(p.size)
+			e.paintWorkers(p, inspector)
+		}
 	}
-	if e.play != nil {
+	if e.play != nil || e.game.host != nil {
 		outline(p.fill, view, theme.Orange, 2)
 	}
 	e.paintTop(p)
 	e.paintFoot(p)
+	if e.char.machine != nil {
+		e.buttons = slices.DeleteFunc(e.buttons, func(b button) bool { return !strings.HasPrefix(b.field, "machine/") })
+	}
+	if e.char.reimport != nil {
+		e.buttons = slices.DeleteFunc(e.buttons, func(b button) bool { return !strings.HasPrefix(b.field, "reimport/") })
+	}
+	if e.compare.run != nil {
+		e.buttons = slices.DeleteFunc(e.buttons, func(b button) bool { return !strings.HasPrefix(b.field, "compare/") })
+	}
+	if e.game.host != nil {
+		e.buttons = slices.DeleteFunc(e.buttons, func(b button) bool { return b.key != keyPlay && !strings.HasPrefix(b.field, "worker/") })
+	}
+	if e.char.draft != nil {
+		e.paintDialogueDraft(p)
+	}
 }
 
 // title is the open file, and whether it has unsaved edits.
@@ -275,10 +439,23 @@ func (e *studio) paintTop(p painter) {
 	w, mid := p.size.X, topH/2
 	p.fill(image.Rect(0, 0, w, topH), theme.Rail)
 	p.icon("trogon-logo", pad+14, mid, 28, 0)
+	if e.char.machine != nil {
+		p.text(image.Rect(50, 0, w/2, topH), e.char.ed.Path(), theme.Body, theme.Bright, true)
+		p.put(image.Rect(w/2, 0, w-pad, topH), "Animation graph", theme.Body, theme.Jade, true, alignRight)
+		return
+	}
+	if e.char.reimport != nil {
+		p.text(image.Rect(50, 0, w/2, topH), e.char.ed.Path(), theme.Body, theme.Bright, true)
+		p.put(image.Rect(w/2, 0, w-pad, topH), "Review reimport", theme.Body, theme.Jade, true, alignRight)
+		return
+	}
 
 	edge := e.paintWindowControls(p, topH)
 	playWidth, saveWidth := 108, 82
 	playKey, playLabel, saveLabel := functionKey(e.options().PlayKey), "Play", "Save"
+	if e.game.dir != "" && !e.design.on && !e.char.on {
+		playLabel = "Run Go"
+	}
 	if w < 1160 {
 		playWidth, saveWidth, playKey, saveLabel = 80, 38, "", ""
 	}
@@ -303,12 +480,17 @@ func (e *studio) paintTop(p painter) {
 		r := image.Rect(next, group.Min.Y+inset, next+width, group.Max.Y-inset)
 		next = r.Max.X + gap
 		fg, tint, on := uint32(theme.Quiet), uint32(theme.Quiet), e.viewIndex() == i
-		off := i == 2 && e.design.s == nil || i == 3 && e.char.ed == nil
+		var reason error
+		if i == 2 && e.design.s == nil {
+			reason = errNoScreen
+		} else if i == 3 && e.char.ed == nil {
+			reason = errNoCharacter
+		}
 		switch {
 		case on:
 			p.box(r, 5, theme.Raised, theme.Bevel)
 			fg, tint = theme.Bright, theme.Jade
-		case off:
+		case reason != nil:
 			fg, tint = 0x5f666d, 0x5f666d
 		case p.over(r):
 			fg, tint = theme.Bright, theme.Bright
@@ -321,7 +503,7 @@ func (e *studio) paintTop(p painter) {
 		x := r.Min.X + (r.Dx()-tw-20)/2
 		p.icon(v.icon, x+7, mid, 14, tint)
 		p.text(image.Rect(x+20, r.Min.Y, r.Max.X, r.Max.Y), label, theme.Small, fg, on)
-		p.register(r, button{field: "view/" + v.name, do: func() { e.show(i) }})
+		p.register(r, button{name: v.name + " view", role: "tab", shortcut: v.key, selected: on, disabled: reason != nil, unavailable: reason, field: "view/" + v.name, do: func() { e.show(i) }})
 	}
 
 	name, dirty := e.title()
@@ -343,7 +525,7 @@ func (e *studio) paintTop(p painter) {
 				p.box(r, 6, theme.Raised, theme.Bevel)
 			}
 			p.icon("settings", x1-18, mid, 18, theme.Soft)
-			p.register(r, button{field: "settings", do: e.toggleSettings})
+			p.register(r, button{name: "Studio settings", shortcut: "Ctrl+,", field: "settings", do: e.toggleSettings})
 			x1 = r.Min.X - 8
 		}
 		r := image.Rect(x1-36, mid-18, x1, mid+18)
@@ -351,7 +533,7 @@ func (e *studio) paintTop(p painter) {
 			p.box(r, 6, theme.Raised, theme.Bevel)
 		}
 		p.icon("assets", x1-18, mid, 18, theme.Soft)
-		p.register(r, button{field: "project", do: e.openProjectPanel})
+		p.register(r, button{name: "Project settings", shortcut: "Ctrl+.", field: "project", do: e.openProjectPanel})
 		x1 = r.Min.X - 8
 	}
 	if n := len(e.open); n > 1 && !e.design.on && !e.char.on {
@@ -365,7 +547,7 @@ func (e *studio) paintTop(p painter) {
 		}
 		p.box(r, 5, bg, theme.Bevel)
 		p.put(r, note, theme.Small, theme.Soft, false, alignMid)
-		p.register(r, press(platform.KeyTab, true))
+		p.register(r, button{key: platform.KeyTab, ctrl: true, name: "Next scene", value: note, shortcut: "Ctrl+Tab"})
 		x1 = r.Min.X - 8
 	}
 	if dirty {
@@ -376,10 +558,19 @@ func (e *studio) paintTop(p painter) {
 		p.box(image.Rect(x+7, mid-3, x+13, mid+3), 3, theme.Warn, theme.Warn)
 	}
 
-	if e.play != nil || e.design.live != nil {
+	if e.recording != nil {
+		p.button(image.Rect(edge-104, mid-15, edge, mid+15), action{label: "Keep", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
+		p.button(image.Rect(edge-226, mid-15, edge-112, mid+15), action{label: "Discard", key: "Esc"}, press(platform.KeyEscape, false))
+		return
+	}
+	if e.game.host != nil || e.play != nil || e.design.live != nil {
 		r := image.Rect(edge-108, mid-17, edge, mid+17)
 		p.button(r, action{icon: "stop", label: "Stop", key: functionKey(e.options().PlayKey), primary: true}, press(keyPlay, false))
-		p.put(image.Rect(group.Max.X+8, 0, r.Min.X-12, topH), "Playing a copy", theme.Small, theme.Orange, true, alignRight)
+		mode := "Playing a copy"
+		if e.game.host != nil {
+			mode = "Go preview · Esc to stop"
+		}
+		p.put(image.Rect(group.Max.X+8, 0, r.Min.X-12, topH), mode, theme.Small, theme.Orange, true, alignRight)
 		return
 	}
 	r := image.Rect(edge-playWidth, mid-17, edge, mid+17)
@@ -397,20 +588,48 @@ func (e *studio) paintTop(p painter) {
 			tint = theme.Bright
 		}
 		p.icon(a.icon, (b.Min.X+b.Max.X)/2, mid, 16, tint)
-		p.register(b, press(a.key, true))
+		p.register(b, button{name: humanize(a.icon), key: a.key, ctrl: true})
 	}
 }
 
 // hints are the keys of the view in front, the most useful first.
 func (e *studio) hints() [][2]string {
+	if e.access.browsing {
+		keys := [][2]string{{"Tab", "Next object"}, {"Shift+Tab", "Previous"}, {"Esc", "Leave tree"}}
+		if e.design.on {
+			keys = append(keys, [2]string{"Shift+Up/Down", "Reorder"})
+		}
+		return append(keys, [2]string{"Del", "Delete"})
+	}
+	if e.access.focus != "" {
+		return [][2]string{{"Tab", "Next control"}, {"Shift+Tab", "Previous"}, {"Enter", "Activate"}, {"Esc", "Leave controls"}}
+	}
 	undo := [2]string{"Ctrl+Z", "Undo"}
 	switch {
+	case e.recording != nil:
+		return [][2]string{{"Left Right", "Move"}, {"Space", "Jump"}, {"Down", "Drop"}, {"Esc", "Discard"}}
 	case e.design.live != nil:
 		return [][2]string{{functionKey(e.options().PlayKey), "Stop"}}
 	case e.design.on:
 		return [][2]string{{"Drag item", "Reorder"}, {"Shift+drag", "Move widget"}, {"Arrows", "Move or reorder"}, {"Esc", "Container"}, {"Del", "Delete"}, {"Ctrl+L", "Language"}, undo, {"U", "3D view"}}
+	case e.char.machine != nil:
+		return [][2]string{{"Space", "Play / pause"}, {"Right", "Step"}, {"Home", "Restart"}, {"Esc", "Cancel"}}
+	case e.char.reimport != nil:
+		return [][2]string{{"Up Down", "Reference"}, {"Left Right", "Replacement"}, {"Esc", "Cancel"}}
 	case e.char.aud != nil:
 		return [][2]string{{"Space", "Pause"}, {"Left Right", "Step a frame"}, {"Home", "Restart"}, {functionKey(e.options().PlayKey), "Stop"}}
+	case e.char.on && e.char.rig != nil && e.char.rig.hierarchy != nil:
+		return [][2]string{{"Arrows", "Joint"}, {"Esc", "Back to rig"}, undo}
+	case e.char.on && e.char.rig != nil:
+		return [][2]string{{"Up Down", "Slot"}, {"Left Right", "Joint"}, {"Esc", "Done"}, undo}
+	case e.char.on && e.char.pose != nil:
+		return [][2]string{{"Left Right", "Frame"}, {"Up Down", "Track"}, {"PgUp PgDn", "Key"}, {"Esc", "Done"}, undo}
+	case e.char.on && e.char.clips != nil:
+		return [][2]string{{"Up Down", "Choose clip"}, {functionKey(e.options().PlayKey), "Preview"}, {"Enter", "Apply"}, {"Esc", "Cancel"}}
+	case e.char.on && e.char.showCamera:
+		return [][2]string{{"Q E", "Orbit"}, {"W S", "Tilt"}, {"− +", "Zoom"}, {"0", "Reset"}, {"O", "Morphs"}}
+	case e.char.on && e.char.showLight:
+		return [][2]string{{"H", "Show morphs"}, {"L", "Next line"}, {"F", "Face keys"}, {"K", "Body keys"}, {functionKey(e.options().PlayKey), "Audition"}}
 	case e.char.on:
 		return [][2]string{{"Tab", "Next slot"}, {"[ ]", "Swap part"}, {"M", "Next morph"}, {"− +", "Adjust"}, {"L", "Next line"}, {functionKey(e.options().PlayKey), "Audition"}, undo}
 	case e.flat:
@@ -433,7 +652,7 @@ func (e *studio) paintFoot(p painter) {
 			icon, tint = "warning", theme.Warn
 		case e.status == e.failed:
 			icon, tint = "warning", theme.Danger
-		case e.play != nil || e.design.live != nil || e.char.aud != nil:
+		case e.game.host != nil || e.play != nil || e.design.live != nil || e.char.aud != nil:
 			icon, tint = "play", theme.Orange
 		}
 		if icon != "" {
@@ -477,7 +696,19 @@ func (e *studio) paintFoot(p painter) {
 	if !e.options().ShortcutHints {
 		return
 	}
-	for _, k := range e.hints() {
+	hints := e.hints()
+	if e.game.host != nil {
+		hints = [][2]string{{"Save Go source", "Rebuild"}, {"Esc", "Stop"}}
+		if len(e.game.workers.rows) > 0 {
+			hints = append([][2]string{{"Ctrl+Enter", "Controls"}}, hints...)
+		}
+	} else if !e.access.browsing && e.access.focus == "" && e.conflict == nil && e.recording == nil && e.design.live == nil {
+		if e.canBrowse() {
+			hints = append([][2]string{{"Ctrl+Shift+Enter", "Objects"}}, hints...)
+		}
+		hints = append([][2]string{{"Ctrl+Enter", "Controls"}}, hints...)
+	}
+	for _, k := range hints {
 		need := max(18, p.width(k[0], theme.Caption, false)+10) + 6 + p.width(k[1], theme.Small, false) + 16
 		if need > room {
 			break
@@ -499,6 +730,12 @@ func (n node) look(flat bool) (icon, label, note string, tint uint32) {
 	case authored:
 		label = n.name
 		switch {
+		case flat && n.dynamic:
+			icon, tint, note = "cube", bodyColor, "dynamic"
+		case flat && n.oneWay:
+			icon, tint, note = "tile", theme.Jade, "one-way"
+		case flat && n.role == map2d.Solid && n.shape.Count >= 3:
+			icon, note = "tile", "polygon"
 		case n.piece != nil || flat && n.role == map2d.Solid:
 			icon = "tile"
 		case flat && n.role == map2d.Goal:
@@ -529,6 +766,13 @@ func (e *studio) paintScene(p painter) {
 	dock, mid, side := e.docks(p.size)
 	if e.flat {
 		e.paintFlat(p)
+	} else {
+		e.paintGizmo(p)
+	}
+
+	if e.componentFields {
+		e.paintComponents(p, dock, side)
+		return
 	}
 
 	// Commands sit under the list. Plugins add theirs below Studio's own.
@@ -567,7 +811,13 @@ func (e *studio) paintScene(p painter) {
 	}
 	// Reserve one hierarchy row, even when a full model page and
 	// extension commands share the smallest window.
-	listTop := p.panel(dock, "Hierarchy", fmt.Sprint(len(e.nodes))) + 10
+	var listTop int
+	if e.library != nil && e.library.group != nil && !e.flat && e.play == nil && e.conflict == nil && e.game.host == nil {
+		listTop = p.panel(dock, fmt.Sprintf("Hierarchy  %d", len(e.nodes)), "") + 10
+		p.button(image.Rect(dock.Max.X-86, dock.Min.Y+5, dock.Max.X-8, dock.Min.Y+headH-5), action{label: "Assets"}, button{field: "assets/open", do: e.openAssetPanel})
+	} else {
+		listTop = p.panel(dock, "Hierarchy", fmt.Sprint(len(e.nodes))) + 10
+	}
 	bottom := dock.Max.Y
 	const groupSpace = 36 + 12 // heading and bottom padding
 	const compactRow = 24
@@ -609,7 +859,7 @@ func (e *studio) paintScene(p painter) {
 		bottom -= groupSpace + pitch*len(commands)
 		y := p.section(dock, bottom, title, "")
 		for _, cmd := range commands {
-			p.item(image.Rect(rowInset, y, dock.Max.X-rowInset, y+pitch-2), cmd.action, cmd.button)
+			p.item(image.Rect(dock.Min.X+rowInset, y, dock.Max.X-rowInset, y+pitch-2), cmd.action, cmd.button)
 			y += pitch
 		}
 	}
@@ -625,7 +875,7 @@ func (e *studio) paintScene(p painter) {
 		it := entryRow{selected: i == e.selected, marked: e.marked(n.id)}
 		it.icon, it.label, it.note, it.tint = n.look(e.flat)
 		it.noteTint = it.tint
-		p.row(image.Rect(rowInset, y, dock.Max.X-rowInset, y+rowH-2), it, button{index: i})
+		p.row(image.Rect(dock.Min.X+rowInset, y, dock.Max.X-rowInset, y+rowH-2), it, button{index: i})
 	}
 	p.scroll(dock.Max.X, listTop, bottom-8, start, nrows, len(e.nodes))
 	if len(e.nodes) == 0 {
@@ -633,8 +883,8 @@ func (e *studio) paintScene(p painter) {
 		if e.flat {
 			what = "Add a tile to start the map, then a player and a goal."
 		}
-		p.text(image.Rect(pad, listTop+4, dock.Max.X-pad, listTop+26), "Nothing here yet", theme.Body, theme.Soft, true)
-		p.paragraph(pad, dock.Max.X-pad, listTop+28, what, theme.Quiet, min(3, (bottom-listTop-28)/17))
+		p.text(image.Rect(dock.Min.X+pad, listTop+4, dock.Max.X-pad, listTop+26), "Nothing here yet", theme.Body, theme.Soft, true)
+		p.paragraph(dock.Min.X+pad, dock.Max.X-pad, listTop+28, what, theme.Quiet, min(3, (bottom-listTop-28)/17))
 	}
 
 	e.paintInspector(p, side)
@@ -649,11 +899,24 @@ func (e *studio) paintScene(p painter) {
 
 // paintInspector draws the selected entity.
 func (e *studio) paintInspector(p painter, dock image.Rectangle) {
+	if e.compare.run != nil {
+		e.paintComparison(p, dock)
+		return
+	}
 	note := ""
 	if n := len(e.group); n > 1 {
 		note = fmt.Sprintf("%d selected", n)
 	}
-	y := p.panel(dock, "Inspector", note)
+	title := "Inspector"
+	showFields := e.canShowFields()
+	if showFields && note != "" {
+		title = fmt.Sprintf("Inspector (%d)", len(e.group))
+		note = ""
+	}
+	y := p.panel(dock, title, note)
+	if showFields {
+		p.button(image.Rect(dock.Max.X-86, dock.Min.Y+5, dock.Max.X-8, dock.Min.Y+headH-5), action{label: "Fields"}, button{key: platform.KeyI, ctrl: true, field: "component/open"})
+	}
 	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
 	if len(e.nodes) == 0 {
 		p.text(image.Rect(x0, y+14, x1, y+36), "Nothing selected", theme.Body, theme.Soft, true)
@@ -669,6 +932,11 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 	}
 	p.text(image.Rect(x0, y+40, x1, y+58), ident, theme.Caption, theme.Quiet, false)
 	y += 68
+	if next, shown := e.paintPrefab(p, dock, y); shown {
+		return
+	} else {
+		y = next
+	}
 	if n.key != "" {
 		// Generated instances say who places them, and how to give them back.
 		icon, what, c := "hierarchy", "Placed by the graph", uint32(theme.Quiet)
@@ -698,6 +966,21 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 		}
 	}
 	if (e.flat || n.land != nil) && n.key == "" {
+		if e.flat && e.play == nil && e.layout == nil && e.conflict == nil {
+			switch n.role {
+			case map2d.Player:
+				if e.movementFor == n.id {
+					e.paintMovement(p, dock, y, n.id)
+					return
+				}
+				y = e.paintRoute(p, dock, y)
+				p.button(image.Rect(x0, y, x1, y+ctlH), action{label: "Movement profile"}, button{field: "movement/open", do: func() { e.movementFor = n.id }})
+				y += ctlH + 4
+			case map2d.Solid:
+				y = e.paintPlatform(p, dock, y, n)
+				y = e.paintBody(p, dock, y, n)
+			}
+		}
 		e.paintFields(p, dock, y, dock.Max.Y-ctlH-2*pad)
 		frame(dock.Max.Y - ctlH - pad)
 		return
@@ -709,4 +992,5 @@ func (e *studio) paintInspector(p painter, dock image.Rectangle) {
 		y += ctlH + 10
 	}
 	frame(y + 8)
+	e.paintTransformTools(p, dock, y+ctlH+22)
 }

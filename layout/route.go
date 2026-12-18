@@ -192,7 +192,8 @@ func (r *Run) Step(st world.Store, tick uint64) error {
 	}
 	st.Propagate()
 	pe, ok := st.Lookup(r.player)
-	if !ok {
+	view := r.proj.View()
+	if !ok || !view.Includes(st, pe) {
 		return fmt.Errorf("the %s layout has no player", r.proj)
 	}
 	body := r.bounds(st, pe)
@@ -204,7 +205,7 @@ func (r *Run) Step(st world.Store, tick uint64) error {
 	var triggers []trigger
 	for _, pc := range r.pieces {
 		e, ok := st.Lookup(pc.ID)
-		if !ok {
+		if !ok || !view.Includes(st, e) {
 			continue
 		}
 		switch pc.Role {

@@ -40,16 +40,17 @@ type journal struct {
 type record struct {
 	// Position binds the checksummed payload to its one-based absolute
 	// byte position across sealed segments. Zero identifies legacy lines.
-	Position int64          `json:",omitempty"`
-	Request  *receipt       `json:",omitempty"`
-	Opaque   *opaqueEdit    `json:",omitempty"`
-	Parents  []parentChange `json:",omitempty"`
-	Order    int64          `json:",omitempty"`
-	Peer     string         `json:",omitempty"`
-	Branch   int64          `json:",omitempty"`
-	RedoEnd  int            `json:",omitempty"`
-	Lights   []lightRecord  `json:",omitempty"`
-	Entities []byte         `json:",omitempty"`
+	Position  int64          `json:",omitempty"`
+	Request   *receipt       `json:",omitempty"`
+	Promotion *promotionEdit `json:",omitempty"`
+	Opaque    *opaqueEdit    `json:",omitempty"`
+	Parents   []parentChange `json:",omitempty"`
+	Order     int64          `json:",omitempty"`
+	Peer      string         `json:",omitempty"`
+	Branch    int64          `json:",omitempty"`
+	RedoEnd   int            `json:",omitempty"`
+	Lights    []lightRecord  `json:",omitempty"`
+	Entities  []byte         `json:",omitempty"`
 	// Replaced holds the entities a step took out when it added Entities:
 	// applying the record swaps one set for the other. Either may be
 	// empty. Changes then holds the same step's writes to the fields of
@@ -75,6 +76,8 @@ type record struct {
 func (r *record) structural() bool { return len(r.Entities) > 0 || len(r.Replaced) > 0 }
 
 type write struct {
+	// A value alone cannot distinguish an omitted default from an explicit one.
+	Omitted       bool   `json:",omitempty"`
 	Version       uint32 `json:",omitempty"`
 	Ref           core.FieldRef
 	Before, After []byte
@@ -100,7 +103,11 @@ func (d *Document) appendFields(r record) error {
 	types := d.w.App().Schemas()
 	for _, c := range d.changes {
 		s, _ := types.Component(c.Field.Component)
-		r.Changes = append(r.Changes, journalWrite(s.Version, c))
+		w := journalWrite(s.Version, c)
+		if original := d.sourceComponent(c.Field.Entity, s.Name); original != nil {
+			w.Omitted = !hasSourceField(original, c.Field.Field)
+		}
+		r.Changes = append(r.Changes, w)
 	}
 	d.changes = nil
 	return d.appendRecord(r)
@@ -419,7 +426,7 @@ func (d *Document) readJournal(recovery Recovery) error {
 		}
 		if i >= m.Count {
 			var cmd []core.Command
-			if r.Opaque == nil && !r.structural() && len(r.Lights) == 0 {
+			if r.Promotion == nil && r.Opaque == nil && !r.structural() && len(r.Lights) == 0 {
 				cmd, err = d.commands(r, false)
 				if err != nil {
 					return fmt.Errorf("journal record %d: %w", i+1, err)
@@ -431,7 +438,11 @@ func (d *Document) readJournal(recovery Recovery) error {
 			if recovery.beforeApply != nil {
 				recovery.beforeApply(i + 1)
 			}
-			if r.Opaque != nil {
+			if r.Promotion != nil {
+				if err := d.applyPromotion(r.Promotion, r.Direction < 0); err != nil {
+					return err
+				}
+			} else if r.Opaque != nil {
 				if err := d.applyOpaque(r.Opaque); err != nil {
 					return err
 				}
@@ -447,6 +458,7 @@ func (d *Document) readJournal(recovery Recovery) error {
 				if err := d.applyFields(r.Label, cmd, r.Parents); err != nil {
 					return err
 				}
+				d.restoreOmissions(r.Changes)
 			}
 		}
 		if err := d.history.advance(r.Direction, step{j.end, int64(len(line))}); err != nil {

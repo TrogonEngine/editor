@@ -48,17 +48,32 @@ func TestCaptureViews(t *testing.T) {
 		{"rooms", "scenes/marker.scene,scenes/platform.scene", nil},
 		{"play", "scenes/marker.scene", []press{{keyPlay, false}}},
 		{"flat", "scenes/platform.scene", []press{{keyFlat, false}, {platform.KeyTab, false}}},
+		{"ledge", "scenes/ledge.scene", []press{{keyFlat, false}, {platform.KeyTab, false}, {platform.KeyTab, false}}},
 		{"graph", "scenes/grove.scene", nil},
 		{"layout", "empty.scene", []press{{keyRegenerate, true}}},
 		{"layout2d", "empty.scene", []press{{keyRegenerate, true}, {keyFlat, false}}},
 		{"empty", "empty.scene", nil},
 		{"screen", "scenes/marker.scene", []press{{keyCanvas, false}}},
+		{"beacon", "scenes/marker.scene", []press{{keyCharacter, false}}},
+		{"clips", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyI, false}}},
+		{"motion", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyI, false}, {keyPlay, false}}},
+		{"rig", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyR, false}, {platform.KeyDown, false}}},
+		{"lighting", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyH, false}}},
+		{"face", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyF, false}, {platform.KeyPageDown, false}, {platform.KeyPageDown, false}, {platform.KeyPageDown, false}}},
+		{"polygon", "scenes/slope.scene", []press{{keyFlat, false}}},
+		{"crate", "scenes/push-crate.scene", []press{{keyFlat, false}}},
+		{"translation", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyI, false}, {platform.KeyDown, false}, {platform.KeyEnter, false}, {platform.KeyK, false}, {platform.KeyDown, false}, {platform.KeyDown, false}, {platform.KeyPageDown, false}}},
+		{"keys", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyI, false}, {platform.KeyEnter, false}, {platform.KeyK, false}, {platform.KeyPageDown, false}}},
+		{"dialogue", "scenes/marker.scene", []press{{keyCharacter, false}, {platform.KeyEnter, false}}},
 		{"character", "scenes/marker.scene", []press{{keyCharacter, false}}},
 		{"audition", "scenes/marker.scene", []press{{keyCharacter, false}, {keyPlay, false}}},
 	} {
 		a := core.NewApp(store.New(), previewTypes{}, &lift{})
 		must(a.Start())
 		s := &studio{root: root, path: v.scene, screenPath: "screens/hud.screen", charPath: "guide.character"}
+		if v.name == "translation" || v.name == "rig" || v.name == "lighting" || v.name == "face" || v.name == "keys" || v.name == "beacon" || v.name == "dialogue" || v.name == "motion" || v.name == "clips" {
+			s.charPath = "mesh.character"
+		}
 		must(s.Init(a))
 		for _, size := range []image.Point{{1440, 900}, {960, 600}, {1280, 800}} {
 			s.mouse = image.Pt(60, 160) // hovers a list row
@@ -68,6 +83,10 @@ func TestCaptureViews(t *testing.T) {
 					s.execute(k.key, k.ctrl)
 					s.paint(size)
 				}
+			}
+			if v.name == "motion" && size.X == 1440 {
+				s.advance(24)
+				s.paint(size)
 			}
 			if size.X == 1280 { // a window on a scaled display
 				s.paintAt(size, size.Mul(2))

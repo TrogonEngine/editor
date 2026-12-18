@@ -19,19 +19,22 @@ import (
 // Only values cross from a document or play world to the window. A store
 // component pointer may become invalid on the very next structural edit.
 type node struct {
-	id    uuid.UUID
-	name  string
-	local mgl32.Vec3
-	pose  world.GlobalTransform
-	key   string // a preview instance's key; empty for scene entities
-	kind  kind
-	box   map2d.Box     // its rectangle on the XY plane, for the 2D view
-	role  map2d.Role    // what it is in a 2D map
-	piece *layout.Piece // what it is in the scene's layout, if anything
-	tint  uint32        // a layout piece's colour; 0 for the default
-	mesh  gfx.MeshInstance
-	holds bool             // it has no mesh, but an entity under it has
-	land  *terrain.Terrain // the generated ground it stands for
+	id      uuid.UUID
+	name    string
+	local   mgl32.Vec3
+	pose    world.GlobalTransform
+	key     string // a preview instance's key; empty for scene entities
+	kind    kind
+	box     map2d.Box        // its rectangle on the XY plane, for the 2D view
+	shape   map2d.Silhouette // collider geometry relative to box centre
+	oneWay  bool
+	dynamic bool
+	role    map2d.Role    // what it is in a 2D map
+	piece   *layout.Piece // what it is in the scene's layout, if anything
+	tint    uint32        // a layout piece's colour; 0 for the default
+	mesh    gfx.MeshInstance
+	holds   bool             // it has no mesh, but an entity under it has
+	land    *terrain.Terrain // the generated ground it stands for
 }
 
 // kind tells scene entities from the graph preview's instances.
@@ -49,10 +52,12 @@ const (
 // Stop or a failure discards it, so nothing played reaches the authored
 // scene, its journal or the recovery session.
 type session struct {
-	scene    *project.Scene
-	play     *project.Preview
-	nodes    []node
-	selected int
+	movementFor uuid.UUID // player whose movement inspector is open
+	scene       *project.Scene
+	play        *project.Preview
+	nodes       []node
+	selected    int
+	vertex      vertexSelection
 	// group holds a multiple selection in the order it was picked. It is
 	// empty while only the current node is selected.
 	group []uuid.UUID
@@ -89,17 +94,15 @@ func (s *session) refresh(focus uuid.UUID) {
 	st.Propagate()
 	s.nodes = s.nodes[:0]
 	holds := map[uuid.UUID]bool{}
+	view := s.front().View()
 	for i := range st.Len() {
 		e := st.At(i)
 		tr, ok := st.Get(e, world.TransformComponentID).(*world.Transform)
-		if !ok {
+		if !ok || !view.Includes(st, e) {
 			continue
 		}
 		id := st.ID(e)
 		piece := s.layout.piece(id)
-		if piece != nil && piece.Projection != s.front() {
-			continue
-		}
 		name := id.String()[:8]
 		if n, ok := st.Get(e, world.NameComponentID).(*world.Name); ok && n.Text.String() != "" {
 			name = n.Text.String()
@@ -108,9 +111,11 @@ func (s *session) refresh(focus uuid.UUID) {
 			s.selected = len(s.nodes)
 		}
 		global, _ := world.WorldTransform(st, e)
-		box, role := map2d.Bounds(st, e)
-		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role,
-			piece: piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e), land: landOf(st, e)})
+		box, role, shape := map2d.Project(st, e)
+		s.nodes = append(s.nodes, node{id: id, name: name, local: tr.Position, pose: global, box: box, role: role, shape: shape,
+			oneWay:  role == map2d.Solid && map2d.OneWay(st, e),
+			dynamic: role == map2d.Solid && map2d.GetBody(st, e).Dynamic,
+			piece:   piece, tint: s.layout.tint(piece), mesh: authoredMesh(st, e), land: landOf(st, e)})
 		if s.nodes[len(s.nodes)-1].mesh.Mesh == (uuid.UUID{}) {
 			continue
 		}
