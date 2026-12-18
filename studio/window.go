@@ -237,7 +237,7 @@ func (e *studio) paintWindowControls(p painter, height int) int {
 		case "close":
 			p.icon("close", cx, mid, 16, fg)
 		}
-		p.register(r, button{field: "window/" + name, do: func() {
+		p.register(r, button{name: humanize(name) + " window", field: "window/" + name, do: func() {
 			if name == "close" {
 				e.deferClose()
 			} else if e.win != nil {

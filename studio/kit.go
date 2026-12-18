@@ -281,11 +281,17 @@ func (p painter) button(r image.Rectangle, a action, b button) {
 	p.styled(r, look)
 	c := look.Text.Color
 	p.content(r, a, uint32(c.R)<<16|uint32(c.G)<<8|uint32(c.B), true)
-	b.name, b.shortcut, b.disabled = a.label, a.key, a.off
-	if a.label == "‹" {
+	b.shortcut, b.disabled = a.key, a.off
+	if b.name == "" {
+		b.name = a.label
+	}
+	if b.name == "" {
+		b.name = humanize(a.icon)
+	}
+	if a.label == "‹" && b.name == a.label {
 		b.name = "Previous results"
 	}
-	if a.label == "›" {
+	if a.label == "›" && b.name == a.label {
 		b.name = "Next results"
 	}
 	p.register(r, b)

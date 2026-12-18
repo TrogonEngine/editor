@@ -113,7 +113,7 @@ func (e *studio) paintScreenTabs(p painter) {
 		p.box(r, 4, theme.Raised, theme.Bevel)
 	}
 	p.icon("refresh", 126, mid, 14, theme.Soft)
-	p.register(r, button{field: "screen/refresh", do: e.refreshScreens})
+	p.register(r, button{name: "Refresh screens", field: "screen/refresh", do: e.refreshScreens})
 	x := 156
 	end := p.size.X - 154
 	n := len(d.files)
@@ -121,8 +121,8 @@ func (e *studio) paintScreenTabs(p painter) {
 	start, count := 0, max(1, (end-x)/158)
 	if n > count {
 		start = max(0, active/count*count)
-		p.button(image.Rect(end, top+5, end+32, bottom-5), action{label: "‹"}, button{field: "screen/prev", do: func() { e.nextScreen(-1) }})
-		p.button(image.Rect(end+38, top+5, end+70, bottom-5), action{label: "›"}, button{field: "screen/next", do: func() { e.nextScreen(1) }})
+		p.button(image.Rect(end, top+5, end+32, bottom-5), action{label: "‹"}, button{name: "Previous screen", field: "screen/prev", do: func() { e.nextScreen(-1) }})
+		p.button(image.Rect(end+38, top+5, end+70, bottom-5), action{label: "›"}, button{name: "Next screen", field: "screen/next", do: func() { e.nextScreen(1) }})
 	}
 	for i := start; i < min(n, start+count); i++ {
 		file := d.files[i]
@@ -144,7 +144,7 @@ func (e *studio) paintScreenTabs(p painter) {
 		}
 		p.icon("screen", x+22, mid, 14, icon)
 		p.text(image.Rect(x+38, top, x+w-14, bottom), name, theme.Small, fg, i == active)
-		p.register(tab, button{field: "screen/" + file, do: func() { e.chooseScreen(file) }})
+		p.register(tab, button{role: "tab", name: name, selected: i == active, field: "screen/" + file, do: func() { e.chooseScreen(file) }})
 		x += w
 	}
 	if n > 1 {

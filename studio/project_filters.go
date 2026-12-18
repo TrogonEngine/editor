@@ -126,11 +126,12 @@ func (e *studio) paintFavorite(p painter, row setting, left, cy int) {
 		p.box(box, 5, theme.Raised, theme.Raised)
 		color = theme.Bright
 	}
-	if slices.Contains(e.starred, row.id) {
+	starred := slices.Contains(e.starred, row.id)
+	if starred {
 		color = theme.Jade
 	}
 	p.icon("favorite", left+8, cy, 16, color)
-	p.register(box, button{field: "project/favorite/" + row.id, do: func() {
+	p.register(box, button{name: "Favorite " + row.label, selected: starred, field: "project/favorite/" + row.id, do: func() {
 		if err := e.toggleFavorite(row.id); err != nil {
 			e.draft.info("Cannot save favorite. "+err.Error(), true)
 			return
@@ -142,7 +143,7 @@ func (e *studio) paintFavorite(p painter, row setting, left, cy int) {
 func (e *studio) paintFilters(p painter, left, y int) {
 	d := e.draft
 	toggle := func(label, icon, id string, x, w int, active *bool) {
-		p.button(image.Rect(left+x, y+17, left+x+w, y+51), action{label: label, icon: icon, primary: *active}, button{field: "project/filter/" + id, do: func() {
+		p.button(image.Rect(left+x, y+17, left+x+w, y+51), action{label: label, icon: icon, primary: *active}, button{name: "Show " + id, selected: *active, field: "project/filter/" + id, do: func() {
 			*active = !*active
 			e.resultPage = 0
 		}})

@@ -196,3 +196,22 @@ func TestAccessViewsAndSettings(t *testing.T) {
 	}
 	t.Fatal("missing updated switch", s.Controls)
 }
+
+func TestCompactToolbarNames(t *testing.T) {
+	e := openForUpdate(t, sampleProject(t), nil)
+	var s AccessibilitySnapshot
+	e.access.publish = func(snapshot AccessibilitySnapshot) { s = snapshot }
+	e.paint(image.Pt(960, 600))
+	for _, name := range []string{"Save", "Play", "Minimize window", "Maximize window", "Close window"} {
+		seen := false
+		for _, c := range s.Controls {
+			if c.Name == name {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			t.Errorf("missing compact control %q", name)
+		}
+	}
+}
