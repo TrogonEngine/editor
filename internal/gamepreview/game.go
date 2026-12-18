@@ -1,0 +1,136 @@
+package gamepreview
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/editor/internal/framepipe"
+	"github.com/trogonengine/editor/preview/control"
+)
+
+// Drain even a noisy child without retaining unbounded logs.
+type logBuffer struct{ data []byte }
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p[:min(len(p), 8192-len(b.data))]...)
+	return len(p), nil
+}
+func (b *logBuffer) message(stage string, err error) error {
+	text := strings.Join(strings.Fields(string(b.data)), " ")
+	if text == "" {
+		text = err.Error()
+	}
+	return fmt.Errorf("%s: %.512s", stage, text)
+}
+
+type game struct {
+	dir     string
+	cmd     *exec.Cmd
+	in      io.WriteCloser
+	out     io.ReadCloser
+	seq     uint32
+	log     logBuffer
+	stop    chan struct{}
+	recycle chan *image.RGBA
+}
+
+func launch(ctx context.Context, cfg Config, size image.Point) (*game, *image.RGBA, Status, error) {
+	var status Status
+	dir, err := os.MkdirTemp("", "trogon-game-*")
+	if err != nil {
+		return nil, nil, status, err
+	}
+	g := &game{dir: dir, stop: make(chan struct{}), recycle: make(chan *image.RGBA, 1)}
+	defer func() {
+		if status.PID == 0 {
+			g.close()
+		}
+	}()
+	path := filepath.Join(dir, "game")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	start := time.Now()
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly", "-o", path, ".")
+	build.Dir = cfg.Dir
+	var output logBuffer
+	build.Stderr = &output
+	build.WaitDelay = time.Second
+	if err := build.Run(); err != nil {
+		return nil, nil, status, output.message("build failed", err)
+	}
+	status.Build = time.Since(start)
+	start = time.Now()
+	cmd := exec.Command(path)
+	if n := cfg.MaxMemoryBytes; n != 0 {
+		cmd = exec.Command("/usr/bin/prlimit", fmt.Sprintf("--as=%d:%d", n, n), "--", path)
+	}
+	cmd.Dir = cfg.Project
+	cmd.Env = append(cmd.Environ(), "TROGON_SCENE="+cfg.Scene)
+	cmd.Stderr = &g.log
+	cmd.WaitDelay = time.Second
+	if g.in, err = cmd.StdinPipe(); err != nil {
+		return nil, nil, status, err
+	}
+	if g.out, err = cmd.StdoutPipe(); err != nil {
+		g.in.Close()
+		return nil, nil, status, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, nil, status, err
+	}
+	g.cmd = cmd
+	first, workers, err := g.frame(size, nil, nil, framepipe.Command{})
+	status.Workers = workers
+	if err != nil {
+		g.close()
+		return nil, nil, status, g.diagnostic("first frame failed", err)
+	}
+	status.Startup = time.Since(start)
+	status.PID = cmd.Process.Pid
+	return g, first, status, nil
+}
+
+func (g *game) diagnostic(stage string, err error) error { return g.log.message(stage, err) }
+
+func (g *game) frame(size image.Point, events []core.InputEvent, buf *image.RGBA, command framepipe.Command) (*image.RGBA, []control.Status, error) {
+	g.seq++
+	done := make(chan struct{})
+	timer := time.AfterFunc(3*time.Second, func() {
+		defer close(done)
+		g.cmd.Process.Kill()
+		g.in.Close()
+		g.out.Close()
+	})
+	img, workers, err := framepipe.Request(g.in, g.out, g.seq, size, events, buf, command)
+	if !timer.Stop() {
+		<-done
+		return nil, nil, errors.New("frame timeout")
+	}
+	return img, workers, err
+}
+
+// Closing stdin lets Run return through app.Shutdown before forced cleanup.
+func (g *game) close() {
+	if g.dir == "" {
+		return
+	}
+	if g.cmd != nil {
+		g.in.Close()
+		timer := time.AfterFunc(time.Second, func() { g.cmd.Process.Kill() })
+		g.cmd.Wait()
+		timer.Stop()
+	}
+	os.RemoveAll(g.dir)
+	g.dir = ""
+}

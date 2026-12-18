@@ -24,10 +24,9 @@ import (
 )
 
 // The 2D view shows the scene's XY plane from the side, through a
-// scene2d camera, with X right and Y up. Box colliders are tiles, box
+// scene2d camera, with X right and Y up. Colliders are tiles,
 // triggers goals and a character body the player; see package map2d.
-// Studio paints the sprites into its overlay with scene2d's order and
-// hit tests the same pixel rectangles.
+// The GPU pass and UI fallback share the same silhouettes and hit tests.
 const keyFlat = platform.KeyV
 
 // flatDirections are the arrow keys of the 2D view: X and Y.
@@ -56,6 +55,12 @@ func sprite(n node) scene2d.Sprite {
 	if n.role == map2d.Marker && n.kind != authored {
 		c = []uint32{theme.Bright, theme.Good, theme.Warn, theme.Danger}[n.kind]
 	}
+	if n.oneWay {
+		c = 0x247f79
+	}
+	if n.dynamic {
+		c = bodyColor
+	}
 	if n.tint != 0 {
 		c = n.tint
 	}
@@ -80,11 +85,34 @@ func (e *studio) pickFlat(vp image.Rectangle, pt image.Point) int {
 	if !pt.In(vp) {
 		return -1
 	}
-	return e.flatScene(vp).Hit(float32(pt.X), float32(pt.Y))
+	s := e.flatScene(vp)
+	order := s.Order()
+	for k := len(order) - 1; k >= 0; k-- {
+		i := order[k]
+		rect := s.Sprites[i].Rect
+		if !pt.In(s.Camera.Pixels(rect)) {
+			continue
+		}
+		shape := e.nodes[i].shape
+		if shape == (map2d.Silhouette{}) {
+			return i
+		}
+		projected := projectTile(s.Camera, rect, shape)
+		x0, x1 := projected.span(pt.Y)
+		if pt.X >= x0 && pt.X < x1 {
+			return i
+		}
+	}
+	return -1
 }
 
 func (e *studio) paintFlat(p painter) {
 	vp := e.viewRect(p.size)
+	if l := &e.mapLayer; l.pass != nil {
+		l.panel, l.target, l.quads = p.px(vp), p.dst, l.quads[:0]
+		p.dst = l
+		defer func() { l.pass.Set(l.quads); l.target = nil }()
+	}
 	p.fill(vp, 0x1f2225)
 	c := e.camera2D(vp)
 	if e.options().Grid2D {
@@ -118,14 +146,41 @@ func (e *studio) paintFlat(p painter) {
 		}
 	}
 	s := e.flatScene(vp)
-	for _, q := range s.Quads(nil) {
-		r := q.Rect.Intersect(vp)
-		p.fill(r, uint32(q.Color.R)<<16|uint32(q.Color.G)<<8|uint32(q.Color.B))
+	for _, i := range s.Order() {
+		q := s.Sprites[i]
+		bounds := c.Pixels(q.Rect)
+		r := bounds.Intersect(vp)
+		if r.Empty() {
+			continue
+		}
+		col := uint32(q.Color.R)<<16 | uint32(q.Color.G)<<8 | uint32(q.Color.B)
+		if shape := e.nodes[i].shape; shape != (map2d.Silhouette{}) {
+			projectTile(c, q.Rect, shape).paint(p, r, col)
+			continue
+		}
+		p.fill(r, col)
 		// A lit top edge separates tiles that touch.
-		if r.Min.Y == q.Rect.Min.Y && r.Dy() > 6 {
+		if r.Min.Y == bounds.Min.Y && r.Dy() > 6 {
 			up := func(v uint8) uint32 { return uint32(v) + (255-uint32(v))/4 }
 			p.hline(r.Min.X, r.Max.X, r.Min.Y, up(q.Color.R)<<16|up(q.Color.G)<<8|up(q.Color.B))
 		}
+	}
+	if r := e.compare.run; r != nil && r.Done() {
+		f := r.Frames[e.compare.at]
+		marker := func(s map2d.Sample, radius int, col uint32) {
+			if s.Ended {
+				return
+			}
+			pos := s.Player.Position
+			if s.Body.ID != (uuid.UUID{}) {
+				pos = s.Body.Position
+			}
+			pt := c.Pixels(scene2d.Rect{X: pos[0], Y: -pos[1]}).Min
+			outline(func(rect image.Rectangle, col uint32) { p.fill(rect.Intersect(vp), col) }, image.Rect(-radius, -radius, radius, radius).Add(pt), col, 2)
+		}
+		marker(f.Base, 8, theme.Jade)
+		marker(f.Edited, 5, theme.Orange)
+		return
 	}
 	if !e.options().Highlight {
 		return
@@ -141,6 +196,24 @@ func (e *studio) paintFlat(p painter) {
 		r := c.Pixels(s.Sprites[e.selected].Rect)
 		outline(clipped, r.Inset(1), theme.Edge, 2)
 		outline(clipped, r.Inset(-1), theme.Jade, 2)
+		if n := e.current(); n.shape.Count >= 3 && e.play == nil {
+			t := projectTile(c, s.Sprites[e.selected].Rect, n.shape)
+			at := e.vertex.at(n.id, t.count)
+			if d := e.drag; d != nil && d.vertex != nil && d.vertex.err != nil {
+				d.vertex.paintError(t, at, vp, clipped)
+			}
+			for i := range t.count {
+				pt := t.handle(i)
+				x, y := pt.X, pt.Y
+				radius, ink := 3, uint32(theme.Bright)
+				if i == at {
+					radius, ink = 5, theme.Orange
+				}
+				dot := image.Rect(x-radius, y-radius, x+radius+1, y+radius+1)
+				clipped(dot.Inset(-1), theme.Edge)
+				clipped(dot, ink)
+			}
+		}
 	}
 }
 
@@ -224,9 +297,10 @@ func (e *studio) rows() []fieldRow {
 		return nil
 	}
 	st := e.store()
-	var out []fieldRow
+	n := e.current()
+	var bodyRows, out []fieldRow
 	last := core.ComponentID(0)
-	for _, f := range inspector.Common(st, []uuid.UUID{e.current().id}) {
+	for _, f := range inspector.Common(st, []uuid.UUID{n.id}) {
 		// The 3D view has steppers for a terrain only. Its layer is flags,
 		// which a step up or down means nothing to.
 		if !e.flat && (f.Component != terrain.TerrainComponentID || f.Schema.Flags != "") {
@@ -240,11 +314,37 @@ func (e *studio) rows() []fieldRow {
 			continue
 		}
 		ct, _ := st.Types().ByID(f.Component)
+		if f.Component == map2d.MovementComponentID || f.Component == map2d.PlatformComponentID || f.Component == map2d.PolygonComponentID || f.Component == map2d.ProjectionComponentID {
+			continue // These have dedicated controls above the field list.
+		}
+		if n.shape.Count >= 3 && f.Component == physics.ColliderComponentID {
+			switch f.Schema.Name {
+			case "shape", "half_extents", "radius", "height":
+				continue // The vertex list owns the shape while enabled.
+			}
+		}
+		if f.Component == map2d.BodyComponentID {
+			// Initial conditions belong to the authored body. Promote them
+			// above Transform and Collider as soon as it is switched on.
+			if n.dynamic && e.play == nil && f.Schema.Name != "dynamic" {
+				if len(bodyRows) == 0 {
+					bodyRows = append(bodyRows, fieldRow{heading: ct.Name()})
+				}
+				bodyRows = append(bodyRows, fieldRow{component: ct.Name(), f: f})
+			}
+			continue
+		}
+		if n.dynamic && f.Component == physics.ColliderComponentID && (f.Schema.Name == "motion" || f.Schema.Name == "trigger") {
+			continue // A dynamic body must remain solid and non-kinematic.
+		}
 		if f.Component != last {
 			out = append(out, fieldRow{heading: ct.Name()})
 			last = f.Component
 		}
 		out = append(out, fieldRow{component: ct.Name(), f: f})
+	}
+	if len(bodyRows) > 0 {
+		return append(bodyRows, out...)
 	}
 	return out
 }
@@ -277,6 +377,14 @@ func (r fieldRow) value() string {
 
 // step is a row's -/+ increment: the grid for lengths.
 func (e *studio) step(f inspector.Field) float64 {
+	if f.Component == map2d.BodyComponentID {
+		switch f.Schema.Name {
+		case "mass":
+			return 1
+		case "velocity_x", "velocity_y", "angular_velocity":
+			return .25
+		}
+	}
 	switch {
 	case f.Schema.Kind == core.KindInt || f.Schema.Kind == core.KindUint:
 		return 1
@@ -313,6 +421,19 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 	if err != nil || v == old {
 		return err
 	}
+	if f.Component == map2d.BodyComponentID {
+		if e.play != nil || e.conflict != nil || e.layout != nil {
+			return errors.New("stop Play and select an authored tile to edit its body")
+		}
+		body := map2d.GetBody(st, obj)
+		if err := ct.SetField(&body, f.Schema.ID, v); err != nil {
+			return err
+		}
+		return map2d.SetBody(e.scene.Document, id, body)
+	}
+	if f.Component == physics.ColliderComponentID && f.Schema.Name == "shape" && v.Uint() == uint64(physics.ShapeMesh) && map2d.GetBody(st, obj).Dynamic {
+		return errors.New("turn off Dynamic body before choosing a mesh collider")
+	}
 	if e.play != nil {
 		if err := ct.SetField(c, f.Schema.ID, v); err != nil {
 			return err
@@ -326,9 +447,18 @@ func (e *studio) nudge(id uuid.UUID, r fieldRow, dir int) error {
 // paintFields draws the 2D inspector from y down to bottom, a page at a
 // time: PgUp and PgDn scroll it.
 func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
+	if e.flat && e.play != nil && e.route != nil && e.current().dynamic {
+		e.paintLiveBody(p, dock, y, e.current())
+		return
+	}
+	if n := e.current(); e.flat && e.play == nil && e.layout == nil && e.conflict == nil && (n.role == map2d.Solid || n.role == map2d.Goal || n.role == map2d.Unsupported) {
+		// A malformed polygon can still be reset from its box.
+		y = e.paintPolygon(p, dock, y, n)
+	}
 	rows := e.rows()
 	const step = ctlH + 6
 	fits := max(1, (bottom-y)/step)
+	e.fieldPage = fits
 	e.fieldTop = max(0, min(e.fieldTop, len(rows)-fits))
 	x0, x1 := dock.Min.X+pad, dock.Max.X-pad
 	split := x0 + (x1-x0)*42/100
@@ -345,7 +475,7 @@ func (e *studio) paintFields(p painter, dock image.Rectangle, y, bottom int) {
 			y += step
 			continue
 		}
-		p.text(image.Rect(x0, y, split-6, y+ctlH), humanize(r.name()), theme.Small, theme.Quiet, false)
+		p.text(image.Rect(x0, y, split-6, y+ctlH), r.label(), theme.Small, theme.Quiet, false)
 		var pair [2]button
 		for i, dir := range []int{-1, 1} {
 			pair[i] = button{field: r.component + "/" + r.name(), step: dir, do: func() {
@@ -374,4 +504,26 @@ func tidy(s string) string {
 		return s
 	}
 	return strconv.FormatFloat(math.Round(v*1000)/1000, 'f', -1, 64)
+}
+
+func (e *studio) paintPlatform(p painter, dock image.Rectangle, y int, n node) int {
+	r := image.Rect(dock.Min.X+pad, y, dock.Max.X-pad, y+34)
+	const label = "One-way platform"
+	p.text(image.Rect(r.Min.X, y, r.Max.X-48, r.Max.Y), label, theme.Small, theme.Bright, true)
+	p.switchControl(r, button{name: label, selected: n.oneWay, disabled: n.dynamic, field: "platform/one_way", do: func() {
+		if e.play != nil || e.conflict != nil || !e.flat || e.layout != nil || e.current().id != n.id {
+			return
+		}
+		if err := map2d.SetOneWay(e.scene.Document, n.id, !n.oneWay); err != nil {
+			e.fail(err)
+			return
+		}
+		e.status = "Solid tile"
+		if !n.oneWay {
+			e.status = "One-way platform    /    Down to drop while recording"
+		}
+		e.refresh(n.id)
+		e.remember()
+	}})
+	return r.Max.Y + 4
 }

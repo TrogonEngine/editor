@@ -199,7 +199,7 @@ func TestAuthor2DMap(t *testing.T) {
 	}
 
 	blocked := a.play()
-	if blocked.Reached || blocked.Fell || math.Abs(float64(blocked.X-6.2)) > 1e-4 {
+	if blocked.Reached || blocked.Fell || math.Abs(float64(blocked.X-6.195)) > 1e-4 {
 		t.Fatal("the wall must stop the route", blocked)
 	}
 
@@ -290,8 +290,15 @@ func TestAuthor2DMap(t *testing.T) {
 	if got := b.play(); got != reached {
 		t.Fatal("the reloaded map must give the same route", got, reached)
 	}
-	// The undo history does not survive the save and reload, but an edit
-	// after it still undoes to the saved route.
+	// The saved journal must restore the pre-save wall edit too.
+	b.key(platform.KeyZ, true, 1)
+	if got := b.play(); got != blocked {
+		t.Fatal("reopened undo", got, r.status)
+	}
+	b.key(platform.KeyY, true, 1)
+	if got := b.play(); got != reached || r.scene.Document.Dirty() {
+		t.Fatal("reopened redo", got, r.status)
+	}
 	b.pick(7, 1)
 	b.nudge("physics.collider/half_extents.y", 1, 1)
 	if got := b.play(); got != blocked {

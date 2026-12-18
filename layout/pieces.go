@@ -8,6 +8,7 @@ import (
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/physics"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/map2d"
 )
 
 // Projection is one of a layout's two scenes in a scene.
@@ -25,6 +26,14 @@ const (
 )
 
 func (p Projection) String() string { return [...]string{"2D", "3D"}[p] }
+
+// View selects the same pieces for Studio and the layout route.
+func (p Projection) View() map2d.View {
+	if p == Flat {
+		return map2d.XYView
+	}
+	return map2d.XZView
+}
 
 // Role is what a piece is.
 type Role uint8
@@ -175,7 +184,10 @@ func (p Piece) Entity() world.SceneEntity {
 	if p.Projection == Flat {
 		size[2] = 1
 	}
-	name := []world.SceneComponent{{Name: "world.name", Fields: []world.SceneField{{ID: 1, Value: core.TextValue(core.MustText(p.Name))}}}}
+	common := []world.SceneComponent{
+		{Name: "world.name", Fields: []world.SceneField{{ID: 1, Value: core.TextValue(core.MustText(p.Name))}}},
+		{Name: "map2d.projection", Fields: []world.SceneField{{ID: 1, Value: core.BoolValue(p.Projection == Space)}}},
+	}
 	if p.Role == Player {
 		feet := centre
 		feet[1] = p.Min[1]
@@ -183,14 +195,14 @@ func (p Piece) Entity() world.SceneEntity {
 		if p.Projection == Flat {
 			c.Fields = append(c.Fields, world.SceneField{ID: 2, Value: core.Float32Value(0)})
 		}
-		return world.SceneEntity{ID: p.ID, Components: append(name,
+		return world.SceneEntity{ID: p.ID, Components: append(common,
 			world.SceneComponent{Name: "world.transform", Fields: []world.SceneField{{ID: 1, Value: core.Vec3Value(feet)}}}, c)}
 	}
 	collider := world.SceneComponent{Name: "physics.collider", Fields: []world.SceneField{{ID: 1, Value: core.UintValue(uint64(physics.ShapeBox))}}}
 	if p.Role == Room || p.Role == Key || p.Role == Objective {
 		collider.Fields = append(collider.Fields, world.SceneField{ID: 7, Value: core.BoolValue(true)})
 	}
-	return world.SceneEntity{ID: p.ID, Components: append(name,
+	return world.SceneEntity{ID: p.ID, Components: append(common,
 		world.SceneComponent{Name: "world.transform", Fields: []world.SceneField{
 			{ID: 1, Value: core.Vec3Value(centre)},
 			{ID: 3, Value: core.Vec3Value(size)},

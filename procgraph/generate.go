@@ -88,7 +88,7 @@ func New(ctx context.Context, f *File, seed uint64) (*Generator, Report, error) 
 // are set, so only the cells they reach are evaluated. A branch whose
 // nodes, edges, subgraphs or grid changed runs whole. Outputs that f no
 // longer lists are dropped. If an output fails to evaluate, Rerun returns
-// the error: that output keeps its previous instances.
+// the error and retains every previous output and its constants.
 func (g *Generator) Rerun(ctx context.Context, f *File, id string) (Report, error) {
 	if issue := Check(f); issue != nil {
 		return Report{}, issue
@@ -109,6 +109,10 @@ func (g *Generator) Rerun(ctx context.Context, f *File, id string) (Report, erro
 		}
 		var c Change
 		if old != nil && old.shape == shape(f, o) {
+			// Earlier outputs must not change if a later one fails.
+			candidate := *old
+			candidate.cells = old.cells.Fork()
+			old = &candidate
 			c, err = g.update(ctx, f, old)
 		} else {
 			var b *branch
@@ -116,13 +120,34 @@ func (g *Generator) Rerun(ctx context.Context, f *File, id string) (Report, erro
 			old = b
 		}
 		if err != nil {
-			return r, err
+			return Report{}, err
 		}
 		outs = append(outs, old)
 		r.Changes = append(r.Changes, c)
 	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
 	g.outs = outs
 	return r, nil
+}
+
+// Trace replays one generated item from its last successful branch. Hand
+// edits and orphans belong to the scene and do not alter this provenance.
+func (g *Generator) Trace(ctx context.Context, key string, limit int) (procedural.Trace, error) {
+	for _, b := range g.outs {
+		index := 0
+		for i, item := range b.items {
+			if i > 0 && b.items[i-1].Cell != item.Cell {
+				index = 0
+			}
+			if item.Key == key {
+				return b.cells.Trace(ctx, item.Cell, procedural.TraceQuery{Output: b.name, Index: index, Limit: limit})
+			}
+			index++
+		}
+	}
+	return procedural.Trace{}, fmt.Errorf("no generated instance %q", key)
 }
 
 func (g *Generator) branch(name string) *branch {

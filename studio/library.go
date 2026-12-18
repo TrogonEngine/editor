@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"uuid"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -35,18 +36,24 @@ type library struct {
 	tools             *link.Link
 	log               *slog.Logger
 
-	// Studio's goroutine owns these.
-	group  *core.TaskGroup
-	models []string // paths in the assets folder, sorted
-	page   int      // first row of the list
+	// A converter writes into the watched directory. Publish its bake and
+	// status before letting the watcher process the resulting file events.
+	importMu sync.Mutex
 
-	report func(note string, models []string, err error) // from any goroutine
+	// Studio's goroutine owns these.
+	group       *core.TaskGroup
+	sourceNames map[uuid.UUID]string
+	items       []browser.Item // immutable latest browser snapshot
+	models      []string       // paths in the assets folder, sorted
+	page        int            // first row of the list
+
+	report func(note string, items []browser.Item, err error) // from any goroutine
 }
 
 // openLibrary opens the assets folder of a project, if it has one. Every file
 // in it gets a .meta file that holds its ID, as in a bake.
 func openLibrary(project string, tools []link.Tool, log *slog.Logger) (*library, error) {
-	l := &library{MemSource: assets.NewMemSource(), log: log, report: func(string, []string, error) {}}
+	l := &library{MemSource: assets.NewMemSource(), log: log, report: func(string, []browser.Item, error) {}}
 	for _, b := range testscene.Assets() {
 		if err := l.Put(b); err != nil {
 			return nil, err
@@ -90,6 +97,8 @@ func (l *library) WatchRoot() string { return l.baker.WatchRoot() }
 
 // Changed implements assets.ChangeSource.
 func (l *library) Changed(ctx context.Context, paths []string) ([]contract.GUID, error) {
+	l.importMu.Lock()
+	defer l.importMu.Unlock()
 	done, linkErr := l.tools.Changed(ctx, paths)
 	for _, r := range done {
 		if r.Err == nil {
@@ -108,13 +117,16 @@ func (l *library) Changed(ctx context.Context, paths []string) ([]contract.GUID,
 // start converts what changed while Studio was closed, in the background,
 // and lists the models.
 func (l *library) start(a *core.App) (err error) {
-	if l.baker == nil {
-		return nil
-	}
+	// The project browser also indexes part libraries outside assets/.
 	if l.group, err = a.NewTaskGroup("studio.library", nil); err != nil {
 		return err
 	}
+	if l.baker == nil {
+		return nil
+	}
 	return l.group.Go("sync", func(ctx context.Context) error {
+		l.importMu.Lock()
+		defer l.importMu.Unlock()
 		l.tell(ctx, "", nil) // what is there already
 		done, err := l.tools.Sync(ctx)
 		if len(done) > 0 || err != nil {
@@ -152,20 +164,14 @@ func failed(done []link.Result) error {
 
 // tell lists the models again and reports. A shutdown is not news.
 func (l *library) tell(ctx context.Context, note string, err error) {
-	var models []string
+	var items []browser.Item
 	root, openErr := os.OpenRoot(l.baker.WatchRoot())
 	if openErr == nil {
-		var items []browser.Item
 		items, openErr = browser.ListContext(ctx, root)
-		for _, it := range items {
-			if it.Importer == (bake.GLTFImporter{}).Name() {
-				models = append(models, it.Path)
-			}
-		}
 		_ = root.Close()
 	}
 	if ctx.Err() == nil {
-		l.report(note, models, errors.Join(err, openErr))
+		l.report(note, items, errors.Join(err, openErr))
 	}
 }
 
@@ -197,8 +203,26 @@ func (e *studio) openAssets(a *core.App) error {
 	if e.library == nil {
 		return nil
 	}
-	e.library.report = func(note string, models []string, err error) {
+	e.library.report = func(note string, items []browser.Item, err error) {
+		// Index off the app thread. The Fields pane only looks up its two visible references.
+		names := make(map[uuid.UUID]string)
+		var models []string
+		var cards []browser.Item
+		for _, it := range items {
+			id := it.ID
+			switch it.Importer {
+			case (bake.GLTFImporter{}).Name():
+				models = append(models, it.Path)
+				id = contract.DeriveGUID(id, contract.KindMesh, "mesh/0")
+			case (bake.MaterialImporter{}).Name():
+			default:
+				continue
+			}
+			cards = append(cards, it)
+			names[id.UUID()] = path.Base(it.Path)
+		}
 		if err := a.Post(func() {
+			e.library.items, e.library.sourceNames = cards, names
 			e.library.models = models
 			e.library.page = min(e.library.page, max(0, len(models)-1)/modelRows*modelRows)
 			switch {

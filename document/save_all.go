@@ -91,6 +91,25 @@ func saveDocuments(docs []*Document, checkClean bool, decisions map[*Document]Re
 		if err := checkout.Check(filepath.Dir(d.path), false); err != nil {
 			return err
 		}
+		if d.files != nil {
+			files, err := d.readPrefabs()
+			if err != nil {
+				return err
+			}
+			if err := d.checkSources(files); err != nil {
+				return err
+			}
+			for _, w := range d.prefabWrites {
+				if sidecar != nil {
+					return ErrExternal
+				}
+				if err := checkSidecar(w.path+merge.GitSidecarSuffix, nil); err != nil {
+					return err
+				}
+				companions[w.path] = nil
+				writes = append(writes, w)
+			}
+		}
 		for order, name := range d.pendingMoves {
 			if err := d.checkPaired(open[name], order); err != nil {
 				return fmt.Errorf("%w: %s", err, name)
@@ -110,6 +129,9 @@ func saveDocuments(docs []*Document, checkClean bool, decisions map[*Document]Re
 		}
 		if err != nil {
 			return err
+		}
+		if len(d.prefabWrites) > 0 && sha256.Sum256(disk) != d.base {
+			return ErrExternal
 		}
 		base := d.base
 		if d.Dirty() || sidecar != nil {
@@ -152,6 +174,7 @@ func saveDocuments(docs []*Document, checkClean bool, decisions map[*Document]Re
 	var archiveErr error
 	for d, m := range saved {
 		d.accept(m, bases[d], replacements[d])
+		d.prefabWrites = nil
 		if companion := companions[d.path]; companion != nil {
 			if err := d.archiveSidecar(companion); err != nil {
 				archiveErr = errors.Join(archiveErr, fmt.Errorf("saved %s but could not archive conflict: %w", d.path, err))

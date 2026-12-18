@@ -14,7 +14,9 @@ import (
 	"uuid"
 
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/core/contracts/world"
 	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/editor/procgraph"
 	"github.com/trogonengine/procedural"
@@ -450,4 +452,79 @@ func ids(nodes []node) []uuid.UUID {
 		out[i] = n.id
 	}
 	return out
+}
+
+func TestGraphTraceSelection(t *testing.T) {
+	g, s := newGrove(t, nil)
+	before := sha256.Sum256(snapshotOf(t, s))
+	var key string
+	for _, it := range s.graph.placed {
+		if it.Output == "forest" && slices.ContainsFunc(s.graph.placed, func(p procgraph.Placed) bool {
+			return p.Key != it.Key && p.Cell == it.Cell
+		}) {
+			key = it.Key
+			break
+		}
+	}
+	if key == "" {
+		t.Fatal("no forest placements")
+	}
+	selectKey(t, s, key)
+	for _, step := range []string{"forest", "trees/open", "trees/thin", "trees/grid", "forest"} {
+		s.paint(g.size)
+		found := false
+		for _, b := range s.buttons {
+			if b.field == "graph/trace" {
+				found = true
+				s.hit(center(b.bounds), g.size, false)
+				break
+			}
+		}
+		if !found || !strings.Contains(s.status, "/  "+step+"  ") || !strings.Contains(s.status, "cell ") || !strings.Contains(s.status, "seed ") {
+			t.Fatal(step, found, s.status)
+		}
+		if step == "trees/grid" && (s.graph.node != "trees" || !strings.Contains(s.status, "spacing=spacing")) {
+			t.Fatal(s.graph.node, s.status)
+		}
+		t.Log(s.status)
+	}
+	target, _ := s.graph.find(key)
+	visible, outside := 0, 0
+	for _, p := range s.graph.placed {
+		if marked := s.graph.traceKeys[p.Key]; marked != (target.Cell == p.Cell && !p.Orphan) {
+			t.Fatal("wrong cell highlight", p)
+		} else if marked {
+			visible++
+		} else {
+			outside++
+		}
+	}
+	if visible < 2 || outside == 0 {
+		t.Fatal(visible, outside)
+	}
+	st, _ := world.StoreOf(s.view.w)
+	for _, hide := range []bool{false, true} {
+		s.view.hideHighlight = hide
+		if err := s.view.sync(&s.session); err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range s.nodes {
+			if n.key == "" {
+				continue
+			}
+			color := st.Get(s.view.cubes[i], gfx.MeshInstanceComponentID).(*gfx.MeshInstance).Color
+			blue := color == [4]float32{.08, .35, .74, 1}
+			if blue != (!hide && i != s.selected && s.graph.traceKeys[n.key]) {
+				t.Fatal("viewport", hide, n.key, color)
+			}
+		}
+	}
+	s.view.hideHighlight = false
+	if before != sha256.Sum256(snapshotOf(t, s)) || s.scene.Document.Dirty() {
+		t.Fatal("trace edited document")
+	}
+	s.execute(platform.KeyR, false)
+	if s.graph.traceKey != "" || len(s.graph.trace.Nodes) != 0 || len(s.graph.traceKeys) != 0 {
+		t.Fatal("stale trace after rerun")
+	}
 }

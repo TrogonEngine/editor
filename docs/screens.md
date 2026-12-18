@@ -9,7 +9,7 @@ Choose **UI Design** or press **U** to edit menus, HUDs and other game screens. 
 
 ## Lists for game screens
 
-[Open the example project](../README.md#open-the-example-project) and press **U**. The [Expedition screen](../examples/minimal/screens/lists.screen) has a **Destination** list and a **Supplies** grid.
+[Open the example project](getting-started.md#open-the-example-project) and press **U**. The [Expedition screen](../examples/minimal/screens/lists.screen) has a **Destination** list and a **Supplies** grid.
 
 Select **places** or **supplies** in **Structure** to see its properties in the inspector. You can also click a widget on the canvas. With nothing selected, the inspector lists **Named widgets**, the canvas size, widget count and root.
 
@@ -120,7 +120,7 @@ Column {
 }
 ```
 
-Run the [installed editor](../README.md#install-studio-with-automatic-updates) from the project root, then press **U**.
+Run the [installed editor](getting-started.md#install-studio-with-automatic-updates) from the project root, then press **U**.
 
 ```sh
 editor -project . -screen ui/settings.screen
@@ -142,7 +142,7 @@ Press **Ctrl+S** before switching tabs. Each screen opens with a fresh undo hist
 | Duplicate or delete | **Ctrl+D** or **Del** |
 | Copy, cut or paste | **Ctrl+C**, **Ctrl+X** or **Ctrl+V** |
 | Zoom | **Ctrl+wheel** |
-| Try the controls on a copy | **F5** by default. Enable **Save before Play** in [Settings](../README.md#settings) to save first. |
+| Try the controls on a copy | **F5** by default. Enable **Save before Play** in [Settings](getting-started.md#settings) to save first. |
 | Undo, redo or save all open views | **Ctrl+Z**, **Ctrl+Y** or **Ctrl+S** |
 | Next or previous screen | **Ctrl+Tab** or **Ctrl+Shift+Tab** |
 | Next language | **Ctrl+L** |
@@ -154,7 +154,7 @@ The line below the canvas reports file errors and widgets that do not fit. Studi
 
 - **Check translations.** Set `textKey` on the widget and add `locale/en.json` to the project. **Ctrl+L** cycles through English, a test translation with brackets and about 40% longer text, then your other languages.
 - **Check sizes.** Save with **Ctrl+S** in UI Design. Studio checks the preview size plus 16:9, 21:9 and 4:3 in every language. The status line names the first widget that does not fit.
-- **Recover edits.** After a pause in input, Studio records edits in `.engine/journal`. Session restore replays unsaved edits by default. If restore is off, [reopen with `-recover`](../README.md#recover).
+- **Recover edits.** After a pause in input, Studio records edits in `.engine/journal`. Session restore replays unsaved edits by default. If restore is off, [reopen with `-recover`](getting-started.md#recover).
 - **Resolve a disk change.** The first **Ctrl+S** warns if another editor changed the file. Check the other version before pressing **Ctrl+S** again to replace it. Autosave never confirms replacement.
 
 ### Use screens in a game

@@ -138,7 +138,7 @@ func (e *studio) initLive() {
 }
 
 func (e *studio) pollLive() {
-	if e.drag != nil || e.design.button {
+	if e.game.host != nil || e.drag != nil || e.design.button {
 		return
 	}
 	select {

@@ -278,3 +278,51 @@ func TestComposeKeepsHandEdits(t *testing.T) {
 		t.Fatal(string(data))
 	}
 }
+
+func TestTraceAndAtomicRerun(t *testing.T) {
+	f := grove(t)
+	g, _, err := New(t.Context(), f, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := g.Instances()
+	for _, item := range before {
+		tr, err := g.Trace(t.Context(), item.Key, 256)
+		if err != nil || tr.Seed != 42 || tr.Output != item.Output || *tr.Cell != item.Cell {
+			t.Fatal(item, tr, err)
+		}
+		last := tr.Nodes[len(tr.Nodes)-1]
+		p := last.Point
+		if p == nil || [3]float32{float32(p.X) * f.Unit, float32(p.Y) * f.Unit, float32(p.Z) * f.Unit} != item.Position || p.Yaw != item.Yaw || last.Asset != item.Asset {
+			t.Fatal(item, last)
+		}
+	}
+	if _, err := g.Trace(t.Context(), "orphan", 256); err == nil {
+		t.Fatal("traced missing item")
+	}
+	bad := grove(t)
+	*bad.node("keep").Scalar = 0   // successful first branch drops every tree
+	*bad.node("stones").Scalar = 0 // second branch fails during evaluation
+	r, err := g.Rerun(t.Context(), bad, "area")
+	if err == nil || !strings.Contains(err.Error(), "spacing") || len(r.Changes) != 0 || !slices.Equal(g.Instances(), before) {
+		t.Fatalf("partial rerun: %v %v", r, err)
+	}
+	// Reverting the edit must not leave any pending constant on either branch.
+	r, err = g.Rerun(t.Context(), f, "area")
+	if err != nil || len(r.Changes) != 2 || !slices.Equal(g.Instances(), before) {
+		t.Fatal(r, err)
+	}
+	for _, change := range r.Changes {
+		if len(change.Cells) != 0 {
+			t.Fatal("abandoned constants survived", change)
+		}
+	}
+	*bad.node("stones").Scalar = 3
+	if _, err := g.Rerun(t.Context(), bad, "area"); err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := New(t.Context(), bad, 42)
+	if err != nil || !slices.Equal(g.Instances(), want.Instances()) {
+		t.Fatal("retry differs", err)
+	}
+}

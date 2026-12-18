@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"time"
 
+	"github.com/trogonengine/editor/internal/atspi"
 	"github.com/trogonengine/editor/internal/studioupdate"
 	"github.com/trogonengine/editor/studio"
 	"golang.org/x/mod/semver"
@@ -48,14 +50,22 @@ func run() error {
 		os.Args[1] = resumeArg
 		installed = false
 	}
+	access := flag.Bool("atspi", false, "publish Studio controls to Linux screen readers over AT-SPI")
+	actions := flag.Bool("atspi-actions", false, "allow Linux accessibility bus clients to activate visible Studio controls (enables -atspi)")
 	check := flag.Bool("check-update", false, "check for a newer Studio release and exit")
 	update := flag.Bool("update", false, "prepare the latest compatible Studio release and exit")
+	assetLinks := flag.Bool("asset-links", false, "report project dependencies, consumers, orphans and broken links as JSON")
+	moveAsset := flag.String("move-asset", "", "preview a move from this project path to the final argument")
+	confirmMove := flag.String("confirm-move", "", "commit only the matching move preview token")
+	reimport := flag.String("reimport-material", "", "replace a tracked material relative to assets, with a source file as the last argument")
 	showVersion := flag.Bool("version", false, "print the Studio version and exit")
 	resume, err := readResume()
 	if err != nil {
 		return err
 	}
 	cfg := studio.Config{Resume: resume, Settings: &prefs}
+	flag.Uint64Var(&cfg.PreviewMaxMemoryBytes, "preview-memory", 0, "Linux address space ceiling in bytes per preview process (0 inherits limits)")
+	flag.StringVar(&cfg.Preview, "preview", "", "trusted Go main package directory to build and watch during scene Play")
 	if pathErr == nil {
 		cfg.UserSettingsDir = filepath.Dir(path)
 	}
@@ -66,6 +76,22 @@ func run() error {
 	flag.StringVar(&cfg.Character, "character", "", "character preset relative to project, such as guide.character; empty for none")
 	flag.BoolVar(&cfg.Recover, "recover", false, "reopen the last session and replay unsaved edits from the project journals")
 	flag.Parse()
+	if *assetLinks || *moveAsset != "" || *confirmMove != "" {
+		if *check || *update || *showVersion || resume != nil || *reimport != "" || (*assetLinks && (*moveAsset != "" || *confirmMove != "" || flag.NArg() != 0)) || (!*assetLinks && (*moveAsset == "" || flag.NArg() != 1)) {
+			return fmt.Errorf("usage: editor -project DIR -asset-links or -move-asset FROM [-confirm-move TOKEN] TO")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return assetCommand(ctx, os.Stdout, cfg.Project, *moveAsset, flag.Arg(0), *confirmMove)
+	}
+	if *reimport != "" {
+		if *check || *update || *showVersion || resume != nil || flag.NArg() != 1 {
+			return fmt.Errorf("usage: editor -project DIR -reimport-material TARGET.material SOURCE")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return reimportMaterial(ctx, cfg.Project, *reimport, flag.Arg(0))
+	}
 	if *check && *update {
 		return fmt.Errorf("choose -check-update or -update")
 	}
@@ -109,7 +135,15 @@ func run() error {
 	if bg.installed {
 		cfg.PrepareRestart = h.prepare
 	}
+	stopAccess := func() {}
+	if *actions {
+		cfg.AccessibilityActions = new(studio.AccessibilityActions)
+	}
+	if *access || *actions {
+		stopAccess = atspi.Start(&cfg)
+	}
 	err = studio.Run(context.Background(), cfg)
+	stopAccess()
 	bg.stop()
 	bg.workers.Wait()
 	if err != nil && resume != nil && !resume.Opened {

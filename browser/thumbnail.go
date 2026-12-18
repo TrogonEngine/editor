@@ -30,6 +30,10 @@ func ThumbnailFromList(ctx context.Context, root *os.Root, item Item, index []It
 	if err != nil {
 		return nil, err
 	}
+	return thumbnail(ctx, root, item, index, data, outputs)
+}
+
+func thumbnail(ctx context.Context, root *os.Root, item Item, index []Item, data []byte, outputs []bake.Output) (*image.RGBA, error) {
 	lim := assets.DefaultLimits()
 	dst := image.NewRGBA(image.Rect(0, 0, Size, Size))
 	for _, o := range outputs {

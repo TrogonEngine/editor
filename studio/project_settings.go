@@ -21,7 +21,14 @@ import (
 // The whitelist deliberately excludes user identity, updates, shortcuts,
 // appearance and every save/recovery preference. New sections are opt-in.
 func (s *Settings) projectSections() []settingsSection {
-	return slices.DeleteFunc(s.sections(), func(sec settingsSection) bool {
+	sections := s.sections()
+	// A project can suggest widths, but side preference belongs to the user.
+	for i := range sections {
+		if sections[i].icon == "panel" {
+			sections[i].rows = slices.DeleteFunc(sections[i].rows, func(row setting) bool { return row.id == "inspector-left" })
+		}
+	}
+	return slices.DeleteFunc(sections, func(sec settingsSection) bool {
 		switch sec.icon {
 		case "panel", "screen", "cube", "camera", "grid-snap", "meter":
 			return false

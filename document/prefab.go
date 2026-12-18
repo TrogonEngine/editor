@@ -106,7 +106,7 @@ func (d *Document) collapse(sc *world.Scene, st world.Store) error {
 		in.Overrides = slices.Clone(in.Overrides)
 	}
 	sc.Entities = slices.DeleteFunc(sc.Entities, func(e world.SceneEntity) bool { return d.IsInstance(e.ID) })
-	for ref := range d.touched {
+	for ref, local := range d.touched {
 		l := d.leaves[ref.Entity]
 		base, ok := d.baseField(ref)
 		if !ok || prefabReference(base) {
@@ -126,7 +126,7 @@ func (d *Document) collapse(sc *world.Scene, st world.Store) error {
 		in.Overrides = slices.DeleteFunc(in.Overrides, func(o world.Override) bool {
 			return o.Entity == l.base.ID && o.Component == ct.Name() && o.Field == f.Name
 		})
-		if value != base {
+		if local || value != base {
 			in.Overrides = append(in.Overrides, world.Override{Entity: l.base.ID, Component: ct.Name(), Field: f.Name, Value: value})
 		}
 	}

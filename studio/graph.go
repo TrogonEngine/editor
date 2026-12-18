@@ -18,6 +18,7 @@ import (
 	"github.com/trogonengine/editor/document"
 	"github.com/trogonengine/editor/map2d"
 	"github.com/trogonengine/editor/procgraph"
+	"github.com/trogonengine/procedural"
 	theme "github.com/trogonengine/ui/style/studio"
 )
 
@@ -30,16 +31,20 @@ const graphWidth = 250
 // hierarchy and viewport but not part of the scene until a bake. Hand
 // edits of preview instances are scene edits of the host's overrides.
 type graphPanel struct {
-	host    uuid.UUID
-	source  string
-	seed    uint64
-	file    *procgraph.File // as last read
-	gen     *procgraph.Generator
-	issue   *procgraph.Issue // first problem of file
-	problem string           // why the graph could not be read or run
-	node    string           // selected top-level node: the branch root
-	report  procgraph.Report
-	placed  []procgraph.Placed
+	host      uuid.UUID
+	source    string
+	seed      uint64
+	file      *procgraph.File // as last read
+	gen       *procgraph.Generator
+	issue     *procgraph.Issue // first problem of file
+	problem   string           // why the graph could not be read or run
+	node      string           // selected top-level node: the branch root
+	report    procgraph.Report
+	placed    []procgraph.Placed
+	traceKey  string
+	trace     procedural.Trace
+	traceStep int
+	traceKeys map[string]bool
 	// Where paint drew the issue and the node rows, for clicks.
 	issueAt image.Rectangle
 	rows    map[string]image.Rectangle
@@ -215,15 +220,18 @@ func (e *studio) rerun() error {
 	if err != nil {
 		return err
 	}
+	var report procgraph.Report
 	if g.gen == nil {
-		g.gen, g.report, err = procgraph.New(context.Background(), f, g.seed)
+		g.gen, report, err = procgraph.New(context.Background(), f, g.seed)
 	} else {
-		g.report, err = g.gen.Rerun(context.Background(), f, g.node)
+		report, err = g.gen.Rerun(context.Background(), f, g.node)
 	}
 	if err != nil {
 		g.problem = err.Error()
 		return err
 	}
+	g.report = report
+	g.traceKey, g.trace, g.traceKeys = "", procedural.Trace{}, nil
 	what := g.node
 	if g.report.Node == "" {
 		what = "all outputs"
@@ -318,6 +326,48 @@ func (e *studio) viewRect(size image.Point) image.Rectangle {
 	return r
 }
 
+// tracePlacement walks upstream one operation per click. The cell is replayed
+// once on request, never during painting or while playing the scene.
+func (e *studio) tracePlacement(key string) {
+	g := e.graph
+	if g == nil || g.gen == nil || e.play != nil {
+		return
+	}
+	if key != g.traceKey || g.traceStep < 0 {
+		trace, err := g.gen.Trace(context.Background(), key, 2048)
+		if err != nil {
+			e.status = err.Error()
+			return
+		}
+		g.traceKey, g.trace, g.traceStep = key, trace, len(trace.Nodes)-1
+		g.traceKeys = make(map[string]bool)
+		for _, p := range g.placed {
+			if !p.Orphan && p.Cell == *trace.Cell {
+				g.traceKeys[p.Key] = true
+			}
+		}
+	}
+	for g.traceStep >= 0 {
+		n := g.trace.Nodes[g.traceStep]
+		g.traceStep--
+		if n.Point == nil {
+			continue
+		}
+		root, _, _ := strings.Cut(n.ID, "/")
+		g.node = root
+		var pins []string
+		for _, in := range n.Inputs {
+			pins = append(pins, in.Pin+"="+in.Node)
+		}
+		cell := g.trace.Cell
+		e.status = fmt.Sprintf("%s  /  seed %d  /  cell %d,%d  /  %s  %s  /  (%d, %d, %d)", key, g.trace.Seed, cell.X, cell.Z, n.ID, strings.Join(pins, ", "), n.Point.X, n.Point.Y, n.Point.Z)
+		for g.traceStep >= 0 && g.trace.Nodes[g.traceStep].Point == nil {
+			g.traceStep--
+		}
+		return
+	}
+}
+
 // paintGraph lists the graph's nodes over its state, last run and commands.
 func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 	g := e.graph
@@ -335,6 +385,18 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		bottom -= ctlH + 10
 		p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "refresh", label: "Re-run branch", key: "R"}, press(platform.KeyR, false))
 		bottom -= 12
+	}
+	if e.play == nil && g.gen != nil && len(e.nodes) > 0 {
+		if n := e.current(); n.key != "" && n.kind != orphan {
+			if placed, ok := g.find(n.key); ok {
+				bottom -= ctlH + 6
+				label := fmt.Sprintf("Trace cell %d, %d", placed.Cell.X, placed.Cell.Z)
+				if g.traceKey == n.key && g.traceStep >= 0 {
+					label = "Previous operation"
+				}
+				p.button(image.Rect(x0, bottom, x1, bottom+ctlH), action{icon: "git-branch", label: label}, button{field: "graph/trace", do: func() { e.tracePlacement(n.key) }})
+			}
+		}
 	}
 	var edited, orphans int
 	for _, pl := range g.placed {
@@ -406,7 +468,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		p.icon("warning", x0+16, y+16, 14, theme.Danger)
 		p.text(image.Rect(x0+30, y+6, x1-8, y+26), line1, theme.Body, theme.Bright, true)
 		p.paragraph(x0+30, x1-8, y+26, line2, theme.Soft, 2)
-		e.buttons = append(e.buttons, button{bounds: g.issueAt, do: e.selectIssue})
+		e.buttons = append(e.buttons, button{field: "graph/issue", name: line1, value: line2, bounds: g.issueAt, do: e.selectIssue})
 	case g.problem != "":
 		bottom -= 82
 		y = p.verdict(x0, x1, bottom+4, "warning", "Graph not run", theme.Danger)
@@ -426,7 +488,11 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		key  platform.Key
 	}{{"]", platform.KeyRightBracket}, {"[", platform.KeyLeftBracket}} {
 		left := p.keycap(x, top+17, k.name, theme.Soft, theme.Bevel)
-		p.register(image.Rect(left, top+8, x, top+26), press(k.key, false))
+		name := "Next graph node"
+		if k.key == platform.KeyLeftBracket {
+			name = "Previous graph node"
+		}
+		p.register(image.Rect(left, top+8, x, top+26), button{name: name, key: k.key, shortcut: k.name})
 		x = left - 4
 	}
 	top += 34
@@ -446,7 +512,7 @@ func (e *studio) paintGraph(p painter, dock image.Rectangle) {
 		}
 		r := image.Rect(dock.Min.X+rowInset, y, dock.Max.X-rowInset, y+rowH-2)
 		g.rows[n.ID] = r
-		p.row(r, it, button{do: func() {
+		p.row(r, it, button{field: "graph/node/" + n.ID, do: func() {
 			g.node = n.ID
 			e.status = "Branch    /    " + n.ID + "    /    R re-runs it"
 		}})
