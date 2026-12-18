@@ -15,13 +15,14 @@ import (
 type machinePanel struct {
 	painter
 	*machineView
-	r image.Rectangle
-	y int
+	r     image.Rectangle
+	y     int
+	pitch int
 }
 
 func (m *machinePanel) rowBox() image.Rectangle {
-	r := image.Rect(m.r.Min.X+pad, m.y, m.r.Max.X-pad, m.y+ctlH)
-	m.y += ctlH + 4
+	r := image.Rect(m.r.Min.X+pad, m.y, m.r.Max.X-pad, m.y+m.pitch-4)
+	m.y += m.pitch
 	return r
 }
 
@@ -59,7 +60,7 @@ func graphNext[T comparable](list []T, t T, d int) T {
 func (e *studio) paintMachine(p painter, left, mid, right image.Rectangle) {
 	v := e.char.machine
 	panel := func(r image.Rectangle, title, note string) *machinePanel {
-		return &machinePanel{p, v, r, p.panel(r, title, note) + 8}
+		return &machinePanel{p, v, r, p.panel(r, title, note) + 8, ctlH + 4}
 	}
 	l := panel(left, "States", fmt.Sprint(len(v.States)))
 	l.states()
@@ -143,6 +144,10 @@ func (m *machinePanel) states() {
 func (m *machinePanel) edges() {
 	v := m.machineView
 	n := len(v.Transitions)
+	// A transition with a floating-point condition uses thirteen controls
+	// and the Conditions section. Fit these before paging the list.
+	const section = 39
+	m.pitch = min(m.pitch, (m.r.Max.Y-m.y-section)/13)
 	m.actions(graphAction{"new-edge", "Add", false, func() {
 		v.edge, v.guard = n, 0
 		v.Transitions = append(v.Transitions, anim.Transition{From: v.States[v.state].Name, To: v.States[(v.state+1)%len(v.States)].Name, Exit: 1})
@@ -156,7 +161,7 @@ func (m *machinePanel) edges() {
 		return
 	}
 	// Show the priority list when there is space above the editor.
-	room := (m.r.Max.Y - m.y - 431) / rowH
+	room := (m.r.Max.Y - m.y - section - 12*m.pitch) / rowH
 	if room > 0 {
 		first := v.edge / room * room
 		for i := first; i < min(n, first+room); i++ {

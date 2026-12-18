@@ -314,7 +314,7 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 		room -= 40
 	}
 	if hasMotion {
-		room -= 5*(ctlH+5) + pad
+		room -= 5 * (ctlH + 5)
 		end := left.Max.Y - pad
 		x, z := left.Min.X+pad, left.Max.X-pad
 		top := end - 5*ctlH - 20
@@ -338,7 +338,8 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 
 		p.button(image.Rect(left.Min.X+pad, end-ctlH, left.Max.X-pad, end), action{label: "Next motion track", key: "I"}, press(platform.KeyI, false))
 	}
-	count := max(1, room/rowH)
+	pitch := min(rowH, max(24, room/len(v.tracks)))
+	count := max(1, room/pitch)
 	first := v.track / count * count
 	for i := first; i < min(first+count, len(v.tracks)); i++ {
 		tr := v.tracks[i]
@@ -364,8 +365,8 @@ func (e *studio) paintPose(p painter, left, mid, right image.Rectangle) {
 		} else if tr.kind == speechTrackKind {
 			icon = "speech"
 		}
-		p.row(image.Rect(left.Min.X+6, y, left.Max.X-7, y+rowH-2), entryRow{label: name, icon: icon, note: note, selected: v.track == i}, button{field: "pose/" + string(tr.kind) + "/" + tr.name, do: func() { v.track = i }})
-		y += rowH
+		p.row(image.Rect(left.Min.X+6, y, left.Max.X-7, y+pitch-2), entryRow{label: name, icon: icon, note: note, selected: v.track == i}, button{field: "pose/" + string(tr.kind) + "/" + tr.name, do: func() { v.track = i }})
+		y += pitch
 	}
 	p.scroll(left.Max.X-5, left.Min.Y+headH+6, y, first, count, len(v.tracks))
 

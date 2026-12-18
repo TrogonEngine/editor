@@ -91,7 +91,7 @@ func (e *studio) paintWorkers(p painter, dock image.Rectangle) {
 	x, z := dock.Min.X+pad, dock.Max.X-pad
 	half := (x + z) / 2
 	// Leave enough space below the visible page for the controls at 960x600.
-	perPage := max(2, min(6, (dock.Dy()-447)/rowH))
+	perPage := max(2, min(6, (dock.Dy()-480)/rowH))
 	start := m.selected / perPage * perPage
 	for i := start; i < min(n, start+perPage); i++ {
 		row := m.rows[i]
@@ -120,19 +120,23 @@ func (e *studio) paintWorkers(p painter, dock image.Rectangle) {
 	}
 	s := m.rows[m.selected]
 	note, tint := workerState(s)
-	y = p.section(dock, y+10, "Process", note)
+	y = p.section(dock, y+4, "Process", note)
 	pid := "—"
 	if s.PID != 0 {
 		pid = fmt.Sprint(s.PID)
 	}
-	y = p.pair(x, z, y, "PID", pid, tint)
-	y = p.pair(x, z, y, "Generation", fmt.Sprint(s.Generation), theme.Soft)
+	if dock.Dy() < 480+2*rowH {
+		y = p.pair(x, z, y, "PID / generation", fmt.Sprintf("%s / %d", pid, s.Generation), tint)
+	} else {
+		y = p.pair(x, z, y, "PID", pid, tint)
+		y = p.pair(x, z, y, "Generation", fmt.Sprint(s.Generation), theme.Soft)
+	}
 	duration := "—"
 	if s.Build > 0 {
 		duration = s.Build.Round(time.Millisecond).String()
 	}
 	y = p.pair(x, z, y, "Build + start", duration, theme.Soft)
-	y = p.section(dock, y+10, "Memory", "MiB")
+	y = p.section(dock, y+4, "Memory", "MiB")
 	rss, peak := "Not sampled", "—"
 	if s.Sampled {
 		rss = fmt.Sprintf("%.1f", float64(s.Resident)/workerMiB)
