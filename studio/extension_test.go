@@ -123,6 +123,10 @@ func TestExtensionCommands(t *testing.T) {
 		t.Fatal(s.status)
 	}
 
+	if !slices.Equal(s.selection(), want) || height(0) != 2 || height(2) != 2 {
+		t.Fatal("a refused command changed the selection or scene", s.selection(), s.nodes)
+	}
+
 	// Ctrl+click on a picked row removes it; a plain click starts over.
 	click(rows[0], true)
 	if got := s.selection(); len(got) != 1 || got[0] != want[0] || s.selected != 2 {
